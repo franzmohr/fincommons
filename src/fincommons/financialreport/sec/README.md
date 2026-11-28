@@ -156,7 +156,7 @@ sec.update_silver_sec_quality(spark, "paths.yaml")
 
 issues = sec.connect_to_sec(spark, "paths.yaml", "issues")
 issue_counts(issues, dataset="sec").show()            # one row per check
-print(describe_check("RESTATED_MATERIALLY"))          # what a code means
+print(describe_check("RESTATED_MATERIALLY", dataset="sec"))  # what a code means
 
 facts = sec.connect_to_sec(spark, "paths.yaml", "facts")
 with_issues(facts, issues, ["cik", "filing", "fact"]) # label the records
@@ -268,7 +268,7 @@ The rest are structural: a period that ends before it begins, a figure tagged tw
 | `DUPL_FACT_VALUE`, `MIXED_UNIT` | a figure tagged twice with two values; a concept in two units |
 | `RESTATED_MATERIALLY` | a figure a later annual report states differently |
 
-**One check has no counterpart in the ESEF module, and it is the one the company files make possible.** `RESTATED_MATERIALLY` sets what a year's own report said beside what a later report says about that same year, which a company file allows because it carries every filing's account of every period. A move of more than `RESTATEMENT_TOLERANCE` (1 per cent) is reported. On NVIDIA's 69 filings it finds 149 restatements. Share counts and per-share amounts (`SPLIT_RESTATED_UNITS`) are passed over: a split restates those by arithmetic rather than by judgement, and NVIDIA's two splits accounted for 69 further rows that said nothing about the accounts.
+**One check reads what the company files hold in full.** `RESTATED_MATERIALLY` sets what a year's own report said beside what a later report says about that same year, which a company file allows because it carries every filing's account of every period. The ESEF module has a check of the same code, read from the comparatives of the next report alone, since the repository publishes each filing on its own. A move of more than `RESTATEMENT_TOLERANCE` (1 per cent) is reported. On NVIDIA's 69 filings it finds 149 restatements. Share counts and per-share amounts (`SPLIT_RESTATED_UNITS`) are passed over: a split restates those by arithmetic rather than by judgement, and NVIDIA's two splits accounted for 69 further rows that said nothing about the accounts.
 
 **The catalogue of checks is data, not code.** What each code means, how severe it is and what to do about it are rows of `data/dataquality_checks.csv` rather than branches in the code, so that the people most able to find a check wrong can read it. Nothing in it is authoritative; `describe_check` prints a row, and a deployment that keeps checks of its own ships a catalogue of the same shape and names it.
 

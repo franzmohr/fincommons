@@ -323,7 +323,7 @@ Why the settings are what they are:
 
 ### Data quality
 
-**Nineteen checks, read from the concepts of the IFRS taxonomy, write what they find to `issues`; nothing is dropped and nothing is corrected.** `quality` holds the checks; the machinery is shared with the SEC module in [`fincommons.dataquality`](../../dataquality.py). A check writes a row and leaves the figure where it is. A filing with nothing wrong with it has no row at all.
+**Twenty-three checks, read from the concepts of the IFRS taxonomy, write what they find to `issues`; nothing is dropped and nothing is corrected.** `quality` holds the checks; the machinery is shared with the SEC module in [`fincommons.dataquality`](../../dataquality.py). A check writes a row and leaves the figure where it is. A filing with nothing wrong with it has no row at all.
 
 A run told to check part of the population replaces those countries and carries the rest forward, which is how the pipeline collects: one country at a time.
 
@@ -343,7 +343,16 @@ They are run over the undimensioned facts only -- a figure broken down by segmen
 - it validates every filing and publishes the counts, which `VALIDATION_ERRORS` carries into the table rather than leaving on its site;
 - it lists filings whose xBRL-JSON it could not produce, which `NO_FACTS` counts.
 
-Both read the table of filings, which covers the whole index rather than the reports a lake has collected, so their rows name filings whose facts are not in the lake -- which is right, since both questions are answered by the index and a filing nobody downloaded is not thereby sound. On one index of 24,180 filings, 983 carry validation errors and 192 have no facts to publish. Against that, the restatement check of the SEC module has no counterpart here: the repository publishes each filing on its own.
+Both read the table of filings, which covers the whole index rather than the reports a lake has collected, so their rows name filings whose facts are not in the lake -- which is right, since both questions are answered by the index and a filing nobody downloaded is not thereby sound. On one index of 24,180 filings, 983 carry validation errors and 192 have no facts to publish.
+
+**Four checks hold one report against another, and they find what passes every check of a report on its own.** The repository publishes each filing on its own, but every report states the year before as its comparatives, so `comparative_pairs` sets each figure of a year's own report beside the figure the issuer's next report gives for that year (the reports processed last for two period ends about a year apart; same concept, period and unit; no breakdown). A report adds up with the sign and the scale it gave its figures, so the arithmetic checks cannot see a sign reversed or a scale left off; the next report can.
+
+- `RESTATED_SIGN` -- the next report states the negative of the figure. Both facts are named, since either may be wrong. STRABAG's effect of exchange rates on its cash in 2020 is 38.0 million in one report and -38.0 million in the next.
+- `RESTATED_SCALE` -- the next report states it a thousand times larger or smaller. Both facts are named. UBM's report for 2025 gives its earnings per share for 2024 as -4,770 against the -4.77 of the report for 2024, and Moury Construct's reports for 2021 to 2023 state 83 figures each in thousands tagged as units.
+- `RESTATED_MATERIALLY` -- an amount in a currency differs by more than `RESTATEMENT_TOLERANCE` (1 per cent), sign and scale faults aside: the counterpart of the SEC check of the same code, naming the fact of the year's own report. A restatement, a reclassification and a correction all look like this.
+- `DUPL_FILING_SCALE` -- a copy of a report whose amounts are a thousand times those of the copy processed last, on at least half of `SCALE_MIN_SHARED` (10) shared figures. PORR's first report for 2024 is one.
+
+A sign tagged wrongly in both reports alike is beyond them: PORR's loss of 2020 attributable to its owners reads as a profit in its reports for 2020 and for 2021. Run over a lake of the Austrian reports and those of 145 European construction issuers (750 reports with a next one, 75,175 pairs of figures), they name 378 filings for a reversed sign, 53 for a scale, 370 for a restatement and 3 copies; the scale faults include UniCredit Bank Austria's reports for 2020 and 2021, which disagree by a thousand on 115 figures.
 
 **`HIGH_EXTENSION_SHARE` is the one check that says nothing is wrong.** A report that tags more than half its figures with concepts of the issuer's own making is not faulty, it is hard to compare, and the code says so where the coverage report says it at the level of the market.
 
@@ -386,7 +395,7 @@ The arguments: `lei` (blanks are removed and letters put in upper case), `path` 
 
 **A filing whose report was not collected** -- or whose xBRL-JSON the repository could not produce -- is a row of `filings` with nothing under its column, which is the honest answer to what the lake holds about it. The country of the issuer has to have been collected by the pipeline. An issuer with no filing at all in the table (or none in the language asked for) is refused with a `ValueError` rather than written as an empty workbook, since the indexes cover every country and an issuer that is not in them has filed no ESEF report.
 
-**What the sheet is for shows on the seven filings PORR AG has in the lake.** They make 953 rows, of which 182 differ between the filings that state them. Nearly all of that is one thing: the two filings for 2024 -- the same report, re-received thirteen days later -- state 173 figures in common, and 167 of them differ by exactly a factor of a thousand, the additional paid-in capital as 358,833 against 358,833,000. That is the fault the arithmetic checks exist to find, since the scale of a number is an attribute of its tag and invisible on the page, and `DUPL_FILING_PERIOD` warns about the pair as a correction rather than a copy. The seventeen rows left are figures one report restated or presented differently from the next.
+**What the sheet is for shows on the seven filings PORR AG has in the lake.** They make 953 rows, of which 182 differ between the filings that state them. Nearly all of that is one thing: the two filings for 2024 -- the same report, re-received thirteen days later -- state 173 figures in common, and 167 of them differ by exactly a factor of a thousand, the additional paid-in capital as 358,833 against 358,833,000. That is the fault the arithmetic checks exist to find, since the scale of a number is an attribute of its tag and invisible on the page -- but each copy adds up on its own scale, so the arithmetic checks pass both. `DUPL_FILING_PERIOD` warns about the pair as a correction rather than a copy, and `DUPL_FILING_SCALE` names the first copy as the one a thousand times off. The seventeen rows left are figures one report restated or presented differently from the next.
 
 **The writer is [`fincommons.spreadsheet`](../../spreadsheet.py)**, which writes the format from the standard library alone: a figure arrives as a figure and a date as a date, the header is bold, repeated on every printed page and frozen on screen, and a column is as wide as what stands in it. A text that begins with `=` stays a text -- a formula in OpenDocument is an attribute of its own and nothing a cell's content can turn into, so the injection a CSV export has to think about does not arise.
 
@@ -734,7 +743,7 @@ All are importable from `fincommons.financialreport.esef`.
 | `build_filings`, `pending_countries`, `signature` | the steps of the Silver layer |
 | `path_bronze_*`, `path_silver_*`, `path_index_record`, `path_report_record`, `read_json`, `read_report_records` | the layout of the lake |
 
-Constants: `CHECKS` (the nineteen checks, by code), `EXTENSION_SHARE` (0.5), `TOLERANCE`, `MIN_DAYS`/`MAX_DAYS`, `FIRST_YEAR` (2018), `BASE_URL`, `INDEX_URL`, the schemas `filings_schema`, `facts_schema` and `issues_schema`.
+Constants: `CHECKS` (the twenty-three checks, by code), `EXTENSION_SHARE` (0.5), `TOLERANCE`, `RESTATEMENT_TOLERANCE` (0.01), `SCALE_FACTOR` (1,000), `SCALE_TOLERANCE`, `SCALE_MIN_SHARED`/`SCALE_MIN_SHARE`, `MIN_DAYS`/`MAX_DAYS`, `FIRST_YEAR` (2018), `BASE_URL`, `INDEX_URL`, the schemas `filings_schema`, `facts_schema` and `issues_schema`.
 
 ### Data contracts and catalogues
 
@@ -754,7 +763,7 @@ The repository is not complete. A filing with technical errors may have no xBRL-
 - **`outcome["failed"]` is above nought** → reports were set aside with their tracebacks in the log → run again; a failed report is retried on the next run.
 - **`No space left on device` while the lake's disk is nearly empty** → Spark's `spark.local.dir` defaults to `/tmp`, often a small tmpfs → set `spark.local.dir` to a directory on a disk.
 - **Python workers run the wrong interpreter** → Spark launches them with whatever `python3` is on the PATH → set `PYSPARK_PYTHON` and `PYSPARK_DRIVER_PYTHON` before building the session, as the scheduled script does.
-- **Sums over revenue look doubled, or off by a thousand** → the issuer filed the year twice (two languages, a correction or a copy) → pick one filing per issuer and year; `DUPL_FILING_PERIOD` and `DUPL_FILING_COPY` name them.
+- **Sums over revenue look doubled, or off by a thousand** → the issuer filed the year twice (two languages, a correction or a copy) → pick one filing per issuer and year, the one processed last; `DUPL_FILING_PERIOD` and `DUPL_FILING_COPY` name them, and `DUPL_FILING_SCALE` names a copy a thousand times off the one processed last. A single figure off by a thousand against the issuer's next report is `RESTATED_SCALE`.
 - **`export_esef_reports` raises `ValueError`** → the table of filings holds no filing of that LEI (or none in the language asked for) → check the LEI and `lang`, and that the issuer's country has been collected.
 - **A template refuses the Silver layer** → it is Delta → write the Silver tables as parquet for the templates (`file_format="parquet"`).
 - **A template stops or prints `<U+00D6>`** → the session is not in a UTF-8 locale, or the country has no facts → render in a UTF-8 locale; collect the country first.

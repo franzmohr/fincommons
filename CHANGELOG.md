@@ -29,6 +29,29 @@ release may change the public API, which `tests/test_public_api.py` lists.
   stays out of the comparison. The factsheet's other pages are unchanged:
   rendered against the same lake, their text is identical before and after
   but for the page numbers in the contents and one more definition.
+- `esef`: four checks hold a report against the issuer's next one, and find
+  the faults that pass every check of a report on its own. Every report
+  states the year before as its comparatives, so `comparative_pairs` sets
+  each figure of a year's own report beside the figure the next report gives
+  for the same year. `RESTATED_SIGN` names both facts where one is the
+  negative of the other, and `RESTATED_SCALE` where one is a thousand times
+  the other; `RESTATED_MATERIALLY` names an amount restated by more than a
+  hundredth, as the SEC check of that code does; and `DUPL_FILING_SCALE`
+  names a copy of a report whose amounts are a thousand times those of the
+  copy processed last. The arithmetic checks cannot see either fault, since
+  a report adds up with the sign and the scale it gave its figures. On the
+  Austrian reports and those of 145 European construction issuers they found
+  UBM's earnings per share for 2024 stated as -4,770 a year later, Moury
+  Construct's three years in thousands tagged as units, UniCredit Bank
+  Austria's two reports disagreeing by a thousand on 115 figures, and PORR's
+  first report for 2024. `RESTATEMENT_TOLERANCE`, `SCALE_FACTOR`,
+  `SCALE_TOLERANCE`, `SCALE_MIN_SHARED` and `SCALE_MIN_SHARE` say how far
+  apart counts as what.
+
+### Changed
+
+- `describe_check("RESTATED_MATERIALLY")` needs `dataset=`, since `esef` and
+  `sec` both define the code now; the READMEs' examples name `sec`.
 
 ## 0.6.0
 
