@@ -8,17 +8,24 @@ the ultimate parent and, for a fund, the company that manages it. Only a
 relationship the golden copy still marks as active is read, because the file
 keeps the ones that have ended alongside them.
 
-It is built in two steps. ``update_silver_entitymasterdata_public`` combines the
-public sources alone, which is the table an organisation without a list of its
-own would already query; ``update_silver_entitymasterdata`` puts a proprietary
-list in front of it, so that an entity the organisation itself maintains is
-described the way the organisation describes it. A rebuild replaces both
-tables rather than adding to them. Where the configuration file addresses the
-Silver layer by catalogue name they are Delta tables. Where it addresses it by
-path they are written as parquet unless ``file_format`` asks for Delta, which
-is worth asking for where a reader may be querying the table while it is
-rebuilt: a Delta overwrite is one transaction, while a parquet overwrite
+It is built in two steps, each of which carries a history forward by a day.
+``update_silver_entitymasterdata_public`` combines the public sources alone
+into the history ``public``, which is the table an organisation without a list
+of its own would already query; ``update_silver_entitymasterdata`` puts a
+proprietary list in front of the public entities of the day, so that an entity
+the organisation itself maintains is described the way the organisation
+describes it, carries the history ``main`` forward, and writes the versions in
+force as ``compact``, one row per entity. How a day is applied to a history is
+set out in :mod:`fincommons.entitymasterdata.history`; the two histories are
+Delta tables. ``compact`` is replaced on every build. Where the configuration
+file addresses the Silver layer by catalogue name it is a Delta table. Where it
+addresses it by path it is written as parquet unless ``file_format`` asks for
+Delta, which is worth asking for where a reader may be querying the table while
+it is rebuilt: a Delta overwrite is one transaction, while a parquet overwrite
 deletes the table before it writes the new one.
+
+``rebuild_entitymasterdata_history`` builds the history ``public`` afresh from
+every snapshot the Bronze layer holds, by the rules of :func:`entities_as_of`.
 """
 
 import logging
@@ -29,7 +36,8 @@ import pyspark.sql.functions as func
 import requests
 from pyspark.sql import Window
 
-from . import common
+from . import common, history
+from .history import ENTITY_KEY
 from ..log import context, pipeline_run
 from .bronze import *
 from .landing import *
@@ -37,7 +45,8 @@ from .landing import *
 logger = logging.getLogger(__name__)
 
 
-#: The columns of the entity master data set, in the order they are stored in.
+#: The columns of the entity master data set as it stands -- the table
+#: ``compact`` -- in the order they are stored in.
 COLUMNS = ["id", "lei",
            "internal_id_1", "internal_id_2", "internal_id_3", "internal_id_4",
            "mic", "name", "country", "sector", "subsector", "ultimate_parent_lei", "amc",
@@ -52,6 +61,19 @@ COLUMNS = ["id", "lei",
 PUBLIC_COLUMNS = ["lei", "mic", "name", "country", "sector", "subsector",
                   "ultimate_parent_lei", "amc",
                   "if_policy", "if_type", "if_ucits_compl", "ref_date"]
+
+#: The columns of the history of the public entity master data, the table
+#: ``public``: those of :data:`PUBLIC_COLUMNS`, followed by the bookkeeping of
+#: :mod:`fincommons.entitymasterdata.history`.
+PUBLIC_HISTORY_COLUMNS = PUBLIC_COLUMNS + list(history.BOOKKEEPING)
+
+#: The columns of the history of the entity master data set, the table
+#: ``main``: the key of an entity, the columns of :data:`COLUMNS` but the
+#: running number, which belongs to one build of ``compact``, and the
+#: bookkeeping of :mod:`fincommons.entitymasterdata.history`.
+MAIN_HISTORY_COLUMNS = ([ENTITY_KEY]
+                        + [c for c in COLUMNS if c != "id"]
+                        + list(history.BOOKKEEPING))
 
 #: What a column of a Bronze register, or of the proprietary list, is called
 #: in the Silver table. A Bronze table records what a publisher sent and keeps
@@ -306,6 +328,12 @@ def check_internal_list(internal, source):
     made. Both are refused, and so is a list without an ``LEI`` column, which
     would otherwise displace nothing.
 
+    An entity the list holds without an LEI is known from one build of the
+    history to the next by its ``INTERNALID_1`` alone, so such an entity has
+    to carry one, and no two of them the same: an entity without either could
+    not be told from the next one, and its history would be a new entity on
+    every build.
+
     Parameters
     ----------
     internal: pyspark.sql.DataFrame
@@ -334,6 +362,28 @@ def check_internal_list(internal, source):
         if count:
             examples = sorted(row["LEI"] for row in duplicated.limit(3).collect())
             found.append(f"{count} LEIs described more than once, e.g. {examples}")
+        without_lei = internal.filter(func.col("LEI").isNull())
+        if "INTERNALID_1" in internal.columns:
+            internal_id = func.trim(func.col("INTERNALID_1"))
+            unkeyed = without_lei.filter(
+                internal_id.isNull() | (internal_id == "")).count()
+            repeated = without_lei.filter(internal_id.isNotNull() & (internal_id != "")) \
+                .groupBy(internal_id.alias("_internal_id")).count() \
+                .filter(func.col("count") > 1)
+            repeats = repeated.count()
+            if repeats:
+                examples = sorted(row["_internal_id"] for row in repeated.limit(3).collect())
+                found.append(
+                    f"{repeats} INTERNALID_1 given to more than one entity without "
+                    f"an LEI, e.g. {examples}"
+                )
+        else:
+            unkeyed = without_lei.count()
+        if unkeyed:
+            found.append(
+                f"{unkeyed} entities with neither an LEI nor an INTERNALID_1, "
+                "which the history knows an entity by"
+            )
     if found:
         raise ValueError(
             f"The proprietary entity master data in {source} cannot be combined "
@@ -510,13 +560,19 @@ def warn_of_unknown_mfi_categories(data):
     )
 
 
-def update_silver_entitymasterdata_public(spark, config_path, file_format = None):
-    """Update the public entity master data in the Silver layer.
+def update_silver_entitymasterdata_public(spark, config_path, day = None):
+    """Carry the history of the public entity master data forward to a day.
 
-    Combines the most recent version of every public register in the Bronze
-    layer into one row per LEI, and writes it to the Silver layer. The result
-    is what ``update_silver_entitymasterdata`` puts a proprietary list in front
-    of.
+    Combines every public register of the Bronze layer into one row per LEI,
+    as they stand on ``day``, and applies the result to the history
+    ``public`` of the Silver layer by the rules of
+    :mod:`fincommons.entitymasterdata.history`: an LEI whose description
+    changed begins a version on the day, and the rest are left alone. The
+    first build begins the history. The versions in force on a day are what
+    ``update_silver_entitymasterdata`` puts a proprietary list in front of.
+
+    The history is a Delta table, since a day is applied by rewriting the
+    versions it changes in one commit; see :func:`check_history_table`.
 
     Parameters
     ----------
@@ -524,21 +580,19 @@ def update_silver_entitymasterdata_public(spark, config_path, file_format = None
         An active Spark session.
     config_path: str
         Path to the configuration file, where paths are specified. This must be a yaml-file.
-    file_format: str, optional
-        Format the table is written in, ``'parquet'`` or ``'delta'``. Where it
-        is left out the configuration file decides: a Silver layer addressed
-        by catalogue name is written as Delta, and one addressed by path keeps
-        the format its table is stored in, or is written as parquet where
-        there is no table yet. Parquet asked of a catalogue table, or a format
-        other than the one the table is stored in, is refused before anything
-        is read. See :func:`fincommons.storage.write_silver` for what the
-        choice amounts to.
+    day: datetime.date, optional
+        The day the build describes. Where it is left out, the latest snapshot
+        of every register is combined and dated today. Where it is given, the
+        registers are combined as they stood on it, by
+        :func:`entities_as_of`. A day before the last one applied is refused;
+        the last one applied again replaces what it did.
 
     Examples
     --------
     >>> update_silver_entitymasterdata_public(spark, "path/to/configuration/file")
     """
-    file_format = common.silver_format(common.ref_silver_public(config_path), file_format)
+    ref = common.ref_silver_public(config_path)
+    check_history_table(spark, ref, "public")
     with pipeline_run(
         logger,
         "update_silver_entitymasterdata_public",
@@ -546,11 +600,8 @@ def update_silver_entitymasterdata_public(spark, config_path, file_format = None
         layer="silver",
         table="public",
         config_path=config_path,
-        file_format=file_format,
     ) as outcome:
-        _update_silver_entitymasterdata_public(
-            spark, config_path, file_format, outcome
-        )
+        _update_silver_entitymasterdata_public(spark, config_path, day, outcome)
 
 
 # Reading one register
@@ -1116,8 +1167,33 @@ def write_sector_counts(spark, config_path):
     return folder
 
 
-def _update_silver_entitymasterdata_public(spark, config_path, file_format, outcome):
+def _update_silver_entitymasterdata_public(spark, config_path, day, outcome):
     """Do the work of :func:`update_silver_entitymasterdata_public`."""
+    import datetime
+
+    if day is None:
+        build = latest_public_build(spark, config_path, outcome)
+        day = datetime.date.today()
+    else:
+        day = history.as_date(day)
+        build, used = entities_as_of(spark, config_path, day)
+        outcome["gleif"] = "history" if gleif_history_held(spark, config_path) else "bronze"
+    outcome["day"] = day.isoformat()
+    outcome.update(apply_day(spark, common.ref_silver_public(config_path), "public",
+                             build, day))
+
+
+def latest_public_build(spark, config_path, outcome = None):
+    """The public entity master data from the latest snapshot of every register.
+
+    One row per LEI, in :data:`PUBLIC_COLUMNS`. GLEIF is read from the history
+    of :mod:`fincommons.gleif` where it has been built, and from the latest
+    golden copy of this module's Bronze layer otherwise; which of the two is
+    recorded in ``outcome`` where one is given.
+    """
+    if outcome is None:
+        outcome = {}
+
     def latest(path):
         return spark.read.parquet(latest_bronze_file(path))
 
@@ -1143,14 +1219,7 @@ def _update_silver_entitymasterdata_public(spark, config_path, file_format, outc
             latest(common.path_bronze_ecb_investment_fund(config_path))),
         mic_lei=gleif_mic_lei(spark, config_path),
     )
-
-    common.write_silver(
-        result, common.ref_silver_public(config_path), file_format = file_format
-    )
-
-    outcome["rows"] = common.read_silver(
-        spark, common.ref_silver_public(config_path)
-    ).count()
+    return result
 
 
 def gleif_mic_lei(spark, config_path):
@@ -1176,18 +1245,304 @@ def gleif_mic_lei(spark, config_path):
     return normalise_gleif_mic_lei(mic_lei.current_mic_lei(spark, config_path))
 
 
-def update_silver_entitymasterdata(spark, config_path, file_format = None):
-    """Update the entity master data set in the Silver layer.
+# The histories in the Silver layer
+# --------------------------------------------------------------------------
+#
+# A day is applied to a history by computing the whole table anew, from the
+# table as it stands and the build of the day, and writing it over the table
+# in one Delta commit. The commit names the day in its ``userMetadata``, so
+# that the last day applied can be read off the table: a day with no change
+# leaves no trace in the versions themselves.
 
-    Combines the public entity master data with the proprietary list, if one is
-    provided, and writes the result to the Silver layer. This is the table
+#: The prefix of the ``userMetadata`` of a commit that applied a day.
+COMMIT_TAG_PREFIX = "entitymasterdata-silver"
+
+#: How many of the latest commits are searched for the last tag. A history is
+#: written by one commit per day, and otherwise only by the upkeep of Delta.
+TAG_COMMITS = 50
+
+
+def commit_tag(table, day):
+    """The ``userMetadata`` of the commit that applied ``day`` to ``table``."""
+    return f"{COMMIT_TAG_PREFIX}-{table}:{day.isoformat()}"
+
+
+def check_history_table(spark, ref, table):
+    """Refuse a table at ``ref`` that is not a history this module can carry forward.
+
+    The two histories are Delta tables. A table stored as parquet, or a Delta
+    table of one row per entity, is what a version of the module before 0.7.0
+    wrote under the same name; it is refused rather than overwritten, since
+    the history begun over it would begin today and say nothing of the days
+    the snapshots of the Bronze layer still hold. Move it aside, and begin
+    the history with :func:`rebuild_entitymasterdata_history` (``public``) or
+    the next update (``main``).
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An active Spark session. It is only asked where the table exists.
+    ref: fincommons.addressing.TableRef
+        Where the history lives.
+    table: str
+        ``"public"`` or ``"main"``, for the message.
+
+    Raises
+    ------
+    ValueError
+        If the table is not a history.
+    """
+    from ..addressing import delta_table_exists, read_delta
+
+    where = ref.name if ref.is_named else ref.path
+    advice = (f"Move it aside, and begin the history with "
+              f"{'rebuild_entitymasterdata_history' if table == 'public' else 'update_silver_entitymasterdata'}.")
+    if not ref.is_named and common.file_format_on_disk(ref.path, default=None) == "parquet":
+        raise ValueError(
+            f"The {table} table at {where} is stored as parquet, as the module "
+            f"wrote it before it kept a history; the history is a Delta table. "
+            + advice)
+    if spark is None or not delta_table_exists(spark, ref):
+        return
+    if history.VALID_FROM not in read_delta(spark, ref).columns:
+        raise ValueError(
+            f"The {table} table at {where} holds one row per entity, as the "
+            f"module wrote it before it kept a history. " + advice)
+
+
+def applied_day(spark, ref, table):
+    """The last day applied to a history, or ``None`` where it has not been begun."""
+    import datetime
+
+    from ..addressing import delta_table, delta_table_exists, read_delta
+
+    if not delta_table_exists(spark, ref):
+        return None
+    prefix = f"{COMMIT_TAG_PREFIX}-{table}:"
+    commits = delta_table(spark, ref).history(TAG_COMMITS) \
+        .select("version", "userMetadata").collect()
+    for commit in sorted(commits, key=lambda c: c["version"], reverse=True):
+        tag = commit["userMetadata"]
+        if tag and tag.startswith(prefix):
+            return datetime.date.fromisoformat(tag.split(":", 1)[1])
+    # A history whose tags have aged out of the search: the latest day any of
+    # its versions begins or ends on is the earliest the last day applied can
+    # have been.
+    row = read_delta(spark, ref).agg(
+        func.max(history.VALID_FROM).alias("_began"),
+        func.max(func.date_add(history.VALID_TO, 1)).alias("_ended"),
+    ).first()
+    days = [d for d in (row["_began"], row["_ended"]) if d is not None]
+    return max(days) if days else None
+
+
+def apply_day(spark, ref, table, build, day, begin = False):
+    """Apply the build of ``day`` to the history at ``ref``, in one tagged commit.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An active Spark session.
+    ref: fincommons.addressing.TableRef
+        Where the history lives.
+    table: str
+        ``"public"`` or ``"main"``: which key the rows have, and which tag
+        the commit carries.
+    build: pyspark.sql.DataFrame
+        One row per key, in the columns of the history but its bookkeeping.
+    day: datetime.date
+        The day the build describes.
+    begin: bool
+        Whether the build begins the history afresh, replacing the one there
+        is, as :func:`rebuild_entitymasterdata_history` does with its first
+        day.
+
+    Returns
+    -------
+    dict
+        How many versions the history holds, how many are in force, and
+        how many the day began and closed.
+
+    Raises
+    ------
+    ValueError
+        If ``day`` is before the last day applied.
+    """
+    from ..addressing import delta_table_exists, read_delta, write_delta
+
+    keys = history.KEYS[table]
+    columns = PUBLIC_HISTORY_COLUMNS if table == "public" else MAIN_HISTORY_COLUMNS
+    incoming = history.prepare_incoming(
+        build.select(*[c for c in columns if c not in history.BOOKKEEPING]), keys, day)
+    last = None if begin else applied_day(spark, ref, table)
+    if last is not None and day < last:
+        raise ValueError(
+            f"The {table} history has been carried forward to {last.isoformat()}, "
+            f"and {day.isoformat()} is before it. A day before the last one applied "
+            f"cannot be applied without rewriting what came after it; rebuild the "
+            f"history from the start instead."
+        )
+
+    if last is None:
+        result = history.initialise_history(incoming)
+    else:
+        current = read_delta(spark, ref)
+        if day == last:
+            current = history.undo_day(current, keys, day)
+        result = history.apply_build(current, incoming, keys, day)
+    # The table is read and written in the same job, which Delta allows: the
+    # read is pinned to the version it began from, and an overwrite only marks
+    # the files of that version as removed.
+    write_delta(result.select(*columns), ref, mode="overwrite",
+                options={"userMetadata": commit_tag(table, day),
+                         "overwriteSchema": "true"})
+    counts = read_delta(spark, ref).agg(
+        func.count(func.lit(1)).alias("_versions"),
+        func.sum(func.col(history.VALID_TO).isNull().cast("int")).alias("_in_force"),
+        func.sum((func.col(history.VALID_FROM) == func.lit(day)).cast("int")).alias("_began"),
+        func.sum((func.col(history.VALID_TO) == func.date_sub(func.lit(day), 1))
+                 .cast("int")).alias("_closed"),
+    ).first().asDict()
+    return {name.lstrip("_"): int(value or 0) for name, value in counts.items()}
+
+
+def history_frame(spark, config_path, table):
+    """The history ``"public"`` or ``"main"`` of the Silver layer, refusing a table that is none."""
+    ref = common.TABLES[table](config_path)
+    check_history_table(spark, ref, table)
+    return common.read_silver(spark, ref)
+
+
+def entities_on(spark, config_path, day, table = "main"):
+    """The entity master data as it stood on ``day``, from its history.
+
+    One row per entity that held on the day: the version of it in force then.
+    The main history begins with its first build, since the proprietary list
+    keeps no past of its own, and the public history with the first day it
+    was built for -- with :func:`rebuild_entitymasterdata_history`, the first
+    snapshot of the Bronze layer. A day before either begins finds no entity
+    in it.
+
+    Unlike :func:`entities_as_of`, which combines the snapshots of the Bronze
+    layer afresh, this reads what the history recorded, the proprietary list
+    included.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An active Spark session.
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    day: datetime.date
+        The day.
+    table: str
+        ``"main"``, the entity master data set, or ``"public"``, its public
+        part.
+    """
+    if table not in history.KEYS:
+        raise ValueError(f"Table {table!r} has no history. Use 'main' or 'public'.")
+    return history.records_as_of(
+        history_frame(spark, config_path, table), history.as_date(day))
+
+
+def history_days(config_path):
+    """The days a history built from the Bronze layer is carried through.
+
+    Every reference date of a snapshot of a register the Bronze layer holds,
+    GLEIF's golden copies included, oldest first: the days on which what the
+    registers state can have changed.
+    """
+    return sorted({day for path_of, _ in SNAPSHOT_REGISTERS.values()
+                   for day, _ in snapshot_dates(path_of(config_path))})
+
+
+def rebuild_entitymasterdata_history(spark, config_path, days = None):
+    """Build the history ``public`` afresh, from every snapshot of the Bronze layer.
+
+    The history is begun from the first of ``days`` and carried through the
+    rest of them, one commit per day, each day combining the registers as
+    they stood on it by :func:`entities_as_of`. It replaces the history there
+    is, which is what makes it the way to take in a day before the last one
+    applied, or to begin a history over snapshots collected before it was.
+    The history ``main`` is not rebuilt, since the proprietary list it is
+    built from keeps no past of its own; it is carried forward from where it
+    stands by the next :func:`update_silver_entitymasterdata`.
+
+    A run that stops leaves the history carried forward to the last day it
+    applied, which a second run with the remaining days continues from.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An active Spark session.
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    days: list of datetime.date, optional
+        The days to build, every day of :func:`history_days` where left out.
+        Where GLEIF is read from the history of :mod:`fincommons.gleif`,
+        which changes on more days than the Bronze layer holds snapshots of,
+        the days in between can be added here.
+
+    Returns
+    -------
+    list of dict
+        For every day, what it did to the history.
+
+    Examples
+    --------
+    >>> rebuild_entitymasterdata_history(spark, "path/to/configuration/file")
+    """
+    ref = common.ref_silver_public(config_path)
+    check_history_table(spark, ref, "public")
+    days = sorted({history.as_date(d) for d in (history_days(config_path)
+                                                if days is None else days)})
+    if not days:
+        raise FileNotFoundError(
+            "The Bronze layer holds no snapshot to build the history from.")
+    with pipeline_run(
+        logger,
+        "rebuild_entitymasterdata_history",
+        module="entitymasterdata",
+        layer="silver",
+        table="public",
+        config_path=config_path,
+        days=len(days),
+    ) as outcome:
+        # The history begins again: the first day is written over what stood
+        # before, and its commit is then the latest tagged one, which the
+        # last day applied is read from. The versions replaced stay readable
+        # by Delta's time travel until they are vacuumed.
+        steps = []
+        for position, day in enumerate(days):
+            build, _ = entities_as_of(spark, config_path, day)
+            step = apply_day(spark, ref, "public", build, day, begin=position == 0)
+            steps.append({"day": day, **step})
+            logger.info(
+                "Applied a day to the public history",
+                extra=context(module="entitymasterdata", layer="silver",
+                              table="public", day=day.isoformat(), **step),
+            )
+        outcome["first"] = days[0].isoformat()
+        outcome["last"] = days[-1].isoformat()
+        return steps
+
+
+def update_silver_entitymasterdata(spark, config_path, file_format = None, day = None):
+    """Carry the entity master data set forward to a day, and rebuild ``compact``.
+
+    Combines the public entity master data as it stood on ``day`` with the
+    proprietary list, if one is provided, and applies the result to the
+    history ``main`` of the Silver layer, by the rules of
+    :mod:`fincommons.entitymasterdata.history`. The versions in force are then
+    written as ``compact``, one row per entity, which is the table
     :func:`fincommons.entitymasterdata.connect_to_entitymasterdata` opens.
 
     Where an LEI is described by both, the proprietary description wins in
     full: the public row is dropped rather than filled in from, because a list
     an organisation maintains itself states what that organisation holds the
     entity to be. Entities the proprietary list carries without an LEI are kept
-    as they are, since there is nothing to match them on.
+    as they are, since there is nothing to match them on, and are known to the
+    history by their ``INTERNALID_1``.
 
     Parameters
     ----------
@@ -1196,18 +1551,27 @@ def update_silver_entitymasterdata(spark, config_path, file_format = None):
     config_path: str
         Path to the configuration file, where paths are specified. This must be a yaml-file.
     file_format: str, optional
-        Format the table is written in, ``'parquet'`` or ``'delta'``, decided
-        as for :func:`update_silver_entitymasterdata_public` where it is left
-        out. It says nothing about the format of the public table this one is
-        built from, which is read in whichever format it was written in. See
-        :func:`fincommons.storage.write_silver` for what the choice amounts
-        to.
+        Format ``compact`` is written in, ``'parquet'`` or ``'delta'``. Where it
+        is left out the configuration file decides: a Silver layer addressed
+        by catalogue name is written as Delta, and one addressed by path keeps
+        the format its table is stored in, or is written as parquet where
+        there is no table yet. Parquet asked of a catalogue table, or a format
+        other than the one the table is stored in, is refused before anything
+        is read. See :func:`fincommons.storage.write_silver` for what the
+        choice amounts to. The history is a Delta table whatever is asked.
+    day: datetime.date, optional
+        The day the build describes, today where it is left out. The public
+        history is read as it stood on the day, and has to have begun by
+        then. A day before the last one applied is refused; the last one
+        applied again replaces what it did, which is how a corrected list is
+        taken in on the day.
 
     Examples
     --------
     >>> update_silver_entitymasterdata(spark, "path/to/configuration/file")
     """
-    file_format = common.silver_format(common.ref_silver_main(config_path), file_format)
+    file_format = common.silver_format(common.ref_silver_compact(config_path), file_format)
+    check_history_table(spark, common.ref_silver_main(config_path), "main")
     with pipeline_run(
         logger,
         "update_silver_entitymasterdata",
@@ -1217,26 +1581,97 @@ def update_silver_entitymasterdata(spark, config_path, file_format = None):
         config_path=config_path,
         file_format=file_format,
     ) as outcome:
-        _update_silver_entitymasterdata(spark, config_path, file_format, outcome)
+        _update_silver_entitymasterdata(spark, config_path, file_format, day, outcome)
 
 
-def _update_silver_entitymasterdata(spark, config_path, file_format, outcome):
+def _update_silver_entitymasterdata(spark, config_path, file_format, day, outcome):
     """Do the work of :func:`update_silver_entitymasterdata`."""
+    import datetime
+
+    day = datetime.date.today() if day is None else history.as_date(day)
+    public_history = history_frame(spark, config_path, "public")
+    begun = public_history.agg(func.min(history.VALID_FROM)).first()[0]
+    if begun is None or begun > day:
+        raise ValueError(
+            f"The public history begins on {begun}, after {day.isoformat()}: the "
+            f"entity master data set of a day is built from the public entity "
+            f"master data of that day."
+        )
+    public = history.records_as_of(public_history, day).select(*PUBLIC_COLUMNS)
+
+    build = main_build(spark, config_path, public, outcome)
+    outcome["day"] = day.isoformat()
+    outcome.update(apply_day(spark, common.ref_silver_main(config_path), "main",
+                             build, day))
+
+    write_compact(spark, config_path, file_format)
+    outcome["rows"] = common.read_silver(
+        spark, common.ref_silver_compact(config_path)
+    ).count()
+
+
+def write_compact(spark, config_path, file_format = None):
+    """Write the versions in force of the history ``main`` as ``compact``.
+
+    One row per entity, in :data:`COLUMNS`, numbered by ``id`` as the entity
+    master data set always was: in LEI order, the entities without one last.
+    An entity that has ended -- an LEI the registers no longer list, an entity
+    taken off the proprietary list -- is not in it.
+    """
+    current = history.current_records(history_frame(spark, config_path, "main"))
+
+    # Number the entities. The window spans the whole table, which sorts it on
+    # one partition, but the number is meant to be a running one and dense.
+    #
+    # The number belongs to one build of the table: it is assigned afresh on
+    # every rebuild, so an LEI added by a new release of a register moves the
+    # number of every entity after it. It is for ordering and joining within
+    # one build, and a reference meant to outlast a rebuild is kept by LEI.
+    # Within a build it is repeatable: the rows without an LEI, which all tie
+    # on it, are ordered by every other column, so the same input numbers them
+    # the same way on every run.
+    result = current.withColumn(
+        "id", func.row_number().over(Window.orderBy(
+            func.col("lei").asc_nulls_last(),
+            *[func.col(column).asc_nulls_last()
+              for column in COLUMNS if column not in ("id", "lei")],
+        ))
+    )
+    common.write_silver(
+        result.select(*COLUMNS),
+        common.ref_silver_compact(config_path),
+        file_format = file_format,
+    )
+
+
+def main_build(spark, config_path, public, outcome = None):
+    """The entity master data set of one day: the proprietary list in front of ``public``.
+
+    One row per entity, in :data:`MAIN_HISTORY_COLUMNS` but the bookkeeping.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An active Spark session.
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    public: pyspark.sql.DataFrame
+        The public entity master data of the day, in :data:`PUBLIC_COLUMNS`.
+    outcome: dict, optional
+        Where whether a proprietary list was read is recorded.
+    """
+    if outcome is None:
+        outcome = {}
     path_internal = os.path.join(
         common.path_bronze_internal_entitymasterdata(config_path),
         "entitymasterdata_internal.csv",
     )
 
-    public = common.read_silver(spark, common.ref_silver_public(config_path))
-
     # The MICs are GLEIF's statement of which markets an LEI operates, not a
     # description of the entity, so they are taken by LEI whichever source
     # describes it -- the proprietary list included, which has no column for
-    # them. A public table built before the column was is read as without it.
-    if "mic" in public.columns:
-        gleif_mic = public.select("lei", "mic").filter(func.col("mic").isNotNull())
-    else:
-        gleif_mic = spark.createDataFrame([], f"lei string, mic {MIC_TYPE}")
+    # them.
+    gleif_mic = public.select("lei", "mic").filter(func.col("mic").isNotNull())
 
     if os.path.exists(path_internal):
         internal = read_internal_list(spark, path_internal)
@@ -1271,34 +1706,9 @@ def _update_silver_entitymasterdata(spark, config_path, file_format, outcome):
     result = with_lei.unionByName(without_lei).drop("_source_rank")
     result = result.drop("mic").join(gleif_mic, on = "lei", how = "leftouter")
 
-    # Number the entities. The window spans the whole table, which sorts it on
-    # one partition, but the number is meant to be a running one and dense.
-    #
-    # The number belongs to one build of the table: it is assigned afresh on
-    # every rebuild, so an LEI added by a new release of a register moves the
-    # number of every entity after it. It is for ordering and joining within
-    # one build, and a reference meant to outlast a rebuild is kept by LEI.
-    # Within a build it is repeatable: the rows without an LEI, which all tie
-    # on it, are ordered by every other column, so the same input numbers them
-    # the same way on every run.
-    result = result.withColumn(
-        "id", func.row_number().over(Window.orderBy(
-            func.col("lei").asc_nulls_last(),
-            *[func.col(column).asc_nulls_last()
-              for column in COLUMNS if column not in ("id", "lei")],
-        ))
-    )
-
-    common.write_silver(
-        result.select(*COLUMNS),
-        common.ref_silver_main(config_path),
-        file_format = file_format,
-    )
-
     outcome["internal"] = os.path.exists(path_internal)
-    outcome["rows"] = common.read_silver(
-        spark, common.ref_silver_main(config_path)
-    ).count()
+    return result.withColumn(ENTITY_KEY, history.entity_key()) \
+        .select(*[c for c in MAIN_HISTORY_COLUMNS if c not in history.BOOKKEEPING])
 
 
 def update_entitymasterdata(spark, config_path, url_gleif_level_1 = None,
@@ -1331,20 +1741,21 @@ def update_entitymasterdata(spark, config_path, url_gleif_level_1 = None,
     url_gleif_level_2: str, optional
         URL of the GLEIF Level 2 csv file, as for Level 1.
     file_format: str, optional
-        Format both Silver tables are written in, ``'parquet'`` or
-        ``'delta'``. Where it is left out the configuration file decides, for
-        each table on its own, so that moving the Silver layer into a
-        catalogue takes a change of the configuration file alone; see
-        :func:`update_silver_entitymasterdata_public`.
+        Format ``compact`` is written in, ``'parquet'`` or ``'delta'``. Where
+        it is left out the configuration file decides, so that moving the
+        Silver layer into a catalogue takes a change of the configuration file
+        alone; see :func:`update_silver_entitymasterdata`. The two histories
+        are Delta tables whatever is asked.
 
     Examples
     --------
     >>> update_entitymasterdata(spark, "path/to/configuration/file")
     """
-    # Both tables are checked before anything is downloaded, so that a format
-    # either of them refuses does not surface only after the downloads.
-    common.silver_format(common.ref_silver_public(config_path), file_format)
-    common.silver_format(common.ref_silver_main(config_path), file_format)
+    # The tables are checked before anything is downloaded, so that a format
+    # one of them refuses does not surface only after the downloads.
+    common.silver_format(common.ref_silver_compact(config_path), file_format)
+    check_history_table(spark, common.ref_silver_public(config_path), "public")
+    check_history_table(spark, common.ref_silver_main(config_path), "main")
     with pipeline_run(
         logger,
         "update_entitymasterdata",
@@ -1403,9 +1814,7 @@ def _update_entitymasterdata(spark, config_path, url_gleif_level_1,
     update_from_landing_to_bronze(config_path, spark)
 
     # Update the Silver layer
-    update_silver_entitymasterdata_public(
-        spark = spark, config_path = config_path, file_format = file_format
-    )
+    update_silver_entitymasterdata_public(spark = spark, config_path = config_path)
     update_silver_entitymasterdata(
         spark = spark, config_path = config_path, file_format = file_format
     )
@@ -1416,7 +1825,21 @@ def _update_entitymasterdata(spark, config_path, url_gleif_level_1,
 __all__ = [
     "ACTIVE_RELATIONSHIP",
     "COLUMNS",
+    "COMMIT_TAG_PREFIX",
     "CATCH_ALL_ENTITIES",
+    "MAIN_HISTORY_COLUMNS",
+    "PUBLIC_HISTORY_COLUMNS",
+    "applied_day",
+    "apply_day",
+    "check_history_table",
+    "commit_tag",
+    "entities_on",
+    "history_days",
+    "history_frame",
+    "latest_public_build",
+    "main_build",
+    "rebuild_entitymasterdata_history",
+    "write_compact",
     "INTERNAL_COLUMNS",
     "INTERNAL_ID_COLUMNS",
     "LEI_OTHER",

@@ -23,10 +23,16 @@ The pipeline runs in four stages:
     combining them into the entity master data set, first from the public
     sources alone and then with a proprietary list in front of them.
 
-Both Silver tables carry a row per LEI. ``update_entitymasterdata`` runs the
-whole pipeline; ``connect_to_entitymasterdata`` opens the result.
+The Silver layer holds two histories, one version of an entity per state it
+held -- ``public``, the public sources alone, and ``main``, the proprietary
+list in front of them -- and ``compact``, the entity master data set as it
+stands, one row per entity; see :mod:`fincommons.entitymasterdata.history`.
+``update_entitymasterdata`` runs the whole pipeline;
+``connect_to_entitymasterdata`` opens ``compact``, and ``entities_on`` what a
+history held on a day.
 """
 
+from . import history
 from .common import *
 from .landing import *
 from .bronze import *

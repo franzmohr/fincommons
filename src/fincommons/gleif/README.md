@@ -103,7 +103,7 @@ One row per version of a market identifier code (MIC, ISO 10383 -- the code of a
 
 ### How the tables join
 
-- `lei`, `start_lei`, `end_lei` and `mic_lei.lei` join to `lei` of the [entity master data](../entitymasterdata/README.md#the-entity-master-data-set-main) and to each other.
+- `lei`, `start_lei`, `end_lei` and `mic_lei.lei` join to `lei` of the [entity master data](../entitymasterdata/README.md#the-entity-master-data-set-compact) and to each other.
 - `mic_lei.mic` joins to `trading_venue` of [FIRDS](../firds/README.md), which is the MIC of the venue an instrument is traded on.
 
 ## Common tasks

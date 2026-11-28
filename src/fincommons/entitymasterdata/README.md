@@ -1,13 +1,13 @@
 # Entity master data
 
-Module `entitymasterdata` builds one table that says who the counterparties of a report are: for every legal entity identifier (LEI), the entity's name, country, sector, ultimate parent, fund manager and the markets it operates. A report such as EMIR, SECR or SFTR identifies a counterparty by a code alone; join this table on the LEI to ask which sector is exposed, which group a set of entities belongs to, or which country a position sits in. The approach is based on [Lenoci and Letizia (2021)](https://link.springer.com/chapter/10.1007/978-3-030-66891-4_6): GLEIF says who an entity is and how it is related to other entities, and the registers of the ECB, EIOPA and ESMA say what it does.
+Module `entitymasterdata` builds one table that says who the counterparties of a report are: for every legal entity identifier (LEI), the entity's name, country, sector, ultimate parent, fund manager and the markets it operates -- as it stands, and as it stood on any day since its history was begun. A report such as EMIR, SECR or SFTR identifies a counterparty by a code alone; join this table on the LEI to ask which sector is exposed, which group a set of entities belongs to, or which country a position sits in. The approach is based on [Lenoci and Letizia (2021)](https://link.springer.com/chapter/10.1007/978-3-030-66891-4_6): GLEIF says who an entity is and how it is related to other entities, and the registers of the ECB, EIOPA and ESMA say what it does.
 
 **At a glance**
 
 - **Sources:** GLEIF Level 1 and Level 2 (or the history of [`fincommons.gleif`](../gleif/README.md), where it has been built), GLEIF's MIC-to-LEI mapping via [`fincommons.gleif`](../gleif/README.md#the-mic-to-lei-mapping), the ECB's lists of MFIs and investment funds, EIOPA's registers of insurance undertakings and IORPs, ESMA's lists of CCPs, and optionally a proprietary list of your own.
 - **Update:** `update_entitymasterdata` downloads every register on each run; run it daily or whenever the registers change.
-- **Tables written:** `main` (the entity master data set) and `public` (the public sources alone) in the Silver layer (the cleaned tables analyses read), one row per LEI.
-- **Needs:** network access to GLEIF, the ECB, EIOPA and ESMA (no credentials), and a Spark session. Parquet by default; Delta on request or where the Silver layer is in a catalogue.
+- **Tables written:** in the Silver layer (the cleaned tables analyses read), `compact` (the entity master data set as it stands, one row per entity), and two histories of one row per version of an entity: `main` (the entity master data set) and `public` (the public sources alone).
+- **Needs:** network access to GLEIF, the ECB, EIOPA and ESMA (no credentials), and a Spark session with Delta. The two histories are Delta tables; `compact` is parquet by default, Delta on request or where the Silver layer is in a catalogue.
 
 ## Quick start
 
@@ -56,7 +56,7 @@ The first run downloads the GLEIF Level 1 golden copy (about half a gigabyte zip
 
 **About the session.**
 
-- The Silver layer is written as parquet unless `file_format = 'delta'` asks for Delta or the configuration file addresses it by catalogue name (see [Storage format and catalogue](#storage-format-and-catalogue)). Where it is Delta, the session has to be built with the Delta extensions off-cluster, which needs the `delta-spark` package that comes with the `local` extra; on Databricks Delta is built in and the extra configuration is unnecessary. A session built this way reads a parquet table just as well, so it is the safe thing to start from either way.
+- The two histories are Delta tables, so the session has to be built with the Delta extensions off-cluster, which needs the `delta-spark` package that comes with the `local` extra; on Databricks Delta is built in and the extra configuration is unnecessary. `compact` is written as parquet unless `file_format = 'delta'` asks for Delta or the configuration file addresses the Silver layer by catalogue name (see [Storage format and catalogue](#storage-format-and-catalogue)); a session built this way reads it either way.
 - The cores are stated as `local[20]` rather than through `spark.cores.max`, which only a standalone or Mesos master reads: a session built without a master comes up as `local[*]` and runs a task on every core the machine has, dividing the driver heap -- which in local mode is the memory of the whole run, since the executors live in that JVM -- among all of them. The FIRDS [README](../firds/README.md) says what that costs on a machine with many cores.
 - Sizing the cores, the heap and the scratch directory for your machine, and checking that the session got them, is in [Setting up a Spark session](../../../docs/spark-session.md). It also says why the import has to be given a session at all: without one, the GLEIF golden copy is read into a single pandas frame, which a machine of 8 GB does not survive.
 
@@ -72,16 +72,19 @@ em.update_entitymasterdata(spark, config_path)
 
 ## What you get
 
-Two tables in the Silver layer:
+Three tables in the Silver layer, built as the FIRDS and GLEIF histories are:
 
 | Table | Where | What it is | Read with |
 | --- | --- | --- | --- |
-| `main` | `{silver}/main` | The entity master data set: the public table with a proprietary list in front of it, plus two catch-all entities. | `connect_to_entitymasterdata(spark, config_path)` |
-| `public` | `{silver}/public` | The public sources alone, combined; the table an organisation without a list of its own would already query. | `connect_to_entitymasterdata(spark, config_path, "public")` |
+| `compact` | `{silver}/compact` | The entity master data set as it stands, one row per entity: the public data with a proprietary list in front of it, plus two catch-all entities. | `connect_to_entitymasterdata(spark, config_path)` |
+| `main` | `{silver}/main` | The history of the entity master data set: one row per version of an entity. `compact` is its versions in force. | `connect_to_entitymasterdata(spark, config_path, "main")` |
+| `public` | `{silver}/public` | The history of the public sources alone, combined; the table an organisation without a list of its own would already query. | `connect_to_entitymasterdata(spark, config_path, "public")` |
 
-### The entity master data set (`main`)
+`compact` is what a report joins its counterparties to; read a history where a report should be described as of its own date (see [What held on a day](#what-held-on-a-day)).
 
-One row per entity: one per LEI, plus every entity of the proprietary list that has no LEI.
+### The entity master data set (`compact`)
+
+One row per entity in force: one per LEI, plus every entity of the proprietary list that has no LEI.
 
 | Column | Content |
 | --- | --- |
@@ -103,9 +106,21 @@ Two catch-all entities that no register carries are always in it:
 | `XOTHERX0000000000064` | `Other` | `LEI_OTHER` | collects what an aggregation does not show on its own -- the EMIR and SFTR data quality monitoring files the reporting counterparties below its top fifteen under it |
 | `XUNKNOWNX00000000025` | `Unknown` | `LEI_UNKNOWN` | an entity that could not be identified |
 
-### The public table (`public`)
+### The two histories (`main` and `public`)
 
-The columns of `main` except for `id` and the `internal_id_*` columns, which the entity master data set itself adds, plus `ref_date`: the reference date of the GLEIF data it was built from, which is what dates the table -- the day of the golden copy of the Bronze layer, or the day of the latest publication the history of [`fincommons.gleif`](../gleif/README.md) has applied where GLEIF is read from there. It is a date, the same on every row, and the columns stand in the order of `PUBLIC_COLUMNS` whichever way GLEIF was read.
+**One row per version of an entity:** a new version begins whenever anything the table states about the entity changes. Each version carries the columns of `compact` but `id`, and four columns of bookkeeping, as the FIRDS history and the GLEIF history do:
+
+| Column | Content |
+| --- | --- |
+| `record_hash` | A SHA-256 digest of what the version states; a new version begins where it changes. |
+| `valid_from` | The first day the version held: the day of the build that first described the entity this way. |
+| `valid_to` | The last day it held, both days inclusive; empty while it is in force. |
+| `latest_record` | Whether it is the newest version of its entity, one that has ended included. |
+
+- **`main`** is keyed by `entity_key`: the LEI, or `internal:` and the `INTERNALID_1` of an entity the proprietary list holds without one. It has no `id`, since that number belongs to one build of `compact`.
+- **`public`** is keyed by `lei`. It has no `internal_id_*` columns, which the entity master data set itself adds, and it has `ref_date`: the reference date of the GLEIF data the build that began the version was made from -- the day of the golden copy of the Bronze layer, or of the latest publication of the history of [`fincommons.gleif`](../gleif/README.md). The reference date is kept with a version but is not part of what it states, so a newer copy of GLEIF that changed nothing about an entity begins no version of it. The columns stand in the order of `PUBLIC_HISTORY_COLUMNS` whichever way GLEIF was read.
+
+How a build is set against a history, and what that makes of an entity that changed, ended or came back, is under [The histories](#the-histories).
 
 ### Sectors
 
@@ -126,20 +141,40 @@ An entity on more than one register takes the sector of the one higher in this t
 
 ### The data contracts
 
-What the columns of the two tables hold, and what a reader may rely on, is stated by their data contracts in the Open Data Contract Standard, `data/contract_entitymasterdata_silver_public.yaml` and `data/contract_entitymasterdata_silver_main.yaml`, which `data/product_entitymasterdata.yaml` names as the output ports of the module, the public table first since the main one is built from it. They are the one place the columns are described -- `fincommons.describe_column("sector", dataset="entitymasterdata")` reads its answer from there -- and the tests hold `PUBLIC_COLUMNS` and `COLUMNS` to them.
+What the columns of the three tables hold, and what a reader may rely on, is stated by their data contracts in the Open Data Contract Standard, `data/contract_entitymasterdata_silver_public.yaml`, `data/contract_entitymasterdata_silver_main.yaml` and `data/contract_entitymasterdata_silver_compact.yaml`, which `data/product_entitymasterdata.yaml` names as the output ports of the module, the public history first since the main one is built from it. They are the one place the columns are described -- `fincommons.describe_column("sector", dataset="entitymasterdata")` reads its answer from there -- and the tests hold `PUBLIC_HISTORY_COLUMNS`, `MAIN_HISTORY_COLUMNS` and `COLUMNS` to them.
 
-- **The public table** is keyed by `lei`, and its contract holds it to one row per LEI, one reference date on every row, a `sector` and a `subsector` from the vocabulary under [Sectors](#sectors), and a subsector only for a CCP or a fund.
-- **The main table** is keyed by `id`, the running number of the build, and its contract holds it to ids running from one without gaps, one row per LEI where there is one, and the two catch-all entities. Its sectors are not checked, because a proprietary list may describe an entity in a vocabulary of its own. `lei` is no key of the main table, since an entity of the proprietary list may have none.
-- **Measured:** built on 27 November 2026 from the registers then in the Bronze layer and the GLEIF history, the public table held 3,508,564 entities and the main one 3,508,566, and every rule held.
+- **Both histories** are keyed by their key and `valid_from`, and their contracts hold them to one version per key and day, at most one version in force and exactly one latest version per key, and versions of a key that neither end before they begin nor overlap.
+- **The public history** is held besides to a `sector` and a `subsector` from the vocabulary under [Sectors](#sectors), and a subsector only for a CCP or a fund.
+- **The main history** is held to the two catch-all entities being in force. Its sectors are not checked, because a proprietary list may describe an entity in a vocabulary of its own.
+- **`compact`** is keyed by `id`, the running number of the build, and its contract holds it to ids running from one without gaps, one row per LEI where there is one, and the two catch-all entities. `lei` is no key of it, since an entity of the proprietary list may have none.
+- **Measured:** built on 27 November 2026 from the registers then in the Bronze layer and the GLEIF history, the public table held 3,508,564 entities and the main one 3,508,566, and every rule held. That was the table of one row per entity that `compact` now is; the histories have not been measured on the full registers yet.
 - **The fund columns** keep what the ECB register says where the module does not abbreviate it: `if_ucits_compl` holds `Non-UCITS compliant, other than AIF` for 317 funds, and `if_policy` the register's own words (`Bonds`, `Equities`, `Mixed`, `Real estate`, ...).
 
 ## Common tasks
 
-**Read the entity master data set, or the public part of it.**
+**Read the entity master data set, or its histories.**
 
 ```python
-em.connect_to_entitymasterdata(spark, config_path)            # the entity master data set
-em.connect_to_entitymasterdata(spark, config_path, "public")  # the public sources alone
+em.connect_to_entitymasterdata(spark, config_path)            # as it stands, one row per entity
+em.connect_to_entitymasterdata(spark, config_path, "main")    # its history
+em.connect_to_entitymasterdata(spark, config_path, "public")  # the history of the public sources alone
+```
+
+<a id="what-held-on-a-day"></a>**What held on a day.** `entities_on` reads the version of every entity that held on the day from a history, `main` unless `"public"` is asked for, so that the counterparties of a report can be described as of its own reference date:
+
+```python
+import datetime
+
+entities = em.entities_on(spark, config_path, datetime.date(2026, 6, 30))
+report.join(entities.select("lei", "sector"), report.counterparty_lei == entities.lei, "left")
+```
+
+A day before a history begins finds no entity in it. `main` begins with its first build, since the proprietary list keeps no past of its own; `public` with the first day it was built for, or, rebuilt, the first snapshot the Bronze layer holds.
+
+**Build the public history from every snapshot the Bronze layer holds.** The first time, or to take in a day before the last one applied:
+
+```python
+em.rebuild_entitymasterdata_history(spark, config_path)
 ```
 
 **Give the counterparties of a report a sector.** Join on the LEI; `report` stands for any data frame with a column `counterparty_lei`.
@@ -159,7 +194,7 @@ em.connect_to_entitymasterdata(spark, config_path) \
     .where(F.array_contains("mic", "XWBO")).select("lei", "name", "mic").show()
 ```
 
-**The registers as they stood on a day.** `entities_as_of` combines the latest snapshot of every register on or before the day by the rules of the public table, and also returns which snapshot each register was read from (`None` where it had none by then).
+**The registers as they stood on a day.** `entities_as_of` combines the latest snapshot of every register on or before the day by the rules of the public table, and also returns which snapshot each register was read from (`None` where it had none by then). It works from the Bronze layer alone, while `entities_on` reads what the history recorded; for a day the public history covers, the two agree.
 
 ```python
 import datetime
@@ -177,13 +212,13 @@ em.write_sector_counts(spark, config_path)
 FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render entitymasterdata-sector-report.qmd
 ```
 
-**Put your own list in front of the public data.** Save it as `{bronze}/internal/entitymasterdata_internal.csv` (columns in [The proprietary list](#the-proprietary-list)) and rebuild `main`:
+**Put your own list in front of the public data.** Save it as `{bronze}/internal/entitymasterdata_internal.csv` (columns in [The proprietary list](#the-proprietary-list)) and carry `main` forward, which rewrites `compact` as well. A list corrected later on the same day replaces what the day recorded rather than adding a version:
 
 ```python
 em.update_silver_entitymasterdata(spark, config_path)
 ```
 
-**Store the tables as Delta.**
+**Store `compact` as Delta.** The histories are Delta tables whatever is asked.
 
 ```python
 em.update_entitymasterdata(spark, config_path, file_format = "delta")
@@ -202,7 +237,7 @@ em.download_gleif_level_2(config_path, "https://leidata-preview.gleif.org/storag
 
 1. the downloads that can be automated ([Sources](#1-sources-and-the-landing-zone));
 2. the import of everything the landing zone holds into the Bronze layer ([The Bronze layer](#2-the-bronze-layer));
-3. the public table, then the entity master data set ([The public table](#3-the-public-table), [The final table](#4-the-final-table)).
+3. the public history, then the history of the entity master data set and `compact` ([The public table](#3-the-public-table), [The final table](#4-the-final-table)), each carried forward to the day of the run.
 
 ```python
 em.update_entitymasterdata(
@@ -216,8 +251,8 @@ em.update_entitymasterdata(
 - **Every register is downloaded on each run:** the GLEIF golden copies from the links given, or else the latest publication the Bronze layer lacks, and the list of CCPs and the registers of the ECB and EIOPA.
 - **The GLEIF links are optional.** Where they are not given, the latest golden copy is downloaded unless the Bronze layer holds one of its day. A link that is given is downloaded, and its failure stops the update, since it was asked for.
 - **Other download failures do not stop it.** A register whose download fails is logged as an error and the update carries on with the register the Bronze layer already holds -- so a cluster without internet access, a host that is down or a page that has changed does not stop the update.
-- **`file_format`** is passed on to both steps of the Silver layer, so the storage format is chosen here as well. Both tables are checked before anything is downloaded, so that a format either of them refuses does not surface only after the downloads.
-- **Each update replaces its tables** rather than adding to them, so a run can simply be repeated.
+- **`file_format`** is passed on to `compact`, so its storage format is chosen here as well; the histories are Delta tables. The tables are checked before anything is downloaded, so that a format `compact` refuses, or a table written before the histories, does not surface only after the downloads.
+- **A run carries each history forward to the day it runs on.** A second run on the same day replaces what the first recorded rather than adding to it, so a run can simply be repeated. Run it once a day at most where a version should mean a day; a register downloaded on a Friday that changed on the Tuesday is a version of the Friday.
 - **With the GLEIF history**, run [`gleif.update_gleif` and `gleif.update_gleif_mic_lei`](../gleif/README.md#running-it-on-a-schedule) first, so that this module reads their newest state.
 
 ## How it works
@@ -397,9 +432,9 @@ A GLEIF entry in the Bronze layer is therefore a parquet *directory* where a ses
 em.update_silver_entitymasterdata_public(spark, config_path)
 ```
 
-**`update_silver_entitymasterdata_public` combines the most recent version of every register in the Bronze layer into one row per lei,** stored in the Silver layer under `{silver layer of entitymasterdata}/public`.
+**`update_silver_entitymasterdata_public` combines the most recent version of every register in the Bronze layer into one row per lei, and carries the history `public` forward by it** -- stored in the Silver layer under `{silver layer of entitymasterdata}/public` (see [The histories](#the-histories)).
 
-* `file_format`: The format the table is stored in, `'parquet'` or `'delta'`. Where it is left out, the configuration file decides: a Silver layer addressed by path is written as parquet, and a table that exists already keeps the format it is stored in. See [Storage format and catalogue](#storage-format-and-catalogue) for what the choice amounts to.
+* `day`: The day the build describes. Where it is left out, the latest snapshot of every register is combined and the build is dated today. Where it is given, the registers are combined as they stood on that day, by `entities_as_of`.
 
 What each source supplies:
 
@@ -440,15 +475,16 @@ The insurance register stands above the register of institutions for occupationa
 em.update_silver_entitymasterdata(spark, config_path)
 ```
 
-**`update_silver_entitymasterdata` puts a proprietary list in front of the public data** and writes the entity master data set to `{silver layer of entitymasterdata}/main`.
+**`update_silver_entitymasterdata` puts a proprietary list in front of the public data of the day,** carries the history of the entity master data set forward by it under `{silver layer of entitymasterdata}/main`, and writes the versions in force as `{silver layer of entitymasterdata}/compact`.
 
-* `file_format`: The format the table is stored in, `'parquet'` or `'delta'`, decided as for the public table where it is left out. It says nothing about the format of the public table this one is built from, which is read in whichever format it was written in, so the two tables need not agree.
+* `file_format`: The format `compact` is stored in, `'parquet'` or `'delta'`. Where it is left out, the configuration file decides: a Silver layer addressed by path is written as parquet, and a table that exists already keeps the format it is stored in. See [Storage format and catalogue](#storage-format-and-catalogue) for what the choice amounts to. The history is a Delta table whatever is asked.
+* `day`: The day the build describes, today where it is left out. The public history is read as it stood on that day, and has to have begun by then.
 
-**Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are all kept, since there is nothing to match them on.
+**Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are all kept, since there is nothing to match them on, and the history knows them by their `INTERNALID_1`.
 
-**`mic` is the exception to the proprietary description winning:** it is GLEIF's identifier of the markets an lei operates rather than a description of the entity, so it is taken by lei whichever source describes the entity, and the proprietary list has no column for it. A public table built before the `mic` column existed is still read, as one without MICs.
+**`mic` is the exception to the proprietary description winning:** it is GLEIF's identifier of the markets an lei operates rather than a description of the entity, so it is taken by lei whichever source describes the entity, and the proprietary list has no column for it.
 
-**The catch-all entities.** The table also carries two catch-all entities that no register does (see [the table above](#the-entity-master-data-set-main)). Both LEIs have the form ISO 17442 gives an lei, check digits included, so they pass wherever an lei is checked. No lei of the GLEIF golden copy of 8 September 2026 begins with `XOTH` or `XUNK`. A proprietary list that describes either of them takes precedence, as it does for any other entity.
+**The catch-all entities.** The table also carries two catch-all entities that no register does (see [the table above](#the-entity-master-data-set-compact)). Both LEIs have the form ISO 17442 gives an lei, check digits included, so they pass wherever an lei is checked. No lei of the GLEIF golden copy of 8 September 2026 begins with `XOTH` or `XUNK`. A proprietary list that describes either of them takes precedence, as it does for any other entity.
 
 #### The proprietary list
 
@@ -463,7 +499,7 @@ if that file exists, and expects a comma-separated file with a header row and th
 | Column | Content |
 | --- | --- |
 | `LEI` | The LEI of the entity, where it has one. An entity without one is kept as it stands. |
-| `INTERNALID_1` to `INTERNALID_4` | The identifiers the organisation knows the entity by. Any that are not used may be left out of the file. |
+| `INTERNALID_1` to `INTERNALID_4` | The identifiers the organisation knows the entity by. Any that are not used may be left out of the file, except `INTERNALID_1` where the list holds an entity without an LEI: the history knows such an entity by it. |
 | `NAME` | The name of the entity. |
 | `CTRY` | The ISO-2 code of its country. |
 | `SECTOR`, `SUBSECTOR` | The sector, in the vocabulary of the [sector table](#sectors). |
@@ -474,17 +510,46 @@ The columns are taken from the header, so they may come in any order and the ide
 
 * without an `LEI` column, which would displace nothing;
 * with a column the table above does not name -- `Sector` for `SECTOR`, say, or a `MIC` column -- which would otherwise be dropped when the table is written, with everything the list says under it;
-* that describes an LEI more than once, however it is spelled, since the choice between the two rows would then be left to the order Spark reads them in.
+* that describes an LEI more than once, however it is spelled, since the choice between the two rows would then be left to the order Spark reads them in;
+* that holds an entity with neither an LEI nor an `INTERNALID_1`, or two entities without an LEI under the same `INTERNALID_1` (blanks around it aside), since the history could not tell such an entity from the next one.
+
+An entity of the list without an LEI that is given one later begins anew under it: the version under its `INTERNALID_1` ends, and one under the LEI begins.
+
+#### The histories
+
+**A history is fed by complete builds, each a full copy of one day,** as the GLEIF history is fed by GLEIF's full copies: the registers publish their current state and nothing about when it changed. The logic is in `fincommons.entitymasterdata.history`, written as transformations of data frames, and the build is set against the latest version of every key:
+
+| The key in the build | What happens |
+| --- | --- |
+| not in the history yet | a version begins on the day |
+| states what its open version states | nothing |
+| states something else | the open version ends on the day before, and a new one begins on the day |
+| absent, its version open | the version ends on the day before, and stays the latest record: it is the last state known, and it ended |
+| back after it had ended | a new version begins on the day |
+
+- **A version begins on the day of the build that first held it,** which is as precise as the builds are frequent.
+- **What a version states** is every column but its key, the bookkeeping and `ref_date`, digested into `record_hash`.
+- **A day is applied once; applying it again replaces it.** A second build of the last day applied first takes back what that day did -- the versions it began are removed, those it closed are opened again -- and then applies the new build. Every version a day closes ends on the day before it, so what a day did can be told from the table alone. A day before the last one applied is refused, since applying it would rewrite what came after; `rebuild_entitymasterdata_history` builds the public history afresh instead.
+- **A day is applied in one Delta commit,** which rewrites the history whole and names the day in its `userMetadata` -- `entitymasterdata-silver-public:2026-11-28` -- so that the last day applied is read off the table even where nothing changed on it.
+- **A table of one row per entity is refused.** A `public` or `main` table stored as parquet, or as Delta without `valid_from`, is what the module wrote before it kept a history. The update refuses it rather than beginning a history over it that would say nothing of the snapshots the Bronze layer still holds: move it aside and run `rebuild_entitymasterdata_history`, then `update_silver_entitymasterdata`.
+
+**`rebuild_entitymasterdata_history` builds the public history from every snapshot the Bronze layer holds,** one commit per day: each reference date of a snapshot of any register, GLEIF's golden copies included, combined by `entities_as_of`. It replaces the history there is, so it is the way to begin a history over snapshots collected before it, or to take in a day before the last one applied; the versions replaced stay readable by Delta's time travel until they are vacuumed. `main` is not rebuilt -- the proprietary list keeps no past of its own -- and is carried forward from where it stands by the next update. Where GLEIF is read from the history of `fincommons.gleif`, which changes on more days than the Bronze layer holds snapshots of, `days` can add the days in between.
+
+```python
+em.rebuild_entitymasterdata_history(spark, config_path)
+```
 
 #### Storage format and catalogue
 
-**Parquet is the default; ask for Delta where a table may be queried while it is rebuilt.** Each update replaces its table rather than adding to it. Parquet is the default, because it is the format every engine reads without a further dependency. A Delta update replaces the table in a single transaction, so a reader sees either the previous version in full or the new one, never a half-written file, and the previous versions remain readable. A parquet update deletes the table before it writes the new one, which leaves a window in which a reader finds it missing or half-written.
+**The two histories are Delta tables;** a day is applied by rewriting a history in one transaction, which parquet has no way to do.
+
+**For `compact`, parquet is the default; ask for Delta where it may be queried while it is rebuilt.** Each update replaces it rather than adding to it. Parquet is the default, because it is the format every engine reads without a further dependency. A Delta update replaces the table in a single transaction, so a reader sees either the previous version in full or the new one, never a half-written file, and the previous versions remain readable. A parquet update deletes the table before it writes the new one, which leaves a window in which a reader finds it missing or half-written.
 
 `connect_to_entitymasterdata` reads a table in whichever form it is addressed and stored in, so the choice does not have to be repeated when the table is queried.
 
 **A table that exists already keeps its format.** An update that asks for the other one is refused before anything is written, because Delta will not adopt parquet files it has no transaction log for, and parquet written over a Delta table would throw its history away. Delete the directory before the first update in the new format to change it. The storage itself is shared with the other modules and described in `fincommons.storage`.
 
-**The Silver layer may instead be addressed by catalogue name,** which puts the two tables within reach of Unity Catalog's grants and lineage. The configuration file alone says so; no argument of the updates has to change:
+**The Silver layer may instead be addressed by catalogue name,** which puts the three tables within reach of Unity Catalog's grants and lineage. The configuration file alone says so; no argument of the updates has to change:
 
 ```yaml
 entitymasterdata:
@@ -494,7 +559,7 @@ entitymasterdata:
         table: fincommons.entitymasterdata
 ```
 
-The tables are then `fincommons.entitymasterdata.public` and `fincommons.entitymasterdata.main`, and they are always Delta tables, because that is what a Unity Catalog managed table is. Asking for `file_format = 'parquet'` there is refused before anything is read. `ref_silver_public` and `ref_silver_main` say where the tables live in either case; `path_silver_public` and `path_silver_main` are `None` for a table in the catalogue.
+The tables are then `fincommons.entitymasterdata.public`, `fincommons.entitymasterdata.main` and `fincommons.entitymasterdata.compact`, and they are always Delta tables, because that is what a Unity Catalog managed table is. Asking for `file_format = 'parquet'` there is refused before anything is read. `ref_silver_public`, `ref_silver_main` and `ref_silver_compact` say where the tables live in either case; `path_silver_public`, `path_silver_main` and `path_silver_compact` are `None` for a table in the catalogue.
 
 ### 5 The sector report
 
@@ -521,7 +586,7 @@ FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render entitymasterdata-sector-repo
 | --- | --- | --- |
 | `landing` | the downloaded registers, in `gleif/level_1`, `gleif/level_2`, `ecb/investment_fund`, `ecb/mfi`, `ecb/fvc`, `ecb/psri`, `eiopa/insurance_undertaking`, `eiopa/iorp`, `esma/ccp` | no, a directory |
 | `bronze` | the imported registers as parquet, in the same folders, plus `internal/entitymasterdata_internal.csv`, the proprietary list | no, a directory |
-| `silver` | the tables `public` and `main`, and the sector counts | yes, as `table: <catalogue>.<schema>` (see [Storage format and catalogue](#storage-format-and-catalogue)) |
+| `silver` | the tables `public`, `main` and `compact`, and the sector counts | yes, as `table: <catalogue>.<schema>` (see [Storage format and catalogue](#storage-format-and-catalogue)) |
 
 A `gleif` section, read by [`fincommons.gleif`](../gleif/README.md#configuration), switches on reading GLEIF from its history and the MICs.
 
@@ -533,9 +598,11 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 
 | Function | What it does |
 | --- | --- |
-| `update_entitymasterdata(spark, config_path, url_gleif_level_1=None, url_gleif_level_2=None, file_format=None)` | The whole pipeline: downloads, Bronze import, both Silver tables. |
-| `connect_to_entitymasterdata(spark, config_path, table="main")` | Open `"main"` or `"public"`. |
-| `entities_as_of(spark, config_path, day)` | The public entity master data as the registers stood on `day`; returns the frame and the snapshot each register was read from. |
+| `update_entitymasterdata(spark, config_path, url_gleif_level_1=None, url_gleif_level_2=None, file_format=None)` | The whole pipeline: downloads, Bronze import, the two histories carried forward to today, `compact`. |
+| `connect_to_entitymasterdata(spark, config_path, table="compact")` | Open `"compact"`, `"main"` or `"public"`. |
+| `entities_on(spark, config_path, day, table="main")` | The version of every entity that held on `day`, from the history `"main"` or `"public"`. |
+| `rebuild_entitymasterdata_history(spark, config_path, days=None)` | Build the public history afresh from every snapshot of the Bronze layer, or from `days`; returns what each day did. |
+| `entities_as_of(spark, config_path, day)` | The public entity master data as the registers stood on `day`, combined afresh from the Bronze layer; returns the frame and the snapshot each register was read from. |
 | `sector_counts_over_time(spark, config_path, dates=None)` | The entities per sector, subsector and investment policy on every date, as two pandas frames. |
 | `write_sector_counts(spark, config_path)` | Write those counts for the sector report. |
 | `create_directory_tree(config_path)` | Create the folders of the landing zone, the Bronze layer and a Silver layer addressed by path; can be repeated. |
@@ -550,8 +617,8 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 | `download_eiopa_insurance_undertaking`, `download_eiopa_iorp` | EIOPA's registers (each takes `config_path`). |
 | `download_esma_ccp(config_path)` | ESMA's lists of CCPs. |
 | `update_from_landing_to_bronze(config_path, spark=None)` | Import everything the landing zone holds into the Bronze layer. |
-| `update_silver_entitymasterdata_public(spark, config_path, file_format=None)` | Build the public table. |
-| `update_silver_entitymasterdata(spark, config_path, file_format=None)` | Build the entity master data set. |
+| `update_silver_entitymasterdata_public(spark, config_path, day=None)` | Carry the public history forward to `day`, today where left out. |
+| `update_silver_entitymasterdata(spark, config_path, file_format=None, day=None)` | Carry the history of the entity master data set forward to `day`, and write `compact`. |
 
 **Helpers**
 
@@ -561,11 +628,14 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 | `gleif_from_history(spark, config_path, day=None)` | GLEIF's entities and relationships from that history, in this module's names. |
 | `gleif_mic_lei(spark, config_path)` | The MICs GLEIF links to each LEI now, or `None` where the history has not been built. |
 | `combine_registers(...)` | The rules the public table is built by, applied to one snapshot of each register. |
+| `history_days(config_path)` | Every reference date of a snapshot the Bronze layer holds, which a rebuild is carried through. |
+| `applied_day(spark, ref, table)` | The last day applied to a history, read off the tag of its commit. |
+| `history.records_as_of`, `history.current_records`, `history.latest_records` | What a history frame held on a day, the versions in force, the latest version of every key. |
 | `lei_is_valid(lei)` | Whether an LEI has the check digits of ISO 17442. |
-| `ref_silver_public`, `ref_silver_main`, `path_silver_public`, `path_silver_main`, `path_landing_*`, `path_bronze_*` | Where the files and tables live. |
+| `ref_silver_public`, `ref_silver_main`, `ref_silver_compact`, `path_silver_public`, `path_silver_main`, `path_silver_compact`, `path_landing_*`, `path_bronze_*` | Where the files and tables live. |
 | `migrate_folder_names(config_path)` | Rename the hyphenated folders and files of an older lake to the snake_case names the module reads. |
 
-**Constants:** `LEI_OTHER`, `LEI_UNKNOWN`, `ESMA_EU_CCP_URL`, `ESMA_TC_CCP_URL`, `ESMA_CCP_MINIMUM`, `GLEIF_LATEST_URL`, `COLUMNS` (the columns of `main`, in order).
+**Constants:** `LEI_OTHER`, `LEI_UNKNOWN`, `ESMA_EU_CCP_URL`, `ESMA_TC_CCP_URL`, `ESMA_CCP_MINIMUM`, `GLEIF_LATEST_URL`, `COLUMNS` (the columns of `compact`, in order), `PUBLIC_HISTORY_COLUMNS` and `MAIN_HISTORY_COLUMNS` (those of the two histories).
 
 ### Further reading
 
@@ -575,7 +645,7 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 
 ### Tests
 
-The module is covered by the tests in `tests/test_entitymasterdata.py`, which run against the local Spark session built by `tests/conftest.py`. Nothing in them reaches GLEIF, the ECB, EIOPA or ESMA: the landing zone fixtures are written inline in the shapes the publishers use, and every download is given a response of its own.
+The module is covered by the tests in `tests/test_entitymasterdata.py` and, for the rules of the history alone, `tests/test_entitymasterdata_history.py`, which run against the local Spark session built by `tests/conftest.py`. Nothing in them reaches GLEIF, the ECB, EIOPA or ESMA: the landing zone fixtures are written inline in the shapes the publishers use, and every download is given a response of its own.
 
 | Group | Covers |
 | --- | --- |
@@ -584,8 +654,9 @@ The module is covered by the tests in `tests/test_entitymasterdata.py`, which ru
 | the Bronze layer | the reference date read off the name, the file leaving the landing zone only once it has been written -- the list of CCPs included, one per day of download, with an undated list of an earlier version dated by the day it was written -- a file that cannot be read staying where it is, files of another kind being left alone and named in a warning, the monthly and the quarterly list of investment funds, a missing LEI staying missing, MFI postcodes kept as text, and the import carrying on where the list of CCPs was never downloaded; the MFI list and EIOPA's registers read from their CSV as text, both spellings of EIOPA's dates, a workbook with mixed cells, and the lists of FVCs and PSRIs dated at the end of their period |
 | the public table | the name and country from GLEIF, the sector each register contributes, which register wins where two describe the same entity, the fund characteristics surviving a register that outranks the fund register, a register that carries an LEI twice answering the same way whichever order the file holds the rows in, telling the two Level 2 relationships apart, reading only the relationships that are still active, the fallback sector for an unrecognised MFI category, using the most recent register, and reporting a register the Bronze layer never received |
 | how an LEI is written | a trailing space, lower case and a non-breaking space in a register, a parent written differently in the Level 2 data, and an LEI still malformed being named with its register |
-| the entity master data set | the public data passing through, the catch-all entities and the form of their LEIs, the numbering, the promised columns, what a proprietary list displaces -- written differently included --, entities without an LEI, leading zeros, a list describing an LEI twice, carrying a column the table does not have or no LEI column being refused, and the storage format of both tables |
-| GLEIF and MICs from `fincommons.gleif` | names, countries and parents read from the GLEIF history as they stand and as they stood; every MIC an entity operates, as a sorted list; the MICs of now and of a day; the table built without the MIC-to-LEI history; an entity the proprietary list describes keeping its MICs; a public table built before the `mic` column; a `MIC` column in the proprietary list being refused |
+| the entity master data set | the public data passing through, the catch-all entities and the form of their LEIs, the numbering, the promised columns, what a proprietary list displaces -- written differently included --, entities without an LEI, leading zeros, a list describing an LEI twice, carrying a column the table does not have or no LEI column being refused, and the storage format of `compact` |
+| GLEIF and MICs from `fincommons.gleif` | names, countries and parents read from the GLEIF history as they stand and as they stood; every MIC an entity operates, as a sorted list; the MICs of now and of a day; the table built without the MIC-to-LEI history; an entity the proprietary list describes keeping its MICs; a `MIC` column in the proprietary list being refused |
+| the histories and `compact` | a key that is new, unchanged, changed, emptied, gone or back; a newer reference date alone beginning no version; what held on a day; the last day undone and applied again; the key of an entity without an LEI; the public history carried from one day to the next, rebuilt from every snapshot, replaced by a rebuild and agreeing with `entities_as_of`; a day before the last one refused; the list corrected on the day, changed on a later one, an entity taken off it; `compact` as the versions in force; an entity without an LEI and an `INTERNALID_1`, or two sharing one, refused; a table written before the history refused in either format; the histories being Delta whatever `compact` is; and each day named by its commit |
 
 Some of these are worth naming, because they are pinned to rules that are easy to undo by accident rather than to behaviour that would obviously break:
 
@@ -610,8 +681,10 @@ pytest tests/test_entitymasterdata.py
 - **The Bronze import stops on a file it cannot read, on every run.** A file that cannot be read stays in the landing zone by design -- often a GLEIF error page stored from a stale link by hand. Remove it from the landing zone; then download from a fresh link.
 - **A register saved by hand is ignored, with a warning.** Only `.xlsx` workbooks (and `.csv` where the register comes as one) are read, not `.xls`. Save it again as `.xlsx`.
 - **The import of the GLEIF golden copy is killed on a machine with 8 GB.** It was read with pandas. Pass the session: `update_from_landing_to_bronze(config_path, spark)`.
-- **An update is refused because of the format.** A table keeps the format it is stored in, and parquet is refused for a table in a catalogue. Delete the directory before the first update in the new format.
-- **The proprietary list is refused.** It has no `LEI` column, a column the [list's table](#the-proprietary-list) does not name, or an LEI described twice.
+- **An update is refused because of the format.** `compact` keeps the format it is stored in, and parquet is refused for a table in a catalogue. Delete the directory before the first update in the new format.
+- **An update is refused with "Move it aside".** The `public` or `main` table was written before the module kept a history, as one row per entity. Move the directory aside, run `rebuild_entitymasterdata_history`, then `update_silver_entitymasterdata`.
+- **An update is refused because the day is before the last one applied.** A history is carried forward one day at a time. Run `rebuild_entitymasterdata_history` to take in an earlier day of the public history.
+- **The proprietary list is refused.** It has no `LEI` column, a column the [list's table](#the-proprietary-list) does not name, an LEI described twice, or an entity without an LEI whose `INTERNALID_1` is missing or shared with another.
 - **A warning names a malformed LEI.** A register carries an LEI that does not have eighteen letters or digits and two check digits even after normalisation; it will not match GLEIF.
 - **A warning names MFI categories.** The ECB used a category the module does not recognise; those entities have sector `MFI`.
 - **The list of CCPs is refused.** ESMA's layout changed so that too few CCPs were read, or a third-country CCP has no Tier; the list held is kept. Store a reviewed list by hand as `YYYYMMDD.csv` in `esma/ccp` if needed.

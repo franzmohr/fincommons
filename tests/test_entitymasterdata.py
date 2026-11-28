@@ -245,7 +245,9 @@ def main(spark, config_path, catch_all=False):
 
 
 def public(spark, config_path):
-    return em.connect_to_entitymasterdata(spark, config_path, "public").toPandas()
+    """The public entity master data in force, without the bookkeeping of its history."""
+    history = em.connect_to_entitymasterdata(spark, config_path, "public")
+    return em.history.current_records(history).select(*em.PUBLIC_COLUMNS).toPandas()
 
 
 def entity(frame, lei):
@@ -1723,7 +1725,8 @@ def test_the_public_table_is_the_latest_registers_combined(spark, data_lake):
 
     combined = em.combine_registers(**registers_of(spark, data_lake))
 
-    table = em.connect_to_entitymasterdata(spark, data_lake, "public")
+    table = em.history.current_records(
+        em.connect_to_entitymasterdata(spark, data_lake, "public")).select(*em.PUBLIC_COLUMNS)
     assert combined.columns == table.columns
     assert rows_of(combined) == rows_of(table)
     assert {row.lei: row.sector for row in table.collect()} == {
@@ -2151,7 +2154,9 @@ def test_entities_without_an_lei_are_numbered_the_same_way_whatever_the_file_ord
 ):
     """Rows without an LEI all tie on it, so the number has to be settled by
     what they say rather than by the order Spark happens to read them in."""
-    write_internal(built, pandas.DataFrame({"LEI": [None, None], "NAME": names}))
+    write_internal(built, pandas.DataFrame(
+        {"LEI": [None, None], "INTERNALID_1": [f"ID {name}" for name in names],
+         "NAME": names}))
 
     em.update_silver_entitymasterdata(spark, built)
     frame = main(spark, built)
@@ -2234,60 +2239,41 @@ def test_an_internal_identifier_keeps_its_leading_zeros(spark, built):
     assert entity(main(spark, built), "LEI1").internal_id_1 == "007"
 
 
-def test_the_silver_tables_are_parquet_unless_delta_is_asked_for(spark, built):
+def test_compact_is_parquet_unless_delta_is_asked_for(spark, built):
     """Parquet is the default, because it is what every engine reads without a
     further dependency."""
     em.update_silver_entitymasterdata(spark, built)
 
-    for path in [em.path_silver_public(built), em.path_silver_main(built)]:
-        assert not os.path.isdir(os.path.join(path, "_delta_log"))
-        assert any(name.endswith(".parquet") for name in os.listdir(path))
+    path = em.path_silver_compact(built)
+    assert not os.path.isdir(os.path.join(path, "_delta_log"))
+    assert any(name.endswith(".parquet") for name in os.listdir(path))
 
 
-def test_the_silver_tables_are_delta_tables_where_that_is_asked_for(spark, data_lake):
+def test_compact_is_a_delta_table_where_that_is_asked_for(spark, built):
     """A Delta table replaces itself in one transaction, so a reader never sees
     the half-written file that overwriting a parquet file in place would leave
     behind."""
-    populated(data_lake, leis=["LEI1", "LEI2"])
-    em.update_silver_entitymasterdata_public(spark, data_lake, file_format="delta")
-    em.update_silver_entitymasterdata(spark, data_lake, file_format="delta")
+    em.update_silver_entitymasterdata(spark, built, file_format="delta")
 
-    assert os.path.isdir(os.path.join(em.path_silver_public(data_lake), "_delta_log"))
-    assert os.path.isdir(os.path.join(em.path_silver_main(data_lake), "_delta_log"))
+    assert os.path.isdir(os.path.join(em.path_silver_compact(built), "_delta_log"))
 
 
-def test_a_table_is_read_back_in_the_format_it_was_written_in(spark, data_lake):
+def test_a_table_is_read_back_in_the_format_it_was_written_in(spark, built):
     """The reader takes the format from the table rather than from the caller.
     Reading a Delta table as plain parquet would not fail; it would return the
     superseded files of earlier versions along with the current ones."""
-    populated(data_lake, leis=["LEI1", "LEI2"])
-    em.update_silver_entitymasterdata_public(spark, data_lake, file_format="delta")
-    em.update_silver_entitymasterdata(spark, data_lake, file_format="delta")
+    em.update_silver_entitymasterdata(spark, built, file_format="delta")
     # A second run leaves the first version of the table behind on disk.
-    em.update_silver_entitymasterdata(spark, data_lake, file_format="delta")
+    em.update_silver_entitymasterdata(spark, built, file_format="delta")
 
-    assert sorted(main(spark, data_lake).lei) == ["LEI1", "LEI2"]
-
-
-def test_the_two_tables_need_not_be_stored_in_the_same_format(spark, data_lake):
-    populated(data_lake, leis=["LEI1", "LEI2"])
-    em.update_silver_entitymasterdata_public(spark, data_lake, file_format="delta")
-    em.update_silver_entitymasterdata(spark, data_lake, file_format="parquet")
-
-    assert os.path.isdir(os.path.join(em.path_silver_public(data_lake), "_delta_log"))
-    assert not os.path.isdir(os.path.join(em.path_silver_main(data_lake), "_delta_log"))
-    assert sorted(main(spark, data_lake).lei) == ["LEI1", "LEI2"]
+    assert sorted(main(spark, built).lei) == ["LEI1", "LEI2"]
 
 
-@pytest.mark.parametrize(
-    "update",
-    ["update_silver_entitymasterdata_public", "update_silver_entitymasterdata"],
-)
-def test_an_unknown_file_format_is_reported_as_such(data_lake, update):
+def test_an_unknown_file_format_is_reported_as_such(data_lake):
     # The format is checked before the session is put to work, which is why
     # there is no session here to put to work.
     with pytest.raises(ValueError, match="csv"):
-        getattr(em, update)(None, data_lake, file_format="csv")
+        em.update_silver_entitymasterdata(None, data_lake, file_format="csv")
 
 
 def test_a_second_update_replaces_the_table_rather_than_adding_to_it(spark, built):
@@ -2324,9 +2310,10 @@ def test_a_silver_layer_in_the_catalogue_is_addressed_by_name(tmp_path):
 
     assert em.ref_silver_public(config_path).name == "lake.public"
     assert em.ref_silver_main(config_path).name == "lake.main"
+    assert em.ref_silver_compact(config_path).name == "lake.compact"
     assert em.path_silver_base(config_path) is None
     assert em.path_silver_main(config_path) is None
-    assert em.silver_format(em.ref_silver_main(config_path)) == "delta"
+    assert em.silver_format(em.ref_silver_compact(config_path)) == "delta"
     # The landing zone and the Bronze layer are still set up as directories.
     assert os.path.isdir(em.path_bronze_gleif_level_1(config_path))
 
@@ -2339,8 +2326,7 @@ def test_the_folders_can_be_renamed_beside_a_silver_layer_in_the_catalogue(tmp_p
 
 @pytest.mark.parametrize(
     "update",
-    ["update_silver_entitymasterdata_public", "update_silver_entitymasterdata",
-     "update_entitymasterdata"],
+    ["update_silver_entitymasterdata", "update_entitymasterdata"],
 )
 def test_parquet_is_refused_for_a_silver_layer_in_the_catalogue(tmp_path, update):
     # Refused before the session is put to work, or anything downloaded.
@@ -2376,7 +2362,7 @@ def test_the_silver_layer_is_written_into_the_catalogue_where_the_configuration_
     # A second run replaces the tables rather than adding to them.
     em.update_silver_entitymasterdata(spark, config_path)
 
-    for table in ["public", "main"]:
+    for table in ["public", "main", "compact"]:
         name = f"{schema}.{table}"
         assert spark.catalog.tableExists(name)
         assert spark.sql(f"DESCRIBE DETAIL {name}").first()["format"] == "delta"
@@ -2645,17 +2631,19 @@ def test_gleif_is_read_from_its_history_where_it_has_been_built(spark, data_lake
 
 
 CONTRACTS = {"public": "fincommons.entitymasterdata.silver.public",
-             "main": "fincommons.entitymasterdata.silver.main"}
+             "main": "fincommons.entitymasterdata.silver.main",
+             "compact": "fincommons.entitymasterdata.silver.compact"}
 
 
 def test_the_columns_the_module_writes_are_those_of_its_contracts():
-    """The module names the columns of its tables in PUBLIC_COLUMNS and
-    COLUMNS, and a reader is told the contracts, so the two must agree in
-    names and order."""
+    """The module names the columns of its tables in PUBLIC_HISTORY_COLUMNS,
+    MAIN_HISTORY_COLUMNS and COLUMNS, and a reader is told the contracts, so
+    the two must agree in names and order."""
     from fincommons.contracts import load_contract, spark_schema
 
-    assert spark_schema(load_contract(CONTRACTS["public"])).names == em.PUBLIC_COLUMNS
-    assert spark_schema(load_contract(CONTRACTS["main"])).names == em.COLUMNS
+    assert spark_schema(load_contract(CONTRACTS["public"])).names == em.PUBLIC_HISTORY_COLUMNS
+    assert spark_schema(load_contract(CONTRACTS["main"])).names == em.MAIN_HISTORY_COLUMNS
+    assert spark_schema(load_contract(CONTRACTS["compact"])).names == em.COLUMNS
 
 
 def test_the_tables_are_the_tables_their_contracts_describe(spark, data_lake):
@@ -2679,8 +2667,16 @@ def test_the_tables_are_the_tables_their_contracts_describe(spark, data_lake):
     em.update_from_landing_to_bronze(data_lake)
     write_internal(data_lake, pandas.DataFrame(
         {"LEI": ["LEI6", None], "INTERNALID_1": ["007", "008"], "NAME": ["Six", "Eight"]}))
-    em.update_silver_entitymasterdata_public(spark, data_lake)
-    em.update_silver_entitymasterdata(spark, data_lake)
+    # Two days apart, with a change in between, so that the histories hold
+    # versions that ended as well as versions in force.
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=datetime.date(2026, 10, 1))
+    em.update_silver_entitymasterdata(spark, data_lake, day=datetime.date(2026, 10, 1))
+    write_internal(data_lake, pandas.DataFrame(
+        {"LEI": ["LEI6", None], "INTERNALID_1": ["007", "008"], "NAME": ["Six", "Nine"]}))
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=datetime.date(2026, 11, 1))
+    em.update_silver_entitymasterdata(spark, data_lake, day=datetime.date(2026, 11, 1))
+    assert em.connect_to_entitymasterdata(spark, data_lake, "main") \
+        .where("valid_to IS NOT NULL").count() == 1
 
     for table, identifier in CONTRACTS.items():
         frame = em.connect_to_entitymasterdata(spark, data_lake, table)
@@ -2694,7 +2690,9 @@ def test_the_tables_are_the_tables_their_contracts_describe(spark, data_lake):
                 assert frame.where(F.col(prop["name"]).isNull()).count() == 0, prop["name"]
         key = [p["name"] for p in sorted((p for p in properties if p.get("primaryKey")),
                                          key=lambda p: p["primaryKeyPosition"])]
-        assert key == {"public": ["lei"], "main": ["id"]}[table]
+        assert key == {"public": ["lei", "valid_from"],
+                       "main": [em.history.ENTITY_KEY, "valid_from"],
+                       "compact": ["id"]}[table]
         assert frame.groupBy(*key).count().where("count > 1").count() == 0
         assert [r for r in check_quality(frame, contract) if r.passed is False] == [], table
 
@@ -2809,7 +2807,8 @@ def test_an_entity_the_internal_list_describes_keeps_its_mics(spark, data_lake):
     populated(data_lake, leis=["LEI1", "LEI2"])
     em.update_silver_entitymasterdata_public(spark, data_lake)
     write_internal(data_lake, pandas.DataFrame(
-        {"LEI": ["LEI1", None], "NAME": ["As we call it", "No LEI"]}))
+        {"LEI": ["LEI1", None], "INTERNALID_1": ["A1", "A2"],
+         "NAME": ["As we call it", "No LEI"]}))
 
     em.update_silver_entitymasterdata(spark, data_lake)
     frame = main(spark, data_lake)
@@ -2820,21 +2819,207 @@ def test_an_entity_the_internal_list_describes_keeps_its_mics(spark, data_lake):
     assert frame[frame.lei.isna()].mic.isna().all()
 
 
-def test_a_public_table_built_before_the_mic_column_is_still_read(spark, built):
-    from fincommons.entitymasterdata import common
-
-    table = common.read_silver(spark, common.ref_silver_public(built)).drop("mic")
-    # Held apart from the files it was read from, which the write replaces.
-    table = spark.createDataFrame(table.collect(), table.schema)
-    common.write_silver(table, common.ref_silver_public(built))
-
-    em.update_silver_entitymasterdata(spark, built)
-
-    assert main(spark, built).mic.isna().all()
-
-
 def test_a_mic_column_in_the_internal_list_is_refused(spark, built):
     write_internal(built, pandas.DataFrame({"LEI": ["LEI1"], "MIC": ["XWBO"]}))
 
     with pytest.raises(ValueError, match="does not have"):
         em.update_silver_entitymasterdata(spark, built)
+
+
+# The histories and the compact table
+# --------------------------------------------------------------------------
+
+
+def versions_of(spark, config_path, table, key, column="sector"):
+    """The versions of one key of a history, oldest first, as (value, from, to)."""
+    frame = em.connect_to_entitymasterdata(spark, config_path, table)
+    name = "lei" if table == "public" else em.history.ENTITY_KEY
+    return [(r[column], r.valid_from, r.valid_to)
+            for r in frame.where(frame[name] == key).orderBy("valid_from").collect()]
+
+
+def registers_on_two_days(config_path):
+    """LEI1 an insurer from 1 November 2026, LEI2 an MFI throughout."""
+    write_gleif_level_1(config_path, ["LEI1", "LEI2"], ["One", "Two"], ["AT", "DE"])
+    write_gleif_level_2(config_path, [])
+    write_ccp(config_path, [])
+    write_eiopa(config_path, [], file_name="20261001.xlsx")
+    write_eiopa(config_path, ["LEI1"], file_name="20261101.xlsx")
+    write_iorp(config_path, [])
+    write_ecb_mfi(config_path, [("LEI2", "Credit Institution")])
+    write_ecb_investment_fund(config_path, [])
+    em.update_from_landing_to_bronze(config_path)
+
+
+OCT, NOV = datetime.date(2026, 10, 1), datetime.date(2026, 11, 1)
+
+
+@pytest.fixture
+def built_in_october(spark, data_lake):
+    """A public history begun on 1 October 2026, from the public sources alone."""
+    populated(data_lake, leis=["LEI1", "LEI2"])
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=OCT)
+    return data_lake
+
+
+def test_the_public_history_records_what_changed_from_one_day_to_the_next(spark, data_lake):
+    registers_on_two_days(data_lake)
+
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=OCT)
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=NOV)
+
+    assert versions_of(spark, data_lake, "public", "LEI1") == [
+        (None, OCT, datetime.date(2026, 10, 31)), ("INUN", NOV, None)]
+    assert versions_of(spark, data_lake, "public", "LEI2") == [("CDTI", OCT, None)]
+
+
+def test_the_history_is_rebuilt_from_every_snapshot_of_the_bronze_layer(spark, data_lake):
+    registers_on_two_days(data_lake)
+
+    steps = em.rebuild_entitymasterdata_history(spark, data_lake)
+
+    assert [s["day"] for s in steps] == sorted(em.history_days(data_lake))
+    assert NOV in [s["day"] for s in steps]
+    assert [v[0] for v in versions_of(spark, data_lake, "public", "LEI1")] == [None, "INUN"]
+    on_oct = em.entities_on(spark, data_lake, datetime.date(2026, 10, 15), "public")
+    assert {r.lei: r.sector for r in on_oct.collect()} == {"LEI1": None, "LEI2": "CDTI"}
+
+
+def test_a_rebuild_replaces_the_history_there_was(spark, data_lake):
+    registers_on_two_days(data_lake)
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=datetime.date(2026, 12, 1))
+
+    em.rebuild_entitymasterdata_history(spark, data_lake)
+
+    assert em.applied_day(spark, em.ref_silver_public(data_lake), "public") == \
+        max(em.history_days(data_lake))
+    assert versions_of(spark, data_lake, "public", "LEI2")[0][1] == min(em.history_days(data_lake))
+
+
+def test_what_the_history_held_on_a_day_is_what_the_snapshots_combine_into(spark, data_lake):
+    registers_on_two_days(data_lake)
+    em.rebuild_entitymasterdata_history(spark, data_lake)
+    stated = [c for c in em.PUBLIC_COLUMNS if c != "ref_date"]
+
+    for day in (datetime.date(2026, 10, 15), datetime.date(2026, 11, 15)):
+        recorded = em.entities_on(spark, data_lake, day, "public").select(*stated)
+        combined, _ = em.entities_as_of(spark, data_lake, day)
+        assert rows_of(recorded) == rows_of(combined.select(*stated)), day
+
+
+def test_a_day_before_the_last_one_applied_is_refused(spark, data_lake):
+    registers_on_two_days(data_lake)
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=NOV)
+
+    with pytest.raises(ValueError, match="before the last one applied"):
+        em.update_silver_entitymasterdata_public(spark, data_lake, day=OCT)
+
+
+def test_the_list_corrected_on_the_day_replaces_what_the_day_recorded(spark, built_in_october):
+    write_internal(built_in_october, pandas.DataFrame(
+        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["CDTI"]}))
+    em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
+    write_internal(built_in_october, pandas.DataFrame(
+        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["OFI"]}))
+    em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
+
+    assert versions_of(spark, built_in_october, "main", "LEI1") == [("OFI", NOV, None)]
+
+
+def test_the_list_changed_on_a_later_day_begins_a_version(spark, built_in_october):
+    later = datetime.date(2026, 11, 20)
+    write_internal(built_in_october, pandas.DataFrame(
+        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["CDTI"]}))
+    em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
+    write_internal(built_in_october, pandas.DataFrame(
+        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["OFI"]}))
+    em.update_silver_entitymasterdata(spark, built_in_october, day=later)
+
+    assert versions_of(spark, built_in_october, "main", "LEI1") == [
+        ("CDTI", NOV, datetime.date(2026, 11, 19)), ("OFI", later, None)]
+    assert entity(main(spark, built_in_october), "LEI1").sector == "OFI"
+
+
+def test_an_entity_taken_off_the_list_ends_and_leaves_compact(spark, built_in_october):
+    later = datetime.date(2026, 11, 20)
+    path = write_internal(built_in_october, pandas.DataFrame(
+        {"LEI": [None], "INTERNALID_1": ["A1"], "NAME": ["One"]}))
+    em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
+    os.remove(path)
+    em.update_silver_entitymasterdata(spark, built_in_october, day=later)
+
+    assert versions_of(spark, built_in_october, "main", "internal:A1", "name") == [
+        ("One", NOV, datetime.date(2026, 11, 19))]
+    assert main(spark, built_in_october).lei.notna().all()
+    held = em.entities_on(spark, built_in_october, NOV)
+    assert held.where(held[em.history.ENTITY_KEY] == "internal:A1").count() == 1
+
+
+def test_compact_is_the_versions_in_force_numbered(spark, built):
+    em.update_silver_entitymasterdata(spark, built)
+
+    compact = em.connect_to_entitymasterdata(spark, built)
+    current = em.history.current_records(em.connect_to_entitymasterdata(spark, built, "main"))
+
+    assert compact.columns == em.COLUMNS
+    assert sorted(r.lei for r in compact.collect()) == sorted(r.lei for r in current.collect())
+    assert sorted(r.id for r in compact.collect()) == list(range(1, compact.count() + 1))
+
+
+def test_the_main_history_cannot_begin_before_the_public_one(spark, built):
+    with pytest.raises(ValueError, match="public history begins"):
+        em.update_silver_entitymasterdata(spark, built, day=datetime.date(2000, 1, 1))
+
+
+def test_an_internal_entity_with_neither_an_lei_nor_an_identifier_is_refused(spark, built):
+    write_internal(built, pandas.DataFrame(
+        {"LEI": [None], "INTERNALID_1": [None], "NAME": ["Nobody"]}))
+
+    with pytest.raises(ValueError, match="neither an LEI nor an INTERNALID_1"):
+        em.update_silver_entitymasterdata(spark, built)
+
+
+def test_two_internal_entities_without_an_lei_may_not_share_an_identifier(spark, built):
+    write_internal(built, pandas.DataFrame(
+        {"LEI": [None, None], "INTERNALID_1": ["A1", "A1 "], "NAME": ["One", "Two"]}))
+
+    with pytest.raises(ValueError, match="INTERNALID_1 given to more than one.*A1"):
+        em.update_silver_entitymasterdata(spark, built)
+
+
+@pytest.mark.parametrize("table", ["public", "main"])
+@pytest.mark.parametrize("file_format", ["parquet", "delta"])
+def test_a_table_written_before_the_history_is_refused(spark, data_lake, table, file_format):
+    """Begun over the table of one row per entity, the history would begin
+    today and say nothing of the snapshots the Bronze layer still holds."""
+    from fincommons.entitymasterdata import common
+
+    populated(data_lake)
+    old = spark.createDataFrame([("LEI1", "One")], "lei string, name string")
+    common.write_silver(old, common.TABLES[table](data_lake), file_format=file_format)
+
+    update = {"public": em.update_silver_entitymasterdata_public,
+              "main": em.update_silver_entitymasterdata}[table]
+    with pytest.raises(ValueError, match="Move it aside"):
+        update(spark, data_lake)
+
+
+def test_the_history_is_a_delta_table_whatever_compact_is(spark, built):
+    em.update_silver_entitymasterdata(spark, built, file_format="parquet")
+
+    for path in [em.path_silver_public(built), em.path_silver_main(built)]:
+        assert os.path.isdir(os.path.join(path, "_delta_log"))
+    assert not os.path.isdir(os.path.join(em.path_silver_compact(built), "_delta_log"))
+
+
+def test_each_day_applied_is_named_by_its_commit(spark, data_lake):
+    from fincommons.addressing import delta_table
+
+    registers_on_two_days(data_lake)
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=OCT)
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=NOV)
+
+    tags = [r.userMetadata for r in delta_table(spark, em.ref_silver_public(data_lake))
+            .history().orderBy("version").collect()]
+    assert tags == ["entitymasterdata-silver-public:2026-10-01",
+                    "entitymasterdata-silver-public:2026-11-01"]

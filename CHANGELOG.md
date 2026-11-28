@@ -29,6 +29,38 @@ release may change the public API, which `tests/test_public_api.py` lists.
   stays out of the comparison. The factsheet's other pages are unchanged:
   rendered against the same lake, their text is identical before and after
   but for the page numbers in the contents and one more definition.
+- `entitymasterdata`: the entity master data keeps a history. The Silver
+  tables `public` and `main` hold one row per version of an entity, with
+  `valid_from`, `valid_to`, `latest_record` and `record_hash`, as the FIRDS
+  and GLEIF histories do; `main` is keyed by `entity_key`, the LEI or, for an
+  entity of the proprietary list without one, its `INTERNALID_1`. Each build
+  is the complete state of one day and is set against the latest version of
+  every entity: a change closes the version on the day before and begins one
+  on the day, an entity no longer built ends, and a newer GLEIF reference
+  date alone begins no version. A day is applied in one Delta commit that
+  names it, and applying the last day again -- a corrected list -- replaces
+  what it did. A new table, `compact`, holds the versions of `main` in
+  force, one row per entity, in the columns `main` had until now.
+  `rebuild_entitymasterdata_history` builds the public history from every
+  snapshot the Bronze layer holds, `entities_on` reads what a history held
+  on a day, and the updates take a `day`. New contract
+  `fincommons.entitymasterdata.silver.compact` 1.0.0; the contracts of
+  `public` and `main` are 2.0.0.
+
+### Changed
+
+- `entitymasterdata`: `connect_to_entitymasterdata` opens `compact` unless a
+  table is named, so a reader of the default table gets the one row per
+  entity it got before; `"main"` and `"public"` open the histories. The
+  histories are Delta tables, and `file_format` applies to `compact` alone;
+  `update_silver_entitymasterdata_public` no longer takes it. A `public` or
+  `main` table written before, as parquet or as one row per entity, is
+  refused with a message to move it aside and rebuild. A proprietary list
+  that holds an entity with neither an LEI nor an `INTERNALID_1`, or two
+  entities without an LEI under one `INTERNALID_1`, is refused, since the
+  history could not tell them apart. A reader of the files of `{silver}/main`,
+  or of the contract `fincommons.entitymasterdata.silver.main`, that expects
+  one row per entity reads `compact` instead.
 
 ## 0.6.0
 
