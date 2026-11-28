@@ -515,3 +515,171 @@ def test_a_run_over_one_country_keeps_what_is_known_of_the_others(spark, lake):
 
     assert after.count() == count
     assert {row["country"] for row in after.collect()} == {"DE"}
+
+
+# A report against the next one
+# --------------------------------------------------------------------------
+#
+# Two sound reports a year apart, the second stating the first year's
+# figures again as its comparatives. Each test changes one comparative, or
+# one copy, and the checks that compare reports must say so -- and say
+# nothing about the two sound reports.
+
+PRIOR = f"{LEI}-2024-12-31-ESEF-AT-0"
+PRIOR_END = date(2024, 12, 31)
+PRIOR_START = date(2024, 1, 1)
+
+
+def dated_fact(filing, period_end, concept, flow, value, prd_start, prd_end,
+               unit="iso4217:EUR"):
+    """A fact of any report, with the period end of its own filing."""
+    start = prd_start if flow else None
+    return (COUNTRY, filing, LEI, period_end,
+            f"{filing}:{concept}:{start or ''}:{prd_end}",
+            concept, start, prd_end, unit, None, float(value), None, -3, "en")
+
+
+def two_years(change=None, extra=()):
+    """The report for 2024, and the one for 2025 with 2024 as comparatives.
+
+    ``change`` maps a concept to the comparative the 2025 report gives for it
+    instead of the 2024 figure.
+    """
+    change = change or {}
+    prior = [dated_fact(PRIOR, PRIOR_END, c, flow, v, PRIOR_START, PRIOR_END)
+             for c, flow, v in SOUND]
+    current = sound_facts()
+    comparatives = [dated_fact(FILING, PERIODEND, c, flow, change.get(c, v),
+                               PRIOR_START, PRIOR_END)
+                    for c, flow, v in SOUND]
+    filings = [filing_row(filing=PRIOR, periodend=PRIOR_END,
+                          processed=datetime(2025, 4, 1, 12, 0, 0)),
+               filing_row()]
+    return prior + current + comparatives + list(extra), filings
+
+
+def issues_named(spark, config, code):
+    """The filings and concepts the rows of one code name."""
+    found = quality.find_issues(spark, config).where(f"issue = '{code}'")
+    return sorted((row["filing"], row["concept"]) for row in found.collect())
+
+
+def test_two_reports_that_agree_are_reported_for_nothing(spark, lake):
+    config = lake(*two_years())
+
+    assert codes(spark, config) == []
+
+
+def test_a_sign_the_next_report_reverses_names_both_facts(spark, lake):
+    concept = "ifrs-full:CashFlowsFromUsedInInvestingActivities"
+    config = lake(*two_years({concept: 60.0}))
+
+    assert codes(spark, config) == ["RESTATED_SIGN"]
+    assert issues_named(spark, config, "RESTATED_SIGN") == [
+        (PRIOR, concept), (FILING, concept)]
+
+
+def test_a_comparative_a_thousand_times_off_is_a_scale_fault(spark, lake):
+    concept = "ifrs-full:Revenue"
+    config = lake(*two_years({concept: 500000.0}))
+
+    assert codes(spark, config) == ["RESTATED_SCALE"]
+    assert issues_named(spark, config, "RESTATED_SCALE") == [
+        (PRIOR, concept), (FILING, concept)]
+
+
+def test_a_per_share_figure_a_thousand_times_off_is_a_scale_fault(spark, lake):
+    """UBM's earnings per share, as its report for 2025 tagged them."""
+    eps = "ifrs-full:BasicEarningsLossPerShare"
+    unit = "iso4217:EUR/xbrli:shares"
+    extra = [dated_fact(PRIOR, PRIOR_END, eps, True, -4.77, PRIOR_START, PRIOR_END, unit),
+             dated_fact(FILING, PERIODEND, eps, True, -1400.0, PRDSTART, PERIODEND, unit),
+             dated_fact(FILING, PERIODEND, eps, True, -4770.0, PRIOR_START, PRIOR_END, unit)]
+    config = lake(*two_years(extra=extra))
+
+    assert codes(spark, config) == ["RESTATED_SCALE"]
+
+
+def test_a_restated_figure_names_the_first_report_only(spark, lake):
+    concept = "ifrs-full:Revenue"
+    config = lake(*two_years({concept: 520.0}))
+
+    assert codes(spark, config) == ["RESTATED_MATERIALLY"]
+    assert issues_named(spark, config, "RESTATED_MATERIALLY") == [(PRIOR, concept)]
+
+
+def test_a_figure_restated_to_nought_is_a_restatement(spark, lake):
+    """A ratio to nought is not taken, which Spark in ANSI mode would refuse."""
+    concept = "ifrs-full:Revenue"
+    config = lake(*two_years({concept: 0.0}))
+
+    assert codes(spark, config) == ["RESTATED_MATERIALLY"]
+
+
+def test_a_difference_within_a_hundredth_is_not_a_restatement(spark, lake):
+    config = lake(*two_years({"ifrs-full:Revenue": 504.0}))
+
+    assert codes(spark, config) == []
+
+
+def test_a_per_share_figure_is_not_compared_for_restatement(spark, lake):
+    """A split changes it by arithmetic, which is not a restatement."""
+    eps = "ifrs-full:BasicEarningsLossPerShare"
+    unit = "iso4217:EUR/xbrli:shares"
+    extra = [dated_fact(PRIOR, PRIOR_END, eps, True, 2.0, PRIOR_START, PRIOR_END, unit),
+             dated_fact(FILING, PERIODEND, eps, True, 1.2, PRDSTART, PERIODEND, unit),
+             dated_fact(FILING, PERIODEND, eps, True, 1.0, PRIOR_START, PRIOR_END, unit)]
+    config = lake(*two_years(extra=extra))
+
+    assert codes(spark, config) == []
+
+
+def test_reports_more_than_a_year_apart_are_not_compared(spark, lake):
+    """A report two years on is no report's next."""
+    facts, filings = two_years({"ifrs-full:Revenue": 520.0})
+    later = f"{LEI}-2026-12-31-ESEF-AT-0"
+    later_end = date(2026, 12, 31)
+    # Move the second report on by a year, keeping what it calls its
+    # comparatives where they were: they now sit two years before its own
+    # period end, which no next report would state.
+    moved = []
+    for row in facts:
+        if row[1] == FILING:
+            row = list(row)
+            row[1], row[3] = later, later_end
+            row[4] = row[4].replace(FILING, later)
+            moved.append(tuple(row))
+        else:
+            moved.append(row)
+    filings = [filings[0], filing_row(filing=later, periodend=later_end,
+                                      processed=datetime(2027, 4, 1, 12, 0, 0))]
+    config = lake(moved, filings)
+
+    assert "RESTATED_MATERIALLY" not in codes(spark, config)
+
+
+def test_a_copy_tagged_without_its_scale_is_named(spark, lake):
+    """PORR's first report for 2024, and the corrected copy that followed."""
+    copy = f"{LEI}-2025-12-31-ESEF-AT-1"
+    facts = sound_facts() + [
+        fact(c, flow, v / 1000, filing=copy) for c, flow, v in SOUND]
+    # The faulty copy came first; the correction is the one processed last.
+    filings = [filing_row(filing=copy, processed=datetime(2026, 3, 27, 5, 30)),
+               filing_row()]
+    config = lake(facts, filings)
+
+    found = codes(spark, config)
+    assert "DUPL_FILING_SCALE" in found
+    assert "DUPL_FILING_PERIOD" in found
+    assert issues_named(spark, config, "DUPL_FILING_SCALE") == [(copy, None)]
+
+
+def test_a_corrected_copy_that_is_not_a_scale_fault_is_not_named(spark, lake):
+    copy = f"{LEI}-2025-12-31-ESEF-AT-1"
+    facts = sound_facts() + [
+        fact(c, flow, v * 1.1, filing=copy) for c, flow, v in SOUND]
+    filings = [filing_row(filing=copy, processed=datetime(2026, 3, 27, 5, 30)),
+               filing_row()]
+    config = lake(facts, filings)
+
+    assert "DUPL_FILING_SCALE" not in codes(spark, config)

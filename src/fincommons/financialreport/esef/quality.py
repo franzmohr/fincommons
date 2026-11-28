@@ -33,9 +33,18 @@ both because the repository publishes something the Commission does not. It
 validates every filing and publishes the counts, so what its own rules found
 can be carried into the issue table rather than left on its site; and it lists
 filings whose xBRL-JSON it could not produce, so a filing that contributes no
-facts at all can be counted as what it is. Against that, the restatement check
-of the SEC module has no counterpart here: the repository publishes each filing
-on its own rather than every filing's account of every period.
+facts at all can be counted as what it is.
+
+The restatement check of the SEC module reads every filing's account of every
+period from one company file. The repository publishes each filing on its own,
+but every report states the year before as its comparatives, so the figure a
+year's own report stated can still be set beside the figure the issuer's next
+report gives for it (:func:`comparative_pairs`). Three checks read those pairs.
+RESTATED_MATERIALLY is the SEC check's counterpart. RESTATED_SIGN and
+RESTATED_SCALE find the faults that pass every check of a report on its own,
+because the report adds up with the sign and the scale it gave its figures: a
+sign the next report reverses, a figure it states a thousand times larger or
+smaller. DUPL_FILING_SCALE asks the same of two copies of one report.
 
 Two of the checks read the table of filings alone -- what the repository's own
 validation found, and whether it published any facts at all -- and that table
@@ -183,6 +192,27 @@ CONCEPTS = {
 #: these, with the two that name a fact left null where the issue is about the
 #: filing as a whole.
 KEYS = ("country", "lei", "filing", "fact", "concept")
+
+#: How far the figure the next report gives for a year may differ from the
+#: figure the year's own report stated before it counts as restated. The same
+#: hundredth as the restatement check of the SEC module.
+RESTATEMENT_TOLERANCE = 0.01
+
+#: The factor a figure tagged without its scale is off by: a report written in
+#: thousands whose tags say units, or the other way round.
+SCALE_FACTOR = 1000.0
+
+#: How near to :data:`SCALE_FACTOR` the ratio of two figures must be to count
+#: as a scale fault rather than a restatement. A figure tagged without its scale
+#: has the same digits, so the ratio is the factor up to the rounding of the
+#: smaller figure.
+SCALE_TOLERANCE = 0.005
+
+#: The fewest figures two copies of a report must share before
+#: DUPL_FILING_SCALE reads anything into their ratio, and the share of them
+#: that must be a factor of :data:`SCALE_FACTOR` apart.
+SCALE_MIN_SHARED = 10
+SCALE_MIN_SHARE = 0.5
 
 
 def is_extension(concept):
@@ -542,6 +572,217 @@ def check_duplicate_filing_copy(state):
         _repeated_filings(state).where(func.col("_versions") == 1))
 
 
+def _is_scale_ratio(a, b):
+    """Whether two figures are :data:`SCALE_FACTOR` apart, either way round.
+
+    Never null: a figure of nought is no factor apart from anything, and the
+    division is not attempted, since Spark in ANSI mode raises on it rather
+    than answering null -- the first run over a real lake stopped there. A
+    null would also turn the negation in RESTATED_MATERIALLY into a null and
+    pass over a figure restated to nought.
+    """
+    ratio = func.abs(a / b)
+    low, high = 1 - SCALE_TOLERANCE, 1 + SCALE_TOLERANCE
+    apart = (ratio.between(SCALE_FACTOR * low, SCALE_FACTOR * high)
+             | ratio.between(low / SCALE_FACTOR, high / SCALE_FACTOR))
+    return func.when((a != 0) & (b != 0), apart).otherwise(func.lit(False))
+
+
+def _latest_filings(state):
+    """The filing read for each issuer and period: the one processed last.
+
+    Among the filings that contributed facts, since a filing without any has
+    nothing to compare. Two filings processed at the same moment are told apart
+    by their name, so that the choice does not depend on the order of a
+    shuffle.
+    """
+    from pyspark.sql import Window
+
+    with_facts = (state["filings"]
+                  .join(state["facts"].select("filing").distinct(), "filing")
+                  .select("filing", "lei", "period_end", "processed"))
+    order = Window.partitionBy("lei", "period_end").orderBy(
+        func.col("processed").desc_nulls_last(), func.col("filing").desc())
+    return (with_facts
+            .withColumn("_rank", func.row_number().over(order))
+            .where(func.col("_rank") == 1)
+            .drop("_rank", "processed"))
+
+
+def comparative_pairs(state):
+    """Each figure of a year's report beside the comparative the next report gives.
+
+    Every report states the figures of its own year and, as comparatives,
+    those of the year before. So the figure a year's own report stated can be
+    set beside the figure the issuer's next report states for the same year,
+    which is the counterpart in ESEF of what the SEC module reads from a
+    company file. A report and its next are the filings read for two period
+    ends of one issuer about a year apart (:func:`_latest_filings`), and two
+    figures are paired where concept, period and unit agree and neither has
+    a breakdown. A figure tagged twice in one report with two values is
+    DUPL_FACT_VALUE's to report and is left out here.
+
+    Returns one row per pair: the keys of the earlier fact, its value and
+    unit, and the filing, fact and value of the later one as ``_next_filing``,
+    ``_next_fact`` and ``_next_value``.
+    """
+    latest = _latest_filings(state)
+
+    def figures(alias):
+        rows = (state["facts"]
+                .where(func.col("value").isNotNull() & func.col("dimensions").isNull()
+                       & func.col("unit").isNotNull())
+                .join(latest.select("filing"), "filing"))
+        return (rows.groupBy("country", "lei", "filing", "period_end", "concept",
+                             "prd_start", "prd_end", "unit")
+                .agg(func.min("value").alias("_low"), func.max("value").alias("_high"),
+                     func.min("fact").alias("fact"))
+                .where(func.col("_low") == func.col("_high"))
+                .withColumnRenamed("_low", "value").drop("_high")
+                .alias(alias))
+
+    own = figures("_own").where(func.col("prd_end") == func.col("period_end"))
+    nxt = figures("_nxt")
+    gap = func.datediff(func.col("_nxt.period_end"), func.col("_own.period_end"))
+    joined = own.join(
+        nxt,
+        (func.col("_own.lei") == func.col("_nxt.lei"))
+        & gap.between(MIN_DAYS, MAX_DAYS)
+        & (func.col("_own.concept") == func.col("_nxt.concept"))
+        & (func.col("_own.unit") == func.col("_nxt.unit"))
+        & (func.col("_own.prd_end") == func.col("_nxt.prd_end"))
+        & func.col("_own.prd_start").eqNullSafe(func.col("_nxt.prd_start")))
+    return joined.select(
+        *[func.col(f"_own.{key}").alias(key) for key in KEYS],
+        func.col("_own.unit").alias("unit"),
+        func.col("_own.value").alias("value"),
+        func.col("_nxt.filing").alias("_next_filing"),
+        func.col("_nxt.fact").alias("_next_fact"),
+        func.col("_nxt.value").alias("_next_value"))
+
+
+def _sign_flipped():
+    return ((func.col("value") != 0)
+            & (func.abs(func.col("value") + func.col("_next_value"))
+               <= func.abs(func.col("value")) * 1e-9))
+
+
+def _both_facts(pairs):
+    """The earlier and the later fact of each pair, as rows of the keys.
+
+    A sign or a scale that two reports disagree on is a fault in one of them,
+    and which one cannot be read from the figures, so both are named.
+    """
+    earlier = pairs.select(*KEYS)
+    later = pairs.select("country", "lei",
+                         func.col("_next_filing").alias("filing"),
+                         func.col("_next_fact").alias("fact"), "concept")
+    return earlier.unionByName(later).distinct()
+
+
+def check_restated_sign(state):
+    """A figure the next report states with the opposite sign.
+
+    Nothing is restated by turning a figure's sign: one of the two reports has
+    tagged it the wrong way round, and neither report shows it on its own.
+    STRABAG's effect of exchange rates on its cash in 2020 is 38.0 million in
+    its report for 2020 and -38.0 million in its report for 2021. A sign
+    tagged wrongly in both reports alike is beyond this check: PORR's loss of
+    2020 attributable to its owners reads as a profit of 65.8 million in both.
+    """
+    return _both_facts(state["pairs"].where(_sign_flipped()))
+
+
+def check_restated_scale(state):
+    """A figure the next report states a thousand times larger or smaller.
+
+    One of the two reports has tagged the figure without its scale. UBM's
+    report for 2025 states earnings per share of -1,400 and, as the
+    comparative, -4,770 for 2024, against the -4.77 its report for 2024
+    stated: every per-share figure of the later report is off by a thousand.
+    """
+    return _both_facts(state["pairs"].where(
+        (func.col("value") != 0)
+        & _is_scale_ratio(func.col("value"), func.col("_next_value"))))
+
+
+def check_restated_materially(state):
+    """A figure the next report states differently for the same year.
+
+    Read from the comparatives of the issuer's next report rather than from a
+    company file, but otherwise the check of the SEC module: an amount that
+    differs by more than a hundredth, with the fact of the year's own report
+    named, since it is the figure a reader of that report saw. Only amounts in
+    a currency are compared; share counts and per-share amounts change with a
+    split by arithmetic rather than by judgement. A sign or a scale fault is
+    RESTATED_SIGN's or RESTATED_SCALE's and is not reported here again.
+    """
+    pairs = state["pairs"]
+    unit = func.lower(func.col("unit"))
+    return (pairs
+            .where(unit.startswith("iso4217:") & ~unit.contains("/"))
+            .where(~_sign_flipped())
+            .where(~((func.col("value") != 0)
+                     & _is_scale_ratio(func.col("value"), func.col("_next_value"))))
+            .where(func.abs(func.col("_next_value") - func.col("value"))
+                   > func.greatest(func.abs(func.col("value")),
+                                   func.abs(func.col("_next_value"))) * RESTATEMENT_TOLERANCE)
+            .select(*KEYS))
+
+
+def check_duplicate_filing_scale(state):
+    """A copy of a report whose figures are a thousand times those of the one read.
+
+    Where an issuer filed one period twice and the copy the repository processed
+    last is read (as :func:`_latest_filings` reads it), the other copy is a
+    correction's predecessor, and one tagged without its scale states every
+    amount a thousand times too large or too small. PORR's first report for
+    2024 tagged its figures in thousands as units, and its total assets of
+    4,239,656 thousand read as 4.2 million euro until the corrected report
+    replaced it two weeks later; both copies passed every check of the report
+    on its own. The copy is named where at least half the figures it shares
+    with the one read, and :data:`SCALE_MIN_SHARED` at least, are the factor
+    apart.
+    """
+    facts, filings = state["facts"], state["filings"]
+    latest = _latest_filings(state).select(
+        func.col("filing").alias("_read"), "lei", "period_end")
+    others = (filings.select("filing", "country", "lei", "period_end")
+              .join(facts.select("filing").distinct(), "filing")
+              .join(latest, ["lei", "period_end"])
+              .where(func.col("filing") != func.col("_read")))
+
+    def amounts(alias, name):
+        return (facts
+                .where(func.col("value").isNotNull() & (func.col("value") != 0)
+                       & func.col("dimensions").isNull())
+                .where(func.lower(func.col("unit")).startswith("iso4217:")
+                       & ~func.lower(func.col("unit")).contains("/"))
+                .groupBy("filing", "concept", "prd_start", "prd_end", "unit")
+                .agg(func.min("value").alias(name))
+                .alias(alias))
+
+    copy, read = amounts("_c", "_copy_value"), amounts("_r", "_read_value")
+    shared = (others.alias("_o")
+              .join(copy, func.col("_o.filing") == func.col("_c.filing"))
+              .join(read, (func.col("_o._read") == func.col("_r.filing"))
+                    & (func.col("_c.concept") == func.col("_r.concept"))
+                    & (func.col("_c.unit") == func.col("_r.unit"))
+                    & (func.col("_c.prd_end") == func.col("_r.prd_end"))
+                    & func.col("_c.prd_start").eqNullSafe(func.col("_r.prd_start"))))
+    verdict = (shared
+               .groupBy(func.col("_o.filing").alias("filing"),
+                        func.col("_o.country").alias("country"),
+                        func.col("_o.lei").alias("lei"))
+               .agg(func.count(func.lit(1)).alias("_shared"),
+                    func.avg(_is_scale_ratio(func.col("_copy_value"),
+                                             func.col("_read_value")).cast("double"))
+                    .alias("_share"))
+               .where((func.col("_shared") >= SCALE_MIN_SHARED)
+                      & (func.col("_share") >= SCALE_MIN_SHARE)))
+    return _filing_level(verdict)
+
+
 def check_high_extension_share(state):
     """A report whose figures mostly rest on concepts of the issuer's own."""
     shares = (state["facts"]
@@ -561,6 +802,9 @@ CHECKS = (
     ("IMBAL_INCOME", check_imbalanced_income),
     ("IMBAL_PROFIT", check_imbalanced_profit),
     ("IMBAL_CASHFLOW", check_imbalanced_cashflow),
+    ("RESTATED_SIGN", check_restated_sign),
+    ("RESTATED_SCALE", check_restated_scale),
+    ("DUPL_FILING_SCALE", check_duplicate_filing_scale),
     ("IMPL_NEGATIVE_ASSETS", check_negative_assets),
     ("IMPL_PERIOD", check_implausible_period),
     ("MISS_FACT_VALUE", check_missing_fact_value),
@@ -568,6 +812,7 @@ CHECKS = (
     ("MISS_REVENUE", check_missing_revenue),
     ("MISS_PROFIT", check_missing_profit),
     ("DUPL_FACT_VALUE", check_duplicate_fact_value),
+    ("RESTATED_MATERIALLY", check_restated_materially),
     ("MIXED_UNIT", check_mixed_unit),
     ("IMPL_PRDEND_FUTURE", check_period_after_processing),
     ("VALIDATION_ERRORS", check_validation_errors),
@@ -614,6 +859,9 @@ def find_issues(spark, config_path, countries=None):
         "filings": filings,
         "figures": annual_figures(facts, filings).cache(),
     }
+    # Three checks read the same pairs of a figure and its comparative in the
+    # next report, so they are built once.
+    state["pairs"] = comparative_pairs(state).cache()
 
     found = run_checks(state, CHECKS, KEYS, catalogue_dataset=DATASET)
     return (found
@@ -682,9 +930,15 @@ __all__ = [
     "KEYS",
     "MAX_DAYS",
     "MIN_DAYS",
+    "RESTATEMENT_TOLERANCE",
+    "SCALE_FACTOR",
+    "SCALE_MIN_SHARE",
+    "SCALE_MIN_SHARED",
+    "SCALE_TOLERANCE",
     "TAXONOMY_PREFIXES",
     "TOLERANCE",
     "annual_figures",
+    "comparative_pairs",
     "find_issues",
     "is_extension",
     "issues_schema",

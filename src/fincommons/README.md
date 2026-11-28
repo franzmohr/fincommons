@@ -420,7 +420,7 @@ the issues, or to label records with them.
 ```python
 from fincommons.dataquality import check_catalogue, describe_check
 
-print(describe_check("RESTATED_MATERIALLY"))
+print(describe_check("RESTATED_MATERIALLY", dataset="sec"))
 # RESTATED_MATERIALLY (warning) -- A later report states a different figure for the same period
 #   data set  sec
 #   means     An annual report filed later states a figure ...
