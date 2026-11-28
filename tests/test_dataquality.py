@@ -41,7 +41,9 @@ def test_both_data_sets_define_checks():
 
 
 def test_a_code_is_described_by_its_row():
-    described = dq.describe_check("RESTATED_MATERIALLY")
+    # Both regimes define the code since ESEF reads restatements from the
+    # comparatives of the next report, so the data set is named.
+    described = dq.describe_check("RESTATED_MATERIALLY", dataset="sec")
     assert described.dataset == "sec"
     assert described.severity == "warning"
     assert "later" in described.meaning
