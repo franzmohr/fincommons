@@ -62,6 +62,18 @@ release may change the public API, which `tests/test_public_api.py` lists.
   or of the contract `fincommons.entitymasterdata.silver.main`, that expects
   one row per entity reads `compact` instead.
 
+### Project
+
+- The Spark tests of FIRDS run as three jobs of the continuous integration
+  rather than one. They take close to an hour together, which outlasted the
+  job's timeout of 45 minutes, so the job was cancelled on every run. The
+  new option `--shard K/N` of the test suite deals the selected tests out
+  over N shards in turn and keeps the K-th.
+- The continuous integration caches the jars Spark fetches from Maven where
+  Spark 4.2 keeps them, `~/.ivy2.5.2`. It cached `~/.ivy2` alone, which
+  Spark 4.2 no longer uses, so every job fetched Delta from Maven anew and
+  failed whenever Maven did not answer.
+
 ## 0.6.0
 
 Every Silver table now has a data contract in the Open Data Contract
