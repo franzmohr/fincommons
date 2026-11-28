@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.public
 name: public
-version: 1.0.0
+version: 2.0.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -20,19 +20,24 @@ description:
     Who a legal entity is and what it does, from public sources alone: GLEIF says
     who the entity is and who its ultimate parent and fund manager are, and the
     registers of the ECB, EIOPA and ESMA say which sector it belongs to, in the
-    manner of Lenoci and Letizia (2021).
+    manner of Lenoci and Letizia (2021). As it stood on any day since the history
+    was begun, so that a report can be described as of its own date.
   usage: >-
-    Join on lei. The table is what the entity master data set, the main table,
-    puts a proprietary list in front of; read that one where an organisation keeps
-    a list of its own. fincommons.entitymasterdata.connect_to_entitymasterdata(spark,
-    config, "public") opens the table.
+    Read what held on a day with valid_from <= day and (valid_to IS NULL OR valid_to
+    >= day), or with fincommons.entitymasterdata.entities_on(spark, config, day,
+    "public"), and the state in force with valid_to IS NULL. The table is what
+    the entity master data set, the main table, puts a proprietary list in front
+    of; read that one where an organisation keeps a list of its own.
+    fincommons.entitymasterdata.connect_to_entitymasterdata(spark, config, "public")
+    opens the table.
   limitations: >-
     The table holds every LEI GLEIF has issued, lapsed and retired ones included,
-    as the latest golden copy or the history of fincommons.gleif describes it; an
-    entity a register names that GLEIF does not know is left out. Each sectoral
-    register is read from its latest snapshot in the Bronze layer, so the table
-    is as current as the registers last imported. It is rebuilt in full on every
-    run.
+    as the golden copy or the history of fincommons.gleif describes it; an entity
+    a register names that GLEIF does not know is left out. A version begins on
+    the day of the build that first held it, so the history is as precise as the
+    builds are frequent: a register that changed between two downloads begins its
+    version on the day of the second. The history begins with the first day it
+    was built for; rebuilt from the Bronze layer, the first snapshot held.
 authoritativeDefinitions:
 - type: implementation
   url: >-
@@ -45,31 +50,63 @@ authoritativeDefinitions:
 schema:
 - name: public
   physicalType: table
-  businessName: Public entity master data
+  businessName: Public entity master data history
   description: >-
-    One row per LEI of GLEIF Level 1: the entity's name and country, the sector
-    the narrowest sectoral register gives it, what the ECB's register of investment
-    funds says about a fund, and the ultimate parent and fund manager of GLEIF
-    Level 2.
-  dataGranularityDescription: One row per LEI.
+    Every version of what the public sources say about every LEI of GLEIF Level
+    1: the entity's name and country, the sector the narrowest sectoral register
+    gives it, what the ECB's register of investment funds says about a fund, and
+    the ultimate parent and fund manager of GLEIF Level 2. A version holds from
+    valid_from to valid_to, both inclusive.
+  dataGranularityDescription: >-
+    One version of the public description of an LEI: one row per LEI and first
+    day of validity.
   quality:
-  - name: one_row_per_lei
-    description: No LEI has more than one row.
+  - name: one_version_per_lei_and_day
+    description: No LEI has two versions that begin on the same day.
     type: library
     metric: duplicateValues
     arguments:
       properties:
       - lei
+      - valid_from
     mustBe: 0
     dimension: uniqueness
     severity: error
-  - name: one_reference_date
-    description: >-
-      Every row carries the reference date of the one GLEIF state the table was
-      built from.
+  - name: one_version_in_force_per_lei
+    description: No LEI has more than one version without an end.
     type: sql
-    query: SELECT COUNT(DISTINCT ref_date) FROM ${table}
-    mustBe: 1
+    query: >-
+      SELECT COUNT(*) FROM (SELECT lei FROM ${table} WHERE valid_to IS NULL GROUP
+      BY lei HAVING COUNT(*) > 1)
+    mustBe: 0
+    dimension: uniqueness
+    severity: error
+  - name: one_latest_version_per_lei
+    description: Every LEI has exactly one version marked as its latest record.
+    type: sql
+    query: >-
+      SELECT COUNT(*) FROM (SELECT lei FROM ${table} GROUP BY lei HAVING SUM(CASE
+      WHEN latest_record THEN 1 ELSE 0 END) <> 1)
+    mustBe: 0
+    dimension: consistency
+    severity: error
+  - name: a_version_ends_after_it_begins
+    description: No version ends before the day it begins on.
+    type: sql
+    query: SELECT COUNT(*) FROM ${table} WHERE valid_to < valid_from
+    mustBe: 0
+    dimension: consistency
+    severity: error
+  - name: the_versions_of_an_lei_do_not_overlap
+    description: >-
+      Each version of an LEI ends before the next one begins, so that on any
+      day at most one of them holds.
+    type: sql
+    query: >-
+      SELECT COUNT(*) FROM (SELECT valid_to, LEAD(valid_from) OVER (PARTITION BY
+      lei ORDER BY valid_from) AS next_from FROM ${table}) WHERE next_from IS NOT
+      NULL AND (valid_to IS NULL OR valid_to >= next_from)
+    mustBe: 0
     dimension: consistency
     severity: error
   - name: a_subsector_refines_a_ccp_or_a_fund
@@ -322,13 +359,79 @@ schema:
     required: true
     semanticType: dimension
     description: >-
-      Reference date of the GLEIF data the table was built from, the same on every
-      row: the day of the golden copy of the Bronze layer, or of the latest publication
-      the history of fincommons.gleif has applied. It dates the names, countries
-      and relationships; each sectoral register is read from its own latest snapshot.
+      Reference date of the GLEIF data the build that began the version was made
+      from: the day of the golden copy of the Bronze layer, or of the latest publication
+      of the history of fincommons.gleif it read. It dates the names, countries
+      and relationships, and is not part of what a version states, so a newer copy
+      of GLEIF that changed nothing about the entity begins no version.
     customProperties:
     - property: kind
       value: date
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: record_hash
+    businessName: Record hash
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      SHA-256 of the columns the version states, other than the reference date; a new version begins
+      where it changes.
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: valid_from
+    businessName: Valid from
+    logicalType: date
+    physicalType: date
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    semanticType: dimension
+    description: >-
+      The first day the version held: the day of the build that first described
+      the LEI this way.
+    customProperties:
+    - property: kind
+      value: date
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: valid_to
+    businessName: Valid to
+    logicalType: date
+    physicalType: date
+    semanticType: dimension
+    description: >-
+      The last day the version held, empty while it still does: the day before
+      the build that described the LEI otherwise, or no longer held it.
+    customProperties:
+    - property: kind
+      value: date
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: latest_record
+    businessName: Latest record
+    logicalType: boolean
+    physicalType: boolean
+    required: true
+    semanticType: dimension
+    description: >-
+      Whether the version is the most recent one known for its LEI, including
+      one that has ended.
+    customProperties:
+    - property: kind
+      value: flag
       vendor: fincommons
     - property: source
       value: derived

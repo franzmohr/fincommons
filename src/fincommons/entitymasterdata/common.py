@@ -184,6 +184,19 @@ def ref_silver_main(config_path):
     return resolve(config_path, "entitymasterdata", "silver", "main")
 
 
+def ref_silver_compact(config_path):
+    """Where the table of the entities as they stand, one row per entity, lives.
+
+    Addressed the way :func:`ref_silver_public` is.
+
+    Parameters
+    ----------
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    """
+    return resolve(config_path, "entitymasterdata", "silver", "compact")
+
+
 def path_silver_public(config_path):
     """Path of the table holding the public entity master data.
 
@@ -201,6 +214,15 @@ def path_silver_main(config_path):
     :func:`ref_silver_main` is the accessor the pipeline goes through.
     """
     return ref_silver_main(config_path).path
+
+
+def path_silver_compact(config_path):
+    """Path of the table of the entities as they stand, one row per entity.
+
+    ``None`` where the table is addressed by catalogue name;
+    :func:`ref_silver_compact` is the accessor the pipeline goes through.
+    """
+    return ref_silver_compact(config_path).path
 
 
 
@@ -334,7 +356,15 @@ def create_directory_tree(config_path):
         os.makedirs(folder, exist_ok=True)
 
 
-def connect_to_entitymasterdata(spark, config_path, table = "main"):
+#: The tables of the Silver layer, by the name a reader asks for them by.
+TABLES = {
+    "compact": ref_silver_compact,
+    "main": ref_silver_main,
+    "public": ref_silver_public,
+}
+
+
+def connect_to_entitymasterdata(spark, config_path, table = "compact"):
     """Opens entity master data of a table in the Silver layer.
 
     The table is read in whichever form it is addressed and stored in, so a
@@ -349,15 +379,17 @@ def connect_to_entitymasterdata(spark, config_path, table = "main"):
     config_path: str
         Path to the configuration file, where paths are specified. This must be a yaml-file.
     table: str
-        Name of the table. Current choices are 'main', the entity master data set
-        itself, and 'public', the part of it that rests on public sources alone.
+        Name of the table. 'compact', the default, holds the entity master data
+        set as it stands, one row per entity; 'main' is its history, one row
+        per version of an entity; 'public' is the history of the part of it
+        that rests on public sources alone. See
+        :func:`fincommons.entitymasterdata.entities_on` for what the two
+        histories held on a day.
     """
-    if table == "main":
-        return read_silver(spark, ref_silver_main(config_path))
-    elif table == "public":
-        return read_silver(spark, ref_silver_public(config_path))
-    else:
-        raise ValueError(f"Table {table!r} not recognised. Use 'main' or 'public'.")
+    if table not in TABLES:
+        raise ValueError(
+            f"Table {table!r} not recognised. Use one of {sorted(TABLES)}.")
+    return read_silver(spark, TABLES[table](config_path))
 
 
 #: What this module offers. The layout of the data lake, the storage format of
@@ -365,6 +397,7 @@ def connect_to_entitymasterdata(spark, config_path, table = "main"):
 __all__ = [
     "DEFAULT_SILVER_FORMAT",
     "SILVER_FORMATS",
+    "TABLES",
     "check_file_format",
     "connect_to_entitymasterdata",
     "create_directory_tree",
@@ -400,9 +433,11 @@ __all__ = [
     "path_landing_gleif_level_1",
     "path_landing_gleif_level_2",
     "path_silver_base",
+    "path_silver_compact",
     "path_silver_main",
     "path_silver_public",
     "read_silver",
+    "ref_silver_compact",
     "ref_silver_main",
     "ref_silver_public",
     "silver_format",

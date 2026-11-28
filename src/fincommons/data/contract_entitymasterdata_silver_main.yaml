@@ -11,29 +11,35 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.main
 name: main
-version: 1.0.0
+version: 2.0.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
 description:
   purpose: >-
-    The entity master data set: who the counterparties of a report are, so that
-    a code identifying an entity can be resolved into its name, country, sector,
-    ultimate parent and fund manager. It is the public table with an organisation's
-    own list in front of it, so that an entity the organisation describes itself
-    is described the way it does.
+    The history of the entity master data set: who the counterparties of a report
+    were on any day since the history was begun, so that a code identifying an
+    entity can be resolved into its name, country, sector, ultimate parent and
+    fund manager as of the report's own date. It is the public table with an
+    organisation's own list in front of it, so that an entity the organisation
+    describes itself is described the way it does.
   usage: >-
-    Join on lei, or on one of the internal identifiers for an entity the proprietary
+    Read what held on a day with valid_from <= day and (valid_to IS NULL OR valid_to
+    >= day), or with fincommons.entitymasterdata.entities_on(spark, config, day),
+    and join on lei, or on one of the internal identifiers for an entity the proprietary
     list describes. fincommons.entitymasterdata.connect_to_entitymasterdata(spark,
-    config) opens the table. File an entity that could not be identified under
-    LEI_UNKNOWN, and what an aggregation does not show on its own under LEI_OTHER;
-    both are rows of the table.
+    config, "main") opens the table; the compact table holds the versions in force
+    alone. File an entity that could not be identified under LEI_UNKNOWN, and
+    what an aggregation does not show on its own under LEI_OTHER; both are entities
+    of the table.
   limitations: >-
     Where the proprietary list describes an LEI, its row replaces the public one
     in full, and its columns hold what the organisation states rather than what
     the registers do: the codes of sector and subsector are then not checked. The
-    id is assigned afresh on every rebuild, so a reference meant to outlast one
-    is kept by LEI. The table is rebuilt in full on every run.
+    history begins with its first build, since the proprietary list keeps no past
+    of its own, and a version begins on the day of the build that first held it.
+    An entity of the list without an LEI is known by its INTERNALID_1 alone, so
+    one that is given an LEI later begins anew under it.
 authoritativeDefinitions:
 - type: implementation
   url: >-
@@ -46,59 +52,89 @@ authoritativeDefinitions:
 schema:
 - name: main
   physicalType: table
-  businessName: Entity master data
+  businessName: Entity master data history
   description: >-
-    One row per entity: every LEI of the public table, each one the proprietary
-    list describes replaced by the list's row, the entities the list holds without
-    an LEI, and the two catch-all entities Other and Unknown. Numbered by id in
-    LEI order.
+    Every version of every entity: every LEI of the public table, each one the
+    proprietary list describes replaced by the list's row, the entities the list
+    holds without an LEI, and the two catch-all entities Other and Unknown. A version
+    holds from valid_from to valid_to, both inclusive.
   dataGranularityDescription: >-
-    One row per entity: one per LEI, and one per entity of the proprietary list
-    without an LEI.
+    One version of an entity: one row per entity_key -- the LEI, or the internal
+    identifier of an entity of the proprietary list without one -- and first day
+    of validity.
   quality:
-  - name: one_row_per_id
-    description: No id is given to two rows.
+  - name: one_version_per_entity_key_and_day
+    description: No entity has two versions that begin on the same day.
     type: library
     metric: duplicateValues
     arguments:
       properties:
-      - id
+      - entity_key
+      - valid_from
     mustBe: 0
     dimension: uniqueness
     severity: error
-  - name: ids_run_from_one_without_gaps
-    description: >-
-      The ids are the numbers from one to the number of rows, so that together
-      with their uniqueness each of them is taken once.
+  - name: one_version_in_force_per_entity_key
+    description: No entity has more than one version without an end.
     type: sql
     query: >-
-      SELECT COUNT(*) FROM ${table} WHERE id < 1 OR id > (SELECT COUNT(*) FROM ${table})
+      SELECT COUNT(*) FROM (SELECT entity_key FROM ${table} WHERE valid_to IS NULL GROUP
+      BY entity_key HAVING COUNT(*) > 1)
+    mustBe: 0
+    dimension: uniqueness
+    severity: error
+  - name: one_latest_version_per_entity_key
+    description: Every entity has exactly one version marked as its latest record.
+    type: sql
+    query: >-
+      SELECT COUNT(*) FROM (SELECT entity_key FROM ${table} GROUP BY entity_key HAVING SUM(CASE
+      WHEN latest_record THEN 1 ELSE 0 END) <> 1)
+    mustBe: 0
+    dimension: consistency
+    severity: error
+  - name: a_version_ends_after_it_begins
+    description: No version ends before the day it begins on.
+    type: sql
+    query: SELECT COUNT(*) FROM ${table} WHERE valid_to < valid_from
+    mustBe: 0
+    dimension: consistency
+    severity: error
+  - name: the_versions_of_an_entity_do_not_overlap
+    description: >-
+      Each version of a entity ends before the next one begins, so that on any
+      day at most one of them holds.
+    type: sql
+    query: >-
+      SELECT COUNT(*) FROM (SELECT valid_to, LEAD(valid_from) OVER (PARTITION BY
+      entity_key ORDER BY valid_from) AS next_from FROM ${table}) WHERE next_from IS NOT
+      NULL AND (valid_to IS NULL OR valid_to >= next_from)
     mustBe: 0
     dimension: consistency
     severity: error
   - name: the_catch_all_entities_are_there
     description: >-
       The two catch-all entities, Other (XOTHERX0000000000064) and Unknown (XUNKNOWNX00000000025),
-      are rows of the table.
+      are entities in force.
     type: sql
     query: >-
       SELECT COUNT(*) FROM ${table} WHERE lei IN ('XOTHERX0000000000064', 'XUNKNOWNX00000000025')
+      AND valid_to IS NULL
     mustBe: 2
     dimension: completeness
     severity: error
   properties:
-  - name: id
-    businessName: Entity number
-    logicalType: integer
-    physicalType: int
+  - name: entity_key
+    businessName: Entity key
+    logicalType: string
+    physicalType: string
     required: true
     primaryKey: true
     primaryKeyPosition: 1
     semanticType: dimension
     description: >-
-      Running number over the entity master data table, assigned in LEI order at
-      each rebuild, the entities without an LEI last; dense but not stable across
-      rebuilds.
+      What the history knows an entity by from one build to the next: its LEI,
+      or for an entity the proprietary list holds without one, internal: followed
+      by its INTERNALID_1.
     customProperties:
     - property: kind
       value: identifier
@@ -129,14 +165,6 @@ schema:
     - property: source
       value: derived
       vendor: fincommons
-    quality:
-    - name: one_row_per_lei
-      description: No LEI has more than one row; the rows without one aside.
-      type: library
-      metric: duplicateValues
-      mustBe: 0
-      dimension: uniqueness
-      severity: error
   - name: internal_id_1
     businessName: Internal identifier 1
     logicalType: string
@@ -374,6 +402,71 @@ schema:
     customProperties:
     - property: kind
       value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: record_hash
+    businessName: Record hash
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      SHA-256 of the columns the version states; a new version begins
+      where it changes.
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: valid_from
+    businessName: Valid from
+    logicalType: date
+    physicalType: date
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    semanticType: dimension
+    description: >-
+      The first day the version held: the day of the build that first described
+      the entity this way.
+    customProperties:
+    - property: kind
+      value: date
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: valid_to
+    businessName: Valid to
+    logicalType: date
+    physicalType: date
+    semanticType: dimension
+    description: >-
+      The last day the version held, empty while it still does: the day before
+      the build that described the entity otherwise, or no longer held it.
+    customProperties:
+    - property: kind
+      value: date
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: latest_record
+    businessName: Latest record
+    logicalType: boolean
+    physicalType: boolean
+    required: true
+    semanticType: dimension
+    description: >-
+      Whether the version is the most recent one known for its entity, including
+      one that has ended.
+    customProperties:
+    - property: kind
+      value: flag
       vendor: fincommons
     - property: source
       value: derived

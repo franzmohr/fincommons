@@ -79,10 +79,22 @@ jobs:
       matrix:
         include:
           # The largest of them by some way, and the slowest: it builds the
-          # historical database. Split further if it becomes the job every
-          # other job waits for.
-          - name: firds
+          # historical database. Its Spark tests take close to an hour in
+          # one job, longer than the timeout, so they are dealt out over
+          # three shards by the option --shard of tests/conftest.py. Add a
+          # shard when one of them nears the timeout again.
+          - name: firds 1/3
             tests: tests/test_firds_*.py
+            shard: 1/3
+            flag: firds
+          - name: firds 2/3
+            tests: tests/test_firds_*.py
+            shard: 2/3
+            flag: firds
+          - name: firds 3/3
+            tests: tests/test_firds_*.py
+            shard: 3/3
+            flag: firds
           - name: entitymasterdata
             tests: tests/test_entitymasterdata.py
           - name: exchangerate
@@ -127,10 +139,14 @@ jobs:
 
       # Every job of the matrix fetches the Delta jars from Maven as its
       # session starts, so the cache earns its keep more here than it would
-      # with one job.
+      # with one job, and it spares the jobs a Maven that does not answer.
+      # Spark 4.2 keeps them in ~/.ivy2.5.2 rather than ~/.ivy2, which
+      # older versions use; the cache holds both.
       - uses: actions/cache@v6
         with:
-          path: ~/.ivy2
+          path: |
+            ~/.ivy2
+            ~/.ivy2.5.2
           key: ivy-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
 
       - name: Install
@@ -142,14 +158,16 @@ jobs:
       - name: Test
         run: >
           python -m pytest ${{ matrix.tests }} -m spark -v --durations=25
+          ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }}
           --cov=fincommons --cov-report=xml
 
       # Codecov merges the reports of one commit, so each module sends its
-      # own and the flag says which it was.
+      # own and the flag says which it was. The shards of a module share its
+      # flag, since a flag is a name without spaces or slashes.
       - uses: codecov/codecov-action@v7
         with:
           files: coverage.xml
-          flags: ${{ matrix.name }}
+          flags: ${{ matrix.flag || matrix.name }}
           token: ${{ secrets.CODECOV_TOKEN }}
 
   # The lower bounds in pyproject.toml are a promise to a Databricks Runtime

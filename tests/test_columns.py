@@ -46,12 +46,15 @@ def test_a_contract_names_the_stage_that_writes_its_columns():
     # the column -- the schema of the proprietary file declares the columns of
     # the exchange rates as well. That stage has to be among the files, or a
     # file of rules the stage applies: FIRDS keeps the rules of its history,
-    # and with them the names of the version columns, in firds.history, and
-    # GLEIF those and the columns it reads in gleif.history and gleif.common.
+    # and with them the names of the version columns, in firds.history, the
+    # entity master data in entitymasterdata.history, and GLEIF those and the
+    # columns it reads in gleif.history and gleif.common.
     # ESEF, SEC, EDINET, STS and Fama/French declare the schemas of their tables in their common
     # modules and, for their issues, in their quality modules; the combined
     # financial reports declare theirs in financialreport.combined.common.
     applied_by = {"firds.silver": {"firds.silver", "firds.history"},
+                  "entitymasterdata.silver": {"entitymasterdata.silver",
+                                              "entitymasterdata.history"},
                   "gleif.silver": {"gleif.silver", "gleif.history", "gleif.common"},
                   "esef.silver": {"financialreport.esef.common",
                                   "financialreport.esef.quality"},
