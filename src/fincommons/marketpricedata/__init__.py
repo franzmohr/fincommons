@@ -51,6 +51,7 @@ from .silver_lbma import *
 from .silver_exchangerate import *
 from .silver_nyfed import *
 from .silver_internal import *
+from .internal_workbooks import *
 from .silver_yahoo import *
 from .dse_events import *
 from .pipeline import *

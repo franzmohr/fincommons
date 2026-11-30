@@ -746,11 +746,29 @@ if that file exists, and expects a comma-separated file with a header row and th
 | `value` | double | The price or rate. |
 
 * The columns are read by position, not by the names in the header, so a file still headed `REFDT,INSTRID,VALUE`, as the file was before the column names of the package were put into snake case, is read the same way.
-* This is the form the proprietary sources of `exchangerate` and `entitymasterdata` take as well: one file, under a name the module knows, placed in the Bronze layer by whoever maintains the quotes. Nothing in the module writes into that directory.
+* This is the form the proprietary sources of `exchangerate` and `entitymasterdata` take as well: one file, under a name the module knows, placed in the Bronze layer by whoever maintains the quotes. The module writes into that directory only when asked to, by `write_internal_file` below.
 * The file is read with the schema declared in `common.py` (`internal_schema`) rather than with an inferred one, which is why the columns have to be the three above and in that order: a reader that is given a schema maps it onto the columns of the file by position and does not go by the header. The types are therefore the ones the Silver table holds, and a reference date that does not parse arrives as a missing value rather than as text.
 * **A file with such a row is refused whole**: the stage raises, naming the first rows that did not read, the run sets the source aside, and the quotes collected before stay in the table as they were. A quote that silently went missing from the one source that is the last word on its quotes would be worse than a run that says the file needs fixing.
 
 Nothing sets the proprietary quotes apart from the public ones once they are in the table, and a delivery is merged like any other source: where the file carries an instrument and a reference date that a public source has already delivered, the proprietary quote replaces it, as long as the file is picked up after that source. `update_silver_layer` runs it last for that reason.
+
+#### Filling the file from Bloomberg or Refinitiv
+
+**The package ships an Excel workbook for each of the two terminals that asks for every series the internal file is meant to carry, and reads the refreshed workbook back into the file.** The series are the term and interbank rates (EURIBOR, PRIBOR, BUBOR, WIBOR, the discontinued USD LIBOR and MosPrime, compounded SARON and SOFR), the OIS quotes the [zero curves](#zero-curves-and-discount-factors) take their pillars from (`OIS-<index>-<tenor>`), and the LBMA Gold and Silver Prices (`CO-GOLD`, `CO-SILVER`), which the LBMA no longer serves without a licence.
+
+```python
+mp.copy_internal_workbooks("~/Downloads")   # marketpricedata_internal_bloomberg.xlsx, ..._refinitiv.xlsx
+
+# refresh one of them in the terminal, save it, then
+mp.write_internal_file(["~/Downloads/marketpricedata_internal_bloomberg.xlsx"], config_path=config_path)
+mp.update_silver_internal(spark, config_path)
+```
+
+* **Both workbooks are built from one code list, `marketpricedata_internal_codes.csv`**, which pairs each identifier with its Bloomberg ticker and its Refinitiv RIC. Reading goes through the same list, so a code it does not know is refused rather than guessed at; a series is added by adding a row and rebuilding the workbooks with `build_internal_workbook`.
+* **Not every code could be checked against the vendor's reference.** The columns `bloomberg_status` and `refinitiv_status` say how sure each one is, and the sheet `Codes` of each workbook repeats them. Several series have no Refinitiv RIC yet (compounded SARON and SOFR, MosPrime, the OIS of SONIA, SARON, TONA and CORRA). A wrong code returns an error in the terminal and is skipped when the workbook is read.
+* **Each workbook has one sheet per group**, `rates`, `ois` and `metals`, with its own first date: the introduction of the euro for the rates, 1968 for the metals. The Bloomberg sheets use `BDH`, one date column for every series; the Refinitiv sheets use `RDP.HistoricalPricing`, a date and a value column per RIC, with the request's parameters in cell B1 rather than a date cell, since a date written into the request would depend on the language of Excel.
+* **Three things are corrected when a workbook is read**, because a terminal reports a series differently from its publisher: a discontinued benchmark is cut at its last fixing (`last_date`), a last Bloomberg row that repeats the day before in every column is dropped as a snapshot taken before the fixings were in, and €STR and SOFR are left out, since their publishers deliver them and the internal file, merged last, would replace their figures with a copy.
+* `write_internal_file` takes several workbooks, Bloomberg and Refinitiv alike, and refuses the same identifier and date coming from two of them. It writes the whole file, so pass every workbook that should be in it.
 
 ### From Bronze to Silver layer
 
@@ -887,6 +905,16 @@ All are called as `mp.<function>` after `from fincommons import marketpricedata 
 | `update_silver_electricity`† | day-ahead electricity prices |
 | `update_silver_internal` | the proprietary file |
 
+**The proprietary file from a terminal**
+
+| Function | What it does |
+| --- | --- |
+| `copy_internal_workbooks(directory)` | copies the empty Bloomberg and Refinitiv workbooks to be refreshed |
+| `write_internal_file(workbooks, config_path)` | reads refreshed workbooks into `bronze/internal/marketpricedata_internal.csv` (or `path=`) |
+| `read_internal_workbook(path)` | the same for one workbook, as a pandas frame |
+| `load_internal_codes()` | the code list the workbooks are built and read with |
+| `build_internal_workbook(vendor, path)` | builds a workbook from the code list (`bloomberg` or `refinitiv`) |
+
 **Curves** (`from fincommons.marketpricedata import curves`)
 
 | Function | What it does |
@@ -955,6 +983,8 @@ In `src/fincommons/data/`:
 | `fx_yahoo.csv` | the exchange rates the ECB does not fix, to Yahoo ticker (`INSTRID`, `yahoo`, `first_date`) |
 | `volatility_yahoo.csv`, `index_yahoo.csv` | `VOL-` and `IX-` identifiers to Yahoo ticker (`INSTRID`, `yahoo`) |
 | `marketpricedata_ecb_estr.json`, `marketpricedata_ecb_fm.json` | the schemas the ECB flows are parsed with |
+| `marketpricedata_internal_codes.csv` | each identifier of the proprietary file with its Bloomberg ticker and Refinitiv RIC, and how sure each code is |
+| `marketpricedata_internal_bloomberg.xlsx`, `marketpricedata_internal_refinitiv.xlsx` | the workbooks built from that list, to be refreshed in the terminal |
 
 ### Adding or renewing an ECB schema
 

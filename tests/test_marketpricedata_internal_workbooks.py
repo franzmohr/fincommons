@@ -1,0 +1,239 @@
+"""The vendor workbooks that fill the proprietary file of marketpricedata.
+
+They need neither Spark nor a data lake: the workbooks are built and read with
+openpyxl and pandas, and a refresh by a terminal is imitated by writing values
+where the formulas would have put them.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from importlib import resources
+
+import openpyxl
+import pandas as pd
+import pytest
+
+import fincommons.marketpricedata as mp
+from fincommons.marketpricedata import curves
+
+
+@pytest.fixture
+def data_lake(tmp_path):
+    """A configuration file pointing at an empty data lake."""
+    config_path = tmp_path / "paths.yaml"
+    config_path.write_text(
+        "marketpricedata:\n"
+        f"  bronze: {tmp_path / 'bronze'}\n"
+        f"  silver: {tmp_path / 'silver'}\n",
+        encoding="utf-8",
+    )
+    return str(config_path)
+
+
+@pytest.fixture(scope="module")
+def codes():
+    return mp.load_internal_codes()
+
+
+def shipped(vendor):
+    with resources.as_file(resources.files("fincommons").joinpath(
+            "data", mp.INTERNAL_WORKBOOKS[vendor])) as path:
+        return openpyxl.load_workbook(path)
+
+
+def requested(workbook, vendor):
+    """The codes a workbook asks for, sheet by sheet."""
+    asked = {}
+    for sheet in workbook.worksheets:
+        if sheet.title == "Codes":
+            continue
+        if vendor == "bloomberg":
+            asked[sheet.title] = [c.value for c in sheet[4][1:] if c.value]
+        else:
+            asked[sheet.title] = [c.value for c in sheet[4] if c.value]
+    return asked
+
+
+# The code list
+
+def test_every_identifier_is_listed_once(codes):
+    assert not codes["instr_id"].duplicated().any()
+
+
+@pytest.mark.parametrize("column", ["bloomberg", "refinitiv"])
+def test_a_vendor_code_names_one_series(codes, column):
+    filled = codes.loc[codes[column] != "", column]
+    assert not filled.duplicated().any()
+
+
+def test_every_row_belongs_to_a_sheet_and_says_whether_it_is_used(codes):
+    assert set(codes["sheet"]) <= set(mp.INTERNAL_SHEETS)
+    assert all(use == "yes" or use.startswith("no: ") for use in codes["use"])
+    for last in codes["last_date"]:
+        if last:
+            dt.date.fromisoformat(last)
+
+
+def test_a_rate_a_publisher_delivers_is_not_asked_for(codes):
+    """The internal file is merged last, so a vendor's copy of €STR or SOFR
+    would replace the publisher's figure."""
+    used = set(codes.loc[codes["use"] == "yes", "instr_id"])
+    assert not used & set(curves.OVERNIGHT_INSTRUMENT.values())
+
+
+def test_the_ois_quotes_are_pillars_the_curves_read(codes):
+    pillars = codes.loc[codes["sheet"] == "ois", "instr_id"]
+    for pillar in pillars:
+        _, index, tenor = pillar.split("-")
+        assert index in curves.SWAP_INDEX.values()
+        assert curves.tenor_in_years(tenor) > 0
+
+
+def test_the_metals_keep_the_identifiers_of_the_lbma_source(codes):
+    assert {"CO-GOLD", "CO-SILVER"} <= set(codes["instr_id"])
+
+
+# The shipped workbooks
+
+@pytest.mark.parametrize("vendor", ["bloomberg", "refinitiv"])
+def test_the_shipped_workbook_is_the_one_the_code_list_builds(tmp_path, codes, vendor):
+    """A row added to the code list without rebuilding the workbook would be
+    a series the workbook never asks for."""
+    built = tmp_path / "built.xlsx"
+    mp.build_internal_workbook(vendor, built)
+    assert requested(shipped(vendor), vendor) == requested(openpyxl.load_workbook(built), vendor)
+
+    code_column = vendor
+    expected = codes[(codes["use"] == "yes") & (codes[code_column] != "")]
+    for sheet, asked in requested(shipped(vendor), vendor).items():
+        assert asked == expected.loc[expected["sheet"] == sheet, code_column].tolist()
+
+
+def test_a_bloomberg_sheet_asks_for_each_ticker_with_a_bdh_formula():
+    sheet = shipped("bloomberg")["rates"]
+    assert sheet["A1"].value == "Startdatum"
+    assert sheet["A7"].value.startswith("=_xll.BDH(B$4,B$6,$B1,$B2,")
+    assert '"Dts=S"' in sheet["A7"].value
+    assert sheet["C7"].value.startswith("=_xll.BDH(C$4,C$6,$B1,$B2,")
+
+
+def test_a_refinitiv_sheet_asks_for_each_ric_with_its_field():
+    sheet = shipped("refinitiv")["metals"]
+    assert sheet["A1"].value == "Parameter"
+    assert sheet["A4"].value == "XAUFIXPM=" and sheet["A5"].value == "TRDPRC_1"
+    assert sheet["A6"].value.startswith("=RDP.HistoricalPricing(A$4,A$5,$B$1,")
+
+
+def test_the_workbooks_are_copied_where_they_can_be_refreshed(tmp_path):
+    written = mp.copy_internal_workbooks(tmp_path / "out")
+    assert sorted(p.rsplit("/", 1)[-1] for p in written) == sorted(mp.INTERNAL_WORKBOOKS.values())
+
+
+# Reading a refreshed workbook
+
+def refreshed_bloomberg(tmp_path, values_by_ticker, days):
+    """A one-sheet Bloomberg workbook as the add-in leaves it."""
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "rates"
+    sheet["A1"], sheet["B1"] = "Startdatum", dt.datetime(2023, 6, 1)
+    sheet["A6"] = "Dates"
+    for i, ticker in enumerate(values_by_ticker, start=2):
+        sheet.cell(row=4, column=i, value=ticker)
+        sheet.cell(row=6, column=i, value="PX_LAST")
+    for r, day in enumerate(days, start=7):
+        sheet.cell(row=r, column=1, value=day)
+        for i, values in enumerate(values_by_ticker.values(), start=2):
+            sheet.cell(row=r, column=i, value=values[r - 7])
+    path = tmp_path / "bloomberg.xlsx"
+    workbook.save(path)
+    return path
+
+
+def test_a_bloomberg_sheet_is_read_into_the_three_columns(tmp_path):
+    days = [dt.datetime(2023, 6, 29), dt.datetime(2023, 6, 30), dt.datetime(2023, 7, 3)]
+    path = refreshed_bloomberg(tmp_path, {
+        "EUR003M Index": [3.5, 3.6, 3.7],
+        "US00O/N Index": [5.0, 5.1, 5.1],      # USD LIBOR overnight ceased 2023-06-30
+        "ESTRON Index": [3.4, 3.4, 3.4],       # delivered by the ECB
+        "WIBR3M Index": ["#N/A N/A", 6.9, 6.9],
+    }, days)
+
+    out = mp.read_internal_workbook(path)
+
+    assert out.to_dict("records") == [
+        {"ref_date": "2023-06-29", "instr_id": "IBOR-EUR3M", "value": 3.5},
+        {"ref_date": "2023-06-30", "instr_id": "IBOR-EUR3M", "value": 3.6},
+        {"ref_date": "2023-07-03", "instr_id": "IBOR-EUR3M", "value": 3.7},
+        {"ref_date": "2023-06-30", "instr_id": "IBOR-PLN3M", "value": 6.9},
+        {"ref_date": "2023-07-03", "instr_id": "IBOR-PLN3M", "value": 6.9},
+        {"ref_date": "2023-06-29", "instr_id": "IBOR-USDON", "value": 5.0},
+        {"ref_date": "2023-06-30", "instr_id": "IBOR-USDON", "value": 5.1},
+    ]
+
+
+def test_a_last_bloomberg_row_that_repeats_the_one_before_is_dropped(tmp_path):
+    days = [dt.datetime(2025, 7, 25), dt.datetime(2025, 7, 28), dt.datetime(2025, 7, 29)]
+    path = refreshed_bloomberg(tmp_path, {
+        "EUR003M Index": [1.97, 2.02, 2.02],
+        "WIBR3M Index": [4.96, 4.95, 4.95],
+    }, days)
+
+    out = mp.read_internal_workbook(path)
+
+    assert out["ref_date"].max() == "2025-07-28"
+
+
+def test_a_refinitiv_sheet_is_read_with_its_own_dates_per_ric(tmp_path):
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "metals"
+    sheet["A1"] = "Parameter"
+    sheet["A4"], sheet["D4"] = "XAUFIXPM=", "XAGFIX="
+    sheet["A6"], sheet["B6"], sheet["D6"], sheet["E6"] = "Timestamp", "TRDPRC_1", "Timestamp", "TRDPRC_1"
+    for r, (day, gold) in enumerate([(26, 2676.0), (25, 2675.0), (24, 2674.0)], start=7):
+        sheet.cell(row=r, column=1, value=dt.datetime(2026, 11, day))
+        sheet.cell(row=r, column=2, value=gold)
+    for r, (day, silver) in enumerate([(26, 31.26), (24, 31.24)], start=7):
+        sheet.cell(row=r, column=4, value=dt.datetime(2026, 11, day))
+        sheet.cell(row=r, column=5, value=silver)
+    path = tmp_path / "refinitiv.xlsx"
+    workbook.save(path)
+
+    out = mp.read_internal_workbook(path)
+
+    assert out.to_dict("records") == [
+        {"ref_date": "2026-11-24", "instr_id": "CO-GOLD", "value": 2674.0},
+        {"ref_date": "2026-11-25", "instr_id": "CO-GOLD", "value": 2675.0},
+        {"ref_date": "2026-11-26", "instr_id": "CO-GOLD", "value": 2676.0},
+        {"ref_date": "2026-11-24", "instr_id": "CO-SILVER", "value": 31.24},
+        {"ref_date": "2026-11-26", "instr_id": "CO-SILVER", "value": 31.26},
+    ]
+
+
+def test_a_code_the_list_does_not_know_is_refused(tmp_path):
+    path = refreshed_bloomberg(tmp_path, {"XYZ123 Index": [1.0]}, [dt.datetime(2026, 1, 2)])
+
+    with pytest.raises(ValueError, match="XYZ123 Index"):
+        mp.read_internal_workbook(path)
+
+
+def test_the_same_series_from_two_workbooks_is_refused(tmp_path):
+    first = refreshed_bloomberg(tmp_path, {"EUR003M Index": [2.0]}, [dt.datetime(2026, 1, 2)])
+    second = tmp_path / "copy.xlsx"
+    second.write_bytes(first.read_bytes())
+
+    with pytest.raises(ValueError, match="more than one workbook"):
+        mp.write_internal_file([first, second], path=tmp_path / "internal.csv")
+
+
+def test_the_file_is_written_where_the_silver_stage_picks_it_up(tmp_path, data_lake):
+    path = refreshed_bloomberg(tmp_path, {"EUR003M Index": [2.0]}, [dt.datetime(2026, 1, 2)])
+
+    mp.write_internal_file([path], config_path=data_lake)
+
+    written = pd.read_csv(
+        f"{mp.path_bronze_internal_marketpricedata(data_lake)}/{mp.INTERNAL_FILE}")
+    assert list(written.columns) == ["ref_date", "instr_id", "value"]
+    assert written.iloc[0].tolist() == ["2026-01-02", "IBOR-EUR3M", 2.0]

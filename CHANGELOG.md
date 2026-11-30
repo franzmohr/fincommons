@@ -15,6 +15,13 @@ release may change the public API, which `tests/test_public_api.py` lists.
   as `ON-SARON`, `ON-TONA`, `ON-SWESTR`, `ON-NOWA` and `ON-CORRA`. The
   curves read them, so payments in CHF, JPY, SEK, NOK and CAD are
   discounted where they used to get no discount factor.
+- `marketpricedata`: an Excel workbook for Bloomberg and one for Refinitiv
+  that ask for every series the proprietary file is meant to carry -- term
+  and interbank rates, the OIS pillars of the curves, the LBMA gold and
+  silver benchmarks -- built from one code list,
+  `marketpricedata_internal_codes.csv`. `copy_internal_workbooks` hands them
+  out, and `write_internal_file` reads refreshed workbooks into
+  `bronze/internal/marketpricedata_internal.csv`.
 
 ### Changed
 
