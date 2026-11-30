@@ -1,0 +1,22 @@
+%% Source of figures/medallion-architecture.pdf and .svg. Build with
+%%   pdflatex medallion-architecture.tex                        (the PDF)
+%%   latex medallion-architecture-dvi.tex && dvisvgm --no-fonts --exact-bbox medallion-architecture-dvi.dvi -o medallion-architecture.svg
+%% where medallion-architecture-dvi.tex is this file preceded by
+%%   \def\pgfsysdriver{pgfsys-dvisvgm.def}
+\documentclass[tikz, border=4pt]{standalone}
+\usepackage[T1]{fontenc}
+\renewcommand{\familydefault}{\sfdefault}
+\usetikzlibrary{arrows.meta, positioning}
+\begin{document}
+\begin{tikzpicture}[
+		layer/.style={draw, rounded corners, align=center, minimum width=2.8cm, minimum height=2.2cm, font=\small},
+		flow/.style={-{Stealth}, thick}]
+		\node[layer, dashed] (land) {Landing zone\\[2pt]\footnotesize raw deliveries};
+		\node[layer, right=0.7cm of land] (bronze) {Bronze\\[2pt]\footnotesize original structure,\\\footnotesize kept as archive};
+		\node[layer, right=0.7cm of bronze] (silver) {Silver\\[2pt]\footnotesize cleaned, enriched,\\\footnotesize granular};
+		\node[layer, right=0.7cm of silver] (gold) {Gold\\[2pt]\footnotesize aggregated for\\\footnotesize decisions};
+		\draw[flow] (land) -- (bronze);
+		\draw[flow] (bronze) -- (silver);
+		\draw[flow] (silver) -- (gold);
+	\end{tikzpicture}
+\end{document}

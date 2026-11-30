@@ -8,7 +8,7 @@ having to ask you for more.
 
 The rules a contribution has to follow are set out in the handbook, in the
 section *Code access and how to contribute* of
-[`docs/handbook/fincommons.tex`](docs/handbook/fincommons.tex). They are few
+[`docs/handbook/introduction.qmd`](docs/handbook/introduction.qmd). They are few
 and follow from the purpose of the package; the checklist of every pull request
 repeats them, so that neither the author nor the reviewer has to remember
 them.
@@ -84,18 +84,23 @@ The READMEs are Markdown and can be edited in the browser on GitHub, which is
 the easiest way to propose a correction: open the file, choose the pencil, and
 GitHub turns the edit into a pull request.
 
-The handbook is LaTeX. Build it with
+The handbook is a [Quarto](https://quarto.org) book, one `.qmd` file per
+chapter. Build it with
 
 ```
 cd docs/handbook
-latexmk -pdf fincommons.tex
+quarto render
 ```
 
-which needs a TeX distribution with `biber`. The continuous integration builds
-it on every pull request that changes it and attaches the PDF to the run, so a
-change can be reviewed as it will read without building it locally. A figure
-is committed with the source it is drawn from -- TikZ in the document, or the
-`.odg` file beside the PDF -- so that the next person can change it.
+which writes the HTML and the PDF to `_book`; the PDF needs a TeX distribution,
+which `quarto install tinytex` provides. The continuous integration builds it
+on every pull request that changes it, fails if the render reports a warning --
+an unresolved cross-reference or citation is reported only as one -- and
+attaches the book to the run, so a change can be reviewed as it will read
+without building it locally. A figure is committed with the source it is drawn
+from -- a TikZ `.tex` file or a LibreOffice Draw `.odg` file in
+`docs/handbook/figures`, beside the PDF and the SVG made from it -- so that the
+next person can change it.
 
 The documentation explains rather than lists: it says why something is done
 the way it is, what a caller may rely on, and what was tried and rejected where

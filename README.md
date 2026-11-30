@@ -645,11 +645,11 @@ pytest tests/ -k firds  # a single module
 The handbook in [`docs/handbook`](docs/handbook) explains the architecture the
 package is built on and documents every data set: how its pipeline works,
 which decisions were taken and why, and what a user may rely on. It is a
-LaTeX document; build it with a TeX distribution that has `biber`:
+[Quarto](https://quarto.org) book; render it to HTML and PDF with
 
 ```bash
 cd docs/handbook
-latexmk -pdf fincommons.tex
+quarto render
 ```
 
 A change to the code that alters what a chapter states comes with a change to
