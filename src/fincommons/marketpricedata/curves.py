@@ -11,7 +11,9 @@ its Silver table. Two kinds of identifier are read:
 
 * the overnight rate published by the central bank, under the name this module
   gives it -- ``ON-ESTR`` for the euro, ``ON-SOFR`` for the dollar, ``ON-SONA``
-  for sterling -- which fixes the short end of the curve, and
+  for sterling, ``ON-SARON``, ``ON-TONA``, ``ON-SWESTR``, ``ON-NOWA`` and
+  ``ON-CORRA`` for the Swiss franc, the yen, the Swedish krona, the Norwegian
+  krone and the Canadian dollar -- which fixes the short end of the curve, and
 * overnight indexed swap quotes for the longer maturities, under identifiers of
   the form ``OIS-<index>-<tenor>``, for instance ``OIS-ESTR-1Y``.
 
@@ -84,6 +86,11 @@ OVERNIGHT_INSTRUMENT = {
     "EUR": "ON-ESTR",
     "USD": "ON-SOFR",
     "GBP": "ON-SONA",
+    "CHF": "ON-SARON",
+    "JPY": "ON-TONA",
+    "SEK": "ON-SWESTR",
+    "NOK": "ON-NOWA",
+    "CAD": "ON-CORRA",
 }
 
 #: The index each currency's swap pillars reference, which is the same
@@ -93,6 +100,11 @@ SWAP_INDEX = {
     "EUR": "ESTR",
     "USD": "SOFR",
     "GBP": "SONA",
+    "CHF": "SARON",
+    "JPY": "TONA",
+    "SEK": "SWESTR",
+    "NOK": "NOWA",
+    "CAD": "CORRA",
 }
 
 #: How a tenor is written in a pillar identifier, and how long it is. The

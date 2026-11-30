@@ -20,8 +20,8 @@ context:
   instructions: >-
     Each row of the price table is the value of one instrument on one day,
     and the identifier says what the value is: a currency pair BASE/QUOTE is
-    an exchange rate, ON-ESTR, ON-SOFR and ON-SONA are overnight rates in
-    percent, YLD- and IBOR- are yields and interbank rates in percent, and a
+    an exchange rate, ON-ESTR, ON-SOFR, ON-SONA, ON-SARON, ON-TONA, ON-SWESTR,
+    ON-NOWA and ON-CORRA are overnight rates in percent, YLD- and IBOR- are yields and interbank rates in percent, and a
     twelve-character code is the ISIN of a share, fund or index. A series
     whose identifier ends in -M is monthly and dated to the last day of its
     month. A day without an observation has no row, so the latest value on

@@ -4,6 +4,18 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `marketpricedata`: the overnight rates of five more central banks --
+  SARON from the Swiss National Bank, TONA from the Bank of Japan, SWESTR
+  from Sveriges Riksbank, NOWA from Norges Bank and CORRA from the Bank of
+  Canada -- each downloaded whole by a Bronze module of its own and merged
+  as `ON-SARON`, `ON-TONA`, `ON-SWESTR`, `ON-NOWA` and `ON-CORRA`. The
+  curves read them, so payments in CHF, JPY, SEK, NOK and CAD are
+  discounted where they used to get no discount factor.
+
 ## 0.7.0
 
 The entity master data keeps a history: `public` and `main` hold one row per

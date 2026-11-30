@@ -158,3 +158,19 @@ def test_the_segments_are_named_in_snake_case(spark):
         spark, curves.build_segments({"EUR": {0.5: 0.04}}))
     assert segments.columns == ["currency", "years_from", "years_to",
                                 "log_discount_from", "forward_rate"]
+
+
+@pytest.mark.parametrize("currency, identifier", [
+    ("CHF", "ON-SARON"), ("JPY", "ON-TONA"), ("SEK", "ON-SWESTR"),
+    ("NOK", "ON-NOWA"), ("CAD", "ON-CORRA"),
+])
+def test_the_five_central_bank_rates_give_curves(spark, currency, identifier):
+    """A payment in one of these currencies used to get no discount factor,
+    because the table held no overnight rate of its own for it."""
+    prices = spark.createDataFrame([
+        (datetime.date(2025, 6, 30), identifier, 1.5),
+    ], schema = PRICES)
+
+    pillars = curves.read_pillars(spark, prices, REFDT, [currency])
+
+    assert pillars == {currency: {curves.tenor_in_years("ON"): pytest.approx(0.015)}}
