@@ -66,15 +66,6 @@ def path_landing_esma_ccp(config_path):
 
 
 
-def path_landing_gleif(config_path):
-    return os.path.join(path_landing_base(config_path), "gleif")
-
-def path_landing_gleif_level_1(config_path):
-    return os.path.join(path_landing_gleif(config_path), "level_1")
-
-def path_landing_gleif_level_2(config_path):
-    return os.path.join(path_landing_gleif(config_path), "level_2")
-
 
 
 
@@ -120,15 +111,6 @@ def path_bronze_esma(config_path):
 
 def path_bronze_esma_ccp(config_path):
     return os.path.join(path_bronze_esma(config_path), "ccp")
-
-def path_bronze_gleif(config_path):
-    return os.path.join(path_bronze_base(config_path), "gleif")
-
-def path_bronze_gleif_level_1(config_path):
-    return os.path.join(path_bronze_gleif(config_path), "level_1")
-
-def path_bronze_gleif_level_2(config_path):
-    return os.path.join(path_bronze_gleif(config_path), "level_2")
 
 def path_bronze_internal_entitymasterdata(config_path):
     """Folder the proprietary entity master data is picked up from.
@@ -327,9 +309,6 @@ def create_directory_tree(config_path):
                    path_landing_eiopa_iorp(config_path),
                    path_landing_esma(config_path),
                    path_landing_esma_ccp(config_path),
-                   path_landing_gleif(config_path),
-                   path_landing_gleif_level_1(config_path),
-                   path_landing_gleif_level_2(config_path),
                    path_bronze_base(config_path),
                    path_bronze_ecb(config_path),
                    path_bronze_ecb_investment_fund(config_path),
@@ -341,9 +320,6 @@ def create_directory_tree(config_path):
                    path_bronze_eiopa_iorp(config_path),
                    path_bronze_esma(config_path),
                    path_bronze_esma_ccp(config_path),
-                   path_bronze_gleif(config_path),
-                   path_bronze_gleif_level_1(config_path),
-                   path_bronze_gleif_level_2(config_path),
                    path_bronze_internal_entitymasterdata(config_path)]
 
     # A Silver layer in the catalogue is a schema, which is provisioned where
@@ -414,9 +390,6 @@ __all__ = [
     "path_bronze_eiopa_iorp",
     "path_bronze_esma",
     "path_bronze_esma_ccp",
-    "path_bronze_gleif",
-    "path_bronze_gleif_level_1",
-    "path_bronze_gleif_level_2",
     "path_bronze_internal_entitymasterdata",
     "path_landing_base",
     "path_landing_ecb",
@@ -429,9 +402,6 @@ __all__ = [
     "path_landing_eiopa_iorp",
     "path_landing_esma",
     "path_landing_esma_ccp",
-    "path_landing_gleif",
-    "path_landing_gleif_level_1",
-    "path_landing_gleif_level_2",
     "path_silver_base",
     "path_silver_compact",
     "path_silver_main",

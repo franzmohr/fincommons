@@ -274,7 +274,7 @@ case it exists to catch.
 
 ## What a pipeline may then be given
 
-Two arguments of the pipelines depend on the session rather than on the data:
+One argument of the pipelines depends on the session rather than on the data:
 
 - **`workers` of the FIRDS Bronze import.** The XML reader cannot split a
   file, so a file is read by a single task however many cores the session
@@ -287,13 +287,6 @@ Two arguments of the pipelines depend on the session rather than on the data:
   ```python
   firds.update_from_landing_to_bronze(spark, config_path, workers = 4)
   ```
-
-- **The session given to the entity master data import.** Here the session
-  decides whether the stage runs at all. The GLEIF golden copy of Level 1 is
-  487 MB zipped and 4.74 GB as csv. Given no session, the stage reads it into
-  one pandas frame, and on a machine of 8 GB the kernel kills the import at
-  7.5 GB resident; given one, it reads the csv in splits and the same import
-  peaks at 1.26 GB. Pass the session.
 
 ## In other settings
 

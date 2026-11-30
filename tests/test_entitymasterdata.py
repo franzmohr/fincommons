@@ -31,72 +31,87 @@ import fincommons.entitymasterdata as em
 
 @pytest.fixture
 def data_lake(tmp_path):
-    """A configuration file pointing at an empty entity master data lake."""
+    """A configuration file pointing at an empty entity master data lake.
+
+    It has a ``gleif`` section as well, since the module reads GLEIF from the
+    history of fincommons.gleif and from nowhere else.
+    """
+    from fincommons.gleif import common as gleif_common
+
     config_path = tmp_path / "paths.yaml"
     config_path.write_text(
         "entitymasterdata:\n"
         f"  landing: {tmp_path / 'landing'}\n"
         f"  bronze: {tmp_path / 'bronze'}\n"
-        f"  silver: {tmp_path / 'silver'}\n",
+        f"  silver: {tmp_path / 'silver'}\n"
+        "gleif:\n"
+        f"  landing: {tmp_path / 'gleif' / 'landing'}\n"
+        f"  bronze: {tmp_path / 'gleif' / 'bronze'}\n"
+        f"  silver: {tmp_path / 'gleif' / 'silver'}\n",
         encoding="utf-8",
     )
     config_path = str(config_path)
     em.create_directory_tree(config_path)
+    gleif_common.create_directory_tree(config_path)
     return config_path
 
 
-# Writing the landing zone
+# Writing the landing zone, and the GLEIF history
 # --------------------------------------------------------------------------
 
 
 def zipped_csv(name, frame):
-    """A GLEIF golden copy file: one csv file in a zip archive."""
+    """One csv file in a zip archive, as GLEIF publishes its files."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr(name, frame.to_csv(index=False))
     return buffer.getvalue()
 
 
-def write_gleif_level_1(config_path, lei, legal_name, country,
-                        file_name="20260724-0000-lei2.zip"):
-    """Write a Level 1 golden copy, with a column the import does not read."""
-    frame = pandas.DataFrame(
-        {
-            "LEI": list(lei),
-            "Entity.LegalName": list(legal_name),
-            "Entity.LegalAddress.Country": list(country),
-            "Entity.LegalForm.EntityLegalFormCode": ["8888"] * len(lei),
-        }
-    )
-    path = os.path.join(em.path_landing_gleif_level_1(config_path), file_name)
-    with open(path, "wb") as f:
-        f.write(zipped_csv("lei2.csv", frame))
-    return path
+#: The publication the GLEIF histories of the tests are begun from, unless a
+#: test says otherwise: its day is the reference date of the entities.
+GLEIF_PUBLICATION = "20260724-0000"
+
+#: The last update every record of those histories carries.
+GLEIF_UPDATE = "2026-07-01T00:00:00Z"
 
 
-def write_gleif_level_2(config_path, relationships, file_name="20260724-0000-rr.zip"):
-    """Write a Level 2 golden copy from ``(start, end, type)`` triples.
+def apply_gleif(spark, config_path, level, rows, label=GLEIF_PUBLICATION, kind="full"):
+    """Apply one publication of one level to the history of fincommons.gleif,
+    from rows given as dicts of GLEIF's column names."""
+    from fincommons.gleif import common as gleif, silver as gleif_silver
+
+    columns = gleif.SOURCE_COLUMNS[level]
+    records = [tuple(row.get(c) for c in columns) for row in rows]
+    path = os.path.join(gleif.path_bronze(config_path, level), f"{label}-{kind}.parquet")
+    spark.createDataFrame(records, ", ".join(f"`{c}` string" for c in columns)) \
+        .write.parquet(path)
+    gleif_silver.apply_publication(spark, config_path, level, label, kind, path)
+
+
+def write_gleif_level_1(spark, config_path, lei, legal_name, country):
+    """Begin the Level 1 history of fincommons.gleif with these entities."""
+    apply_gleif(spark, config_path, "level_1", [
+        {"LEI": l, "Entity.LegalName": name, "Entity.LegalAddress.Country": ctry,
+         "Registration.LastUpdateDate": GLEIF_UPDATE}
+        for l, name, ctry in zip(lei, legal_name, country)])
+
+
+def write_gleif_level_2(spark, config_path, relationships):
+    """Begin the Level 2 history of fincommons.gleif from ``(start, end, type)``
+    triples.
 
     A fourth element states the status of the relationship, for the tests that
     turn on it. Where it is left out the relationship is a current one, which
     is what the rest of the suite is about.
     """
-    frame = pandas.DataFrame(
-        {
-            "Relationship.StartNode.NodeID": [r[0] for r in relationships],
-            "Relationship.StartNode.NodeIDType": ["LEI"] * len(relationships),
-            "Relationship.EndNode.NodeID": [r[1] for r in relationships],
-            "Relationship.EndNode.NodeIDType": ["LEI"] * len(relationships),
-            "Relationship.RelationshipType": [r[2] for r in relationships],
-            "Relationship.RelationshipStatus": [
-                r[3] if len(r) > 3 else "ACTIVE" for r in relationships
-            ],
-        }
-    )
-    path = os.path.join(em.path_landing_gleif_level_2(config_path), file_name)
-    with open(path, "wb") as f:
-        f.write(zipped_csv("rr.csv", frame))
-    return path
+    apply_gleif(spark, config_path, "level_2", [
+        {"Relationship.StartNode.NodeID": r[0],
+         "Relationship.EndNode.NodeID": r[1],
+         "Relationship.RelationshipType": r[2],
+         "Relationship.RelationshipStatus": r[3] if len(r) > 3 else "ACTIVE",
+         "Registration.LastUpdateDate": GLEIF_UPDATE}
+        for r in relationships])
 
 
 def write_ecb_investment_fund(config_path, leis, file_name="IF_2026_03.xlsx",
@@ -214,15 +229,22 @@ def write_internal(config_path, frame):
     return path
 
 
-def populated(config_path, leis=("LEI1", "LEI2"), ccp=True):
-    """A landing zone holding one file of every register, imported."""
+def populated(spark, config_path, leis=("LEI1", "LEI2"), ccp=True):
+    """A GLEIF history of ``leis``, and a landing zone holding one file of
+    every other register, imported."""
     write_gleif_level_1(
+        spark,
         config_path,
         lei=leis,
         legal_name=[f"Entity {lei}" for lei in leis],
         country=["AT"] * len(leis),
     )
-    write_gleif_level_2(config_path, [])
+    write_gleif_level_2(spark, config_path, [])
+    populated_without_gleif(config_path, ccp)
+
+
+def populated_without_gleif(config_path, ccp=True):
+    """A landing zone holding one file of every register but GLEIF, imported."""
     write_ecb_investment_fund(config_path, [])
     write_ecb_mfi(config_path, [])
     write_eiopa(config_path, [])
@@ -268,15 +290,11 @@ def test_the_directory_tree_is_created(data_lake):
         em.path_landing_eiopa_insurance_undertaking(data_lake),
         em.path_landing_eiopa_iorp(data_lake),
         em.path_landing_esma_ccp(data_lake),
-        em.path_landing_gleif_level_1(data_lake),
-        em.path_landing_gleif_level_2(data_lake),
         em.path_bronze_ecb_investment_fund(data_lake),
         em.path_bronze_ecb_mfi(data_lake),
         em.path_bronze_eiopa_insurance_undertaking(data_lake),
         em.path_bronze_eiopa_iorp(data_lake),
         em.path_bronze_esma_ccp(data_lake),
-        em.path_bronze_gleif_level_1(data_lake),
-        em.path_bronze_gleif_level_2(data_lake),
         em.path_bronze_internal_entitymasterdata(data_lake),
         em.path_silver_base(data_lake),
     ]:
@@ -303,7 +321,7 @@ def test_the_tree_is_created_below_parents_that_do_not_exist(tmp_path):
 
     em.create_directory_tree(config_path)
 
-    assert os.path.isdir(em.path_landing_gleif_level_1(config_path))
+    assert os.path.isdir(em.path_landing_esma_ccp(config_path))
     assert os.path.isdir(em.path_silver_base(config_path))
 
 
@@ -390,48 +408,20 @@ def serve(monkeypatch, response):
     return calls
 
 
-def test_a_gleif_file_keeps_the_name_it_was_published_under(monkeypatch, data_lake):
-    """The Bronze import reads the reference date off the first eight
-    characters of the name, so the name GLEIF gave the file has to survive the
-    download."""
-    serve(monkeypatch, FakeResponse(ARCHIVE))
-
-    em.download_gleif_level_1(
-        data_lake,
-        "https://leidata-preview.gleif.org/storage/golden-copy-files/2026/07/24/"
-        "1255025/20260724-0000-gleif-goldencopy-lei2-golden-copy.csv.zip#",
-    )
-
-    assert os.listdir(em.path_landing_gleif_level_1(data_lake)) == [
-        "20260724-0000-gleif-goldencopy-lei2-golden-copy.csv.zip"
-    ]
-
-
-def test_the_gleif_file_name_survives_a_query_string():
-    name = em.gleif_file_name(
-        "https://example.org/a/b/20260724-0000-rr-golden-copy.csv.zip?token=1"
-    )
-    assert name == "20260724-0000-rr-golden-copy.csv.zip"
-
-
-def test_a_link_to_an_archive_spelled_in_upper_case_is_accepted():
-    name = em.gleif_file_name("https://example.org/a/20260724-0000-LEI2.CSV.ZIP")
-    assert name == "20260724-0000-LEI2.CSV.ZIP"
-
-
 def test_the_update_carries_on_when_the_list_of_ccps_cannot_be_downloaded(
     monkeypatch, data_lake, caplog
 ):
     """The list is downloaded without being asked for, so a cluster without
-    internet access must still import the registers and build the tables."""
+    internet access must still import the registers and build the tables.
+    GLEIF is taken from fincommons.gleif before anything else."""
     from fincommons.entitymasterdata import silver
 
     def unreachable(config_path):
         raise requests.ConnectionError("no route to host")
 
     stages = []
-    monkeypatch.setattr(silver, "download_latest_gleif",
-                        lambda config_path, data_sets: unreachable(config_path))
+    monkeypatch.setattr(silver, "take_gleif",
+                        lambda spark, config_path, start_date: stages.append("gleif"))
     monkeypatch.setattr(silver, "download_esma_ccp", unreachable)
     monkeypatch.setattr(silver, "download_eiopa_insurance_undertaking", unreachable)
     monkeypatch.setattr(silver, "download_eiopa_iorp", unreachable)
@@ -440,26 +430,19 @@ def test_the_update_carries_on_when_the_list_of_ccps_cannot_be_downloaded(
     monkeypatch.setattr(silver, "download_ecb_fvc", unreachable)
     monkeypatch.setattr(silver, "download_ecb_psri", unreachable)
     monkeypatch.setattr(silver, "update_from_landing_to_bronze",
-                        lambda config_path, spark = None: stages.append("bronze"))
+                        lambda config_path: stages.append("bronze"))
     monkeypatch.setattr(silver, "update_silver_entitymasterdata_public",
                         lambda **kwargs: stages.append("public"))
     monkeypatch.setattr(silver, "update_silver_entitymasterdata",
                         lambda **kwargs: stages.append("main"))
 
     with caplog.at_level(logging.ERROR, logger="fincommons"):
-        silver._update_entitymasterdata(None, data_lake, None, None, None)
+        silver._update_entitymasterdata(None, data_lake, None, None)
 
-    assert stages == ["bronze", "public", "main"]
+    assert stages == ["gleif", "bronze", "public", "main"]
     failed = [r.getMessage() for r in caplog.records
               if "could not be downloaded" in r.getMessage()]
-    assert len(failed) == 8
-
-
-def test_a_link_that_is_not_a_zip_file_is_refused():
-    """Passing the page rather than the file is the mistake worth catching, and
-    catching it here beats an unreadable archive in the landing zone."""
-    with pytest.raises(ValueError, match="zip file"):
-        em.gleif_file_name("https://www.gleif.org/en/lei-data/gleif-golden-copy")
+    assert len(failed) == 7
 
 
 def test_the_response_is_closed_when_the_download_fails(monkeypatch, data_lake):
@@ -475,39 +458,37 @@ def test_the_response_is_closed_when_the_download_fails(monkeypatch, data_lake):
 def test_every_request_is_given_a_timeout(monkeypatch, data_lake):
     """A stalled connection would otherwise hold the run indefinitely."""
     calls = serve(monkeypatch, FakeResponse(ARCHIVE))
+    folder = em.path_landing_ecb_investment_fund(data_lake)
 
-    em.download_gleif_level_1(data_lake, "https://example.org/20260724-lei2.csv.zip")
+    em.landing.download_file("https://example.org/x.zip", os.path.join(folder, "x.zip"))
 
     assert [options["timeout"] for _, options in calls] == [em.landing.TIMEOUT]
 
 
 def test_an_error_answer_is_not_stored_as_the_register(monkeypatch, data_lake):
-    """The failure to expect. GLEIF changes the address of the golden copy with
-    every release, so a link taken from the download page some time ago is
-    stale, and the answer is an error page. Stored under the name of the
-    register it would be read as the register being there, and every later run
-    of the Bronze import would break on it until it was removed by hand."""
+    """The failure to expect: a link taken from a page some time ago is stale,
+    and the answer is an error page. Stored under the name of the register it
+    would be read as the register being there, and every later run of the
+    Bronze import would break on it until it was removed by hand."""
     serve(monkeypatch, FakeResponse(b"<html>404 Not Found</html>", status=404))
+    folder = em.path_landing_ecb_investment_fund(data_lake)
 
     with pytest.raises(requests.HTTPError):
-        em.download_gleif_level_1(
-            data_lake, "https://example.org/20260724-0000-lei2-golden-copy.csv.zip"
-        )
+        em.landing.download_file("https://example.org/x.zip", os.path.join(folder, "x.zip"))
 
-    assert os.listdir(em.path_landing_gleif_level_1(data_lake)) == []
+    assert os.listdir(folder) == []
 
 
 def test_an_answer_that_is_not_an_archive_is_not_stored_as_the_register(monkeypatch, data_lake):
     """The same page served with a success status, which a proxy or a login
     wall does."""
     serve(monkeypatch, FakeResponse(b"<html>sign in to continue</html>"))
+    folder = em.path_landing_ecb_investment_fund(data_lake)
 
     with pytest.raises(zipfile.BadZipFile):
-        em.download_gleif_level_2(
-            data_lake, "https://example.org/20260724-0000-rr-golden-copy.csv.zip"
-        )
+        em.landing.download_file("https://example.org/x.zip", os.path.join(folder, "x.zip"))
 
-    assert os.listdir(em.path_landing_gleif_level_2(data_lake)) == []
+    assert os.listdir(folder) == []
 
 
 def test_an_interrupted_download_leaves_nothing_behind(monkeypatch, data_lake):
@@ -516,12 +497,13 @@ def test_an_interrupted_download_leaves_nothing_behind(monkeypatch, data_lake):
     connection drops after some of the file has already been written, which is
     the case the partial name is there for."""
     serve(monkeypatch, FakeResponse(ARCHIVE, fail_after=3))
-    target = os.path.join(em.path_landing_gleif_level_1(data_lake), "20260724.zip")
+    folder = em.path_landing_ecb_investment_fund(data_lake)
+    target = os.path.join(folder, "20260724.zip")
 
     with pytest.raises(requests.ConnectionError):
         em.landing.download_file("https://example.org/x.zip", target, chunk_size=16)
 
-    assert os.listdir(em.path_landing_gleif_level_1(data_lake)) == []
+    assert os.listdir(folder) == []
 
 
 # ESMA's lists of CCPs
@@ -687,107 +669,106 @@ def test_an_answer_that_is_not_a_list_does_not_replace_the_list_of_ccps(
     assert "F226TOH6YD6XJB17KS62,CCP,T2CCP" in io.open(path, encoding="utf-8").read()
 
 
-# GLEIF's latest golden copy
+# GLEIF, taken from fincommons.gleif
 # --------------------------------------------------------------------------
 
-GLEIF_FILES = "https://goldencopy.gleif.org/storage/golden-copy-files/2026/10/28/"
-LATEST = {"data": {
-    "publish_date": "2026-10-28 08:00:00",
-    "lei2": {"full_file": {"csv": {"url": GLEIF_FILES
-             + "1294040/20261028-0800-gleif-goldencopy-lei2-golden-copy.csv.zip"}}},
-    "rr": {"full_file": {"csv": {"url": GLEIF_FILES
-           + "1294085/20261028-0800-gleif-goldencopy-rr-golden-copy.csv.zip"}}},
-}}
 
+def stand_in_for_gleif(monkeypatch, held=False, mic_held=False, fails=None,
+                       mic_fails=None):
+    """Stand in for the functions of fincommons.gleif that take_gleif calls.
 
-class FakeJson(FakeResponse):
-    def __init__(self, document):
-        super().__init__(b"")
-        self.document = document
-
-    def json(self):
-        return self.document
-
-
-def serve_gleif(monkeypatch, latest=LATEST):
-    """GLEIF: the Golden Copy API, and an archive for every file."""
-    calls = []
-
-    def get(url, **options):
-        calls.append(url)
-        if url == em.GLEIF_LATEST_URL:
-            return FakeJson(latest)
-        return FakeResponse(ARCHIVE)
-
-    monkeypatch.setattr("fincommons.entitymasterdata.landing.requests.get", get)
-    return calls
-
-
-def test_the_latest_golden_copy_is_found_through_the_api(monkeypatch, data_lake):
-    calls = serve_gleif(monkeypatch)
-
-    stored = em.download_latest_gleif(data_lake)
-
-    assert stored == ["20261028-0800-gleif-goldencopy-lei2-golden-copy.csv.zip",
-                      "20261028-0800-gleif-goldencopy-rr-golden-copy.csv.zip"]
-    assert calls[0] == em.GLEIF_LATEST_URL
-    assert os.listdir(em.path_landing_gleif_level_1(data_lake)) == [stored[0]]
-    assert os.listdir(em.path_landing_gleif_level_2(data_lake)) == [stored[1]]
-
-
-def test_a_golden_copy_of_a_day_the_bronze_layer_holds_is_not_downloaded(
-        monkeypatch, data_lake):
-    """Level 1 is half a gigabyte, and GLEIF publishes three times a day."""
-    calls = serve_gleif(monkeypatch)
-    bronze = em.path_bronze_gleif_level_1(data_lake)
-    os.makedirs(bronze, exist_ok=True)
-    open(os.path.join(bronze, "20261028.parquet"), "wb").close()
-
-    stored = em.download_latest_gleif(data_lake)
-
-    assert stored == ["20261028-0800-gleif-goldencopy-rr-golden-copy.csv.zip"]
-    assert calls == [em.GLEIF_LATEST_URL, LATEST["data"]["rr"]["full_file"]["csv"]["url"]]
-
-
-def test_only_the_data_sets_asked_for_are_downloaded(monkeypatch, data_lake):
-    calls = serve_gleif(monkeypatch)
-
-    assert em.download_latest_gleif(data_lake, ("rr",)) == [
-        "20261028-0800-gleif-goldencopy-rr-golden-copy.csv.zip"]
-    assert em.download_latest_gleif(data_lake, ()) == []
-    assert calls.count(em.GLEIF_LATEST_URL) == 1
-
-
-def test_an_api_that_names_no_file_is_refused(monkeypatch, data_lake):
-    serve_gleif(monkeypatch, {"data": {"lei2": {}}})
-
-    with pytest.raises(ValueError, match="names no csv file"):
-        em.download_latest_gleif(data_lake)
-
-    assert os.listdir(em.path_landing_gleif_level_1(data_lake)) == []
-
-
-def test_a_gleif_link_given_to_the_update_is_used_rather_than_the_latest(
-        monkeypatch, data_lake):
+    ``held`` and ``mic_held`` say whether the histories are there to begin
+    with; a history that is begun is held from then on. ``fails`` and
+    ``mic_fails`` are raised by the builds instead.
+    """
     from fincommons.entitymasterdata import silver
-    asked = []
-    monkeypatch.setattr(silver, "download_gleif_level_1",
-                        lambda config_path, url: asked.append(("L1", url)))
-    monkeypatch.setattr(silver, "download_latest_gleif",
-                        lambda config_path, data_sets: asked.append(("latest", data_sets)))
-    for name in ("download_esma_ccp", "download_ecb_mfi", "download_ecb_investment_fund",
-                 "download_ecb_fvc", "download_ecb_psri",
-                 "download_eiopa_insurance_undertaking", "download_eiopa_iorp"):
-        monkeypatch.setattr(silver, name, lambda config_path: None)
-    for name in ("update_from_landing_to_bronze",):
-        monkeypatch.setattr(silver, name, lambda config_path, spark = None: None)
-    monkeypatch.setattr(silver, "update_silver_entitymasterdata_public", lambda **kw: None)
-    monkeypatch.setattr(silver, "update_silver_entitymasterdata", lambda **kw: None)
+    from fincommons.gleif import mic_lei, silver as gleif_silver
 
-    silver._update_entitymasterdata(None, data_lake, "https://x/20261027-l1.csv.zip",
-                                    None, None)
+    state = {"gleif": held, "mic_lei": mic_held, "calls": []}
 
-    assert asked == [("L1", "https://x/20261027-l1.csv.zip"), ("latest", ("rr",))]
+    def update_gleif(spark, config_path, start_date):
+        state["calls"].append(("update_gleif", start_date))
+        if fails is not None:
+            raise fails
+        state["gleif"] = True
+
+    def update_gleif_mic_lei(spark, config_path):
+        state["calls"].append(("update_gleif_mic_lei",))
+        if mic_fails is not None:
+            raise mic_fails
+        state["mic_lei"] = True
+
+    monkeypatch.setattr(silver, "gleif_history_held",
+                        lambda spark, config_path: state["gleif"])
+    monkeypatch.setattr(gleif_silver, "update_gleif", update_gleif)
+    monkeypatch.setattr(mic_lei, "mic_lei_held",
+                        lambda spark, config_path: state["mic_lei"])
+    monkeypatch.setattr(mic_lei, "update_gleif_mic_lei", update_gleif_mic_lei)
+    return state
+
+
+def test_a_gleif_history_that_is_held_is_read_as_it_stands(monkeypatch, data_lake):
+    """The module receives GLEIF: carrying the history forward is the
+    business of fincommons.gleif, so nothing is downloaded where it is held."""
+    state = stand_in_for_gleif(monkeypatch, held=True, mic_held=True)
+
+    taken = em.take_gleif(None, data_lake)
+
+    assert taken == {"gleif": "held", "mic_lei": "held"}
+    assert state["calls"] == []
+
+
+def test_a_gleif_history_that_is_missing_is_begun_by_fincommons_gleif(
+        monkeypatch, data_lake):
+    """From yesterday where no day is given, so that it begins with the latest
+    publication."""
+    state = stand_in_for_gleif(monkeypatch)
+
+    taken = em.take_gleif(None, data_lake)
+
+    yesterday = datetime.date.today() - datetime.timedelta(days=1)
+    assert taken == {"gleif": "begun", "mic_lei": "begun"}
+    assert state["calls"] == [("update_gleif", yesterday), ("update_gleif_mic_lei",)]
+
+
+def test_the_day_a_gleif_history_is_begun_from_can_be_given(monkeypatch, data_lake):
+    state = stand_in_for_gleif(monkeypatch, mic_held=True)
+
+    em.take_gleif(None, data_lake, datetime.date(2026, 1, 1))
+
+    assert state["calls"] == [("update_gleif", datetime.date(2026, 1, 1))]
+
+
+def test_a_gleif_history_that_cannot_be_begun_stops_the_update(monkeypatch, data_lake):
+    """The entity master data cannot be built without GLEIF."""
+    stand_in_for_gleif(monkeypatch, fails=requests.ConnectionError("no route to host"))
+
+    with pytest.raises(requests.ConnectionError):
+        em.take_gleif(None, data_lake)
+
+
+def test_a_mic_history_that_cannot_be_built_does_not_stop_the_update(
+        monkeypatch, data_lake, caplog):
+    """The MICs only add an identifier to entities the table describes
+    already, so their absence leaves ``mic`` empty and is logged."""
+    stand_in_for_gleif(monkeypatch, held=True,
+                       mic_fails=requests.ConnectionError("no route to host"))
+
+    with caplog.at_level(logging.ERROR, logger="fincommons"):
+        taken = em.take_gleif(None, data_lake)
+
+    assert taken == {"gleif": "held", "mic_lei": "failed"}
+    assert any("MIC-to-LEI" in r.getMessage() for r in caplog.records)
+
+
+def test_without_the_gleif_history_nothing_is_built(spark, data_lake):
+    """GLEIF is read from fincommons.gleif and from nowhere else, so a lake
+    whose history has not been built says so rather than building a table
+    without names."""
+    populated_without_gleif(data_lake)
+
+    with pytest.raises(FileNotFoundError, match="fincommons.gleif"):
+        em.update_silver_entitymasterdata_public(spark, data_lake)
 
 
 # EIOPA's registers
@@ -1151,57 +1132,35 @@ def test_an_error_answer_to_the_export_is_not_stored(monkeypatch, data_lake):
 # --------------------------------------------------------------------------
 
 
-def test_a_gleif_file_is_imported_under_its_reference_date(data_lake):
-    write_gleif_level_1(data_lake, ["LEI1"], ["Entity one"], ["AT"])
-
-    em.update_bronze_gleif_level_1(data_lake)
-
-    folder = em.path_bronze_gleif_level_1(data_lake)
-    assert os.listdir(folder) == ["20260724.parquet"]
-    written = pandas.read_parquet(os.path.join(folder, "20260724.parquet"))
-    assert list(written.columns) == ["LEI", "NAME", "CTRY", "REFDT"]
-    assert written["REFDT"].iloc[0] == "2026-07-24"
-
-
-def test_an_imported_file_leaves_the_landing_zone(data_lake):
-    write_gleif_level_1(data_lake, ["LEI1"], ["Entity one"], ["AT"])
-
-    em.update_bronze_gleif_level_1(data_lake)
-
-    assert os.listdir(em.path_landing_gleif_level_1(data_lake)) == []
-
-
 def test_a_file_that_cannot_be_read_stays_in_the_landing_zone(data_lake):
     """The run stops with the file still in place. Reporting the error and
     carrying on would leave a gap in the Bronze layer that nothing points at."""
-    path = os.path.join(em.path_landing_gleif_level_1(data_lake), "20260724-lei2.zip")
-    with open(path, "wb") as f:
-        f.write(zipped_csv("lei2.csv", pandas.DataFrame({"SOMETHING": ["else"]})))
+    path = os.path.join(em.path_landing_esma_ccp(data_lake), "20261001.csv")
+    pandas.DataFrame({"SOMETHING": ["else"]}).to_csv(path, index=False)
 
     with pytest.raises(ValueError):
-        em.update_bronze_gleif_level_1(data_lake)
+        em.update_bronze_esma_ccp(data_lake)
 
     assert os.path.isfile(path)
 
 
 def test_a_value_pandas_would_take_for_missing_is_kept_as_written(data_lake):
-    """'NA' is the country code of Namibia, and a legal name may well read
-    'NULL'. Only an empty field is the absence of a value."""
-    write_gleif_level_1(data_lake, ["LEI1", "LEI2"], ["Namib Bank", "NULL"], ["NA", "AT"])
+    """'NA' is the country code of Namibia, and a name may well read 'NULL'.
+    Only an empty field is the absence of a value."""
+    write_ccp(data_lake, [("LEI1", "CCP", "NA"), ("LEI2", "CCP", "NULL")])
 
-    em.update_bronze_gleif_level_1(data_lake)
+    em.update_bronze_esma_ccp(data_lake)
 
     written = pandas.read_parquet(
-        os.path.join(em.path_bronze_gleif_level_1(data_lake), "20260724.parquet")
+        os.path.join(em.path_bronze_esma_ccp(data_lake), "20261001.parquet")
     )
-    assert list(written["CTRY"]) == ["NA", "AT"]
-    assert list(written["NAME"]) == ["Namib Bank", "NULL"]
+    assert list(written["SUBSECTOR"]) == ["NA", "NULL"]
 
 
 def test_an_import_that_dies_while_writing_leaves_no_bronze_file(monkeypatch, data_lake):
     """A truncated file under the name of a reference date would be taken by
     the Silver layer as the most recent register."""
-    landing = write_gleif_level_1(data_lake, ["LEI1"], ["Entity one"], ["AT"])
+    landing = write_ccp(data_lake, [("LEI1", "CCP", "EUCCP")])
 
     def die(table, path):
         with open(path, "wb") as f:
@@ -1211,77 +1170,10 @@ def test_an_import_that_dies_while_writing_leaves_no_bronze_file(monkeypatch, da
     monkeypatch.setattr("fincommons.entitymasterdata.bronze.pyarrow.parquet.write_table", die)
 
     with pytest.raises(OSError, match="disk full"):
-        em.update_bronze_gleif_level_1(data_lake)
+        em.update_bronze_esma_ccp(data_lake)
 
-    assert os.listdir(em.path_bronze_gleif_level_1(data_lake)) == []
+    assert os.listdir(em.path_bronze_esma_ccp(data_lake)) == []
     assert os.path.isfile(landing)
-
-
-def test_the_golden_copy_read_with_spark_says_what_the_pandas_path_says(spark, data_lake):
-    """The Spark reader is there for the memory, not for a different answer.
-
-    The awkward value is the one that found the fault: a field holding a
-    single comma, beside the empty fields the golden copy is full of. Read
-    with the quote as the escape and without ``multiLine`` it swallowed the
-    delimiters that followed and put part of the address into the country.
-    """
-    leis = ["LEI1", "LEI2"]
-    names = ['UAB ""Aukstaitijos renovacija""', "Entity two"]
-    countries = ["LT", "AT"]
-
-    write_gleif_level_1(data_lake, leis, names, countries)
-    em.update_bronze_gleif_level_1(data_lake)
-    folder = em.path_bronze_gleif_level_1(data_lake)
-    with_pandas = pandas.read_parquet(os.path.join(folder, os.listdir(folder)[0]))
-    shutil.rmtree(folder)
-    os.makedirs(folder)
-
-    write_gleif_level_1(data_lake, leis, names, countries)
-    em.update_bronze_gleif_level_1(data_lake, spark)
-    entry = os.path.join(folder, os.listdir(folder)[0])
-    with_spark = spark.read.parquet(entry).toPandas()
-
-    assert sorted(with_spark.columns) == sorted(with_pandas.columns)
-    key = "LEI"
-    left = with_pandas.sort_values(key).reset_index(drop=True)
-    right = with_spark[with_pandas.columns].sort_values(key).reset_index(drop=True)
-    assert left.equals(right), f"pandas\n{left}\nspark\n{right}"
-
-
-def test_a_spark_import_that_dies_while_writing_leaves_no_bronze_entry(
-        monkeypatch, spark, data_lake):
-    """As for the pandas path: a half-written entry under the name of a
-    reference date would be taken by the Silver layer as the register."""
-    landing = write_gleif_level_1(data_lake, ["LEI1"], ["Entity one"], ["AT"])
-
-    def die(self, *args, **kwargs):
-        raise OSError("disk full")
-
-    monkeypatch.setattr("pyspark.sql.readwriter.DataFrameWriter.parquet", die)
-
-    with pytest.raises(OSError, match="disk full"):
-        em.update_bronze_gleif_level_1(data_lake, spark)
-
-    assert os.listdir(em.path_bronze_gleif_level_1(data_lake)) == []
-    assert os.path.isfile(landing)
-
-
-def test_the_golden_copy_is_read_with_pandas_where_no_session_is_given(
-        monkeypatch, data_lake):
-    """Which reader runs is the caller's choice and not an accident.
-
-    A stage that fell back to whatever session another stage had left active
-    would read the same file in two ways for reasons its caller cannot see.
-    """
-    write_gleif_level_1(data_lake, ["LEI1"], ["Entity one"], ["AT"])
-
-    def unexpected(*args, **kwargs):
-        raise AssertionError("the Spark reader was used without a session")
-
-    monkeypatch.setattr(
-        "fincommons.entitymasterdata.bronze.import_registers_with_spark", unexpected)
-
-    assert em.update_bronze_gleif_level_1(data_lake) == 1
 
 
 def test_two_lists_of_funds_ending_on_the_same_day_are_refused(data_lake):
@@ -1298,14 +1190,14 @@ def test_two_lists_of_funds_ending_on_the_same_day_are_refused(data_lake):
 
 
 def test_files_of_another_kind_are_left_alone(data_lake):
-    note = os.path.join(em.path_landing_gleif_level_1(data_lake), "readme.txt")
+    note = os.path.join(em.path_landing_esma_ccp(data_lake), "readme.txt")
     with open(note, "w") as f:
         f.write("where these files come from")
 
-    em.update_bronze_gleif_level_1(data_lake)
+    em.update_bronze_esma_ccp(data_lake)
 
     assert os.path.isfile(note)
-    assert os.listdir(em.path_bronze_gleif_level_1(data_lake)) == []
+    assert os.listdir(em.path_bronze_esma_ccp(data_lake)) == []
 
 
 def test_a_file_of_another_kind_is_named_in_a_warning(data_lake, caplog):
@@ -1464,8 +1356,6 @@ def test_an_mfi_postcode_is_kept_as_the_register_writes_it(data_lake):
 
 
 def test_the_registers_are_imported_in_one_call(data_lake):
-    write_gleif_level_1(data_lake, ["LEI1"], ["Entity one"], ["AT"])
-    write_gleif_level_2(data_lake, [("LEI1", "LEI2", "IS_ULTIMATELY_CONSOLIDATED_BY")])
     write_ecb_investment_fund(data_lake, ["LEI1"])
     write_ecb_mfi(data_lake, [("LEI2", "Credit Institution")])
     write_eiopa(data_lake, ["LEI3"])
@@ -1475,8 +1365,6 @@ def test_the_registers_are_imported_in_one_call(data_lake):
     em.update_from_landing_to_bronze(data_lake)
 
     for folder in [
-        em.path_bronze_gleif_level_1(data_lake),
-        em.path_bronze_gleif_level_2(data_lake),
         em.path_bronze_ecb_investment_fund(data_lake),
         em.path_bronze_ecb_mfi(data_lake),
         em.path_bronze_eiopa_insurance_undertaking(data_lake),
@@ -1489,8 +1377,6 @@ def test_the_import_carries_on_when_the_list_of_ccps_was_not_downloaded(data_lak
     """The list is fetched over the network rather than placed by hand, so a
     landing zone without it means the download has not been run. The registers
     that are there are still imported."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["Entity one"], ["AT"])
-    write_gleif_level_2(data_lake, [])
     write_ecb_investment_fund(data_lake, [])
     write_ecb_mfi(data_lake, [])
     write_eiopa(data_lake, [])
@@ -1499,7 +1385,7 @@ def test_the_import_carries_on_when_the_list_of_ccps_was_not_downloaded(data_lak
     em.update_from_landing_to_bronze(data_lake)
 
     assert os.listdir(em.path_bronze_esma_ccp(data_lake)) == []
-    assert len(os.listdir(em.path_bronze_gleif_level_1(data_lake))) == 1
+    assert len(os.listdir(em.path_bronze_ecb_mfi(data_lake))) == 1
 
 
 # The public entity master data
@@ -1509,6 +1395,9 @@ def test_the_import_carries_on_when_the_list_of_ccps_was_not_downloaded(data_lak
 def test_a_register_that_was_never_imported_is_reported_as_such(spark, data_lake):
     """The message that a register is missing beats the one an empty folder
     would otherwise produce somewhere further down."""
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
+
     with pytest.raises(FileNotFoundError, match="Bronze layer"):
         em.update_silver_entitymasterdata_public(spark, data_lake)
 
@@ -1517,14 +1406,14 @@ def test_a_register_the_bronze_layer_never_received_is_reported_as_such(spark, d
     """The list of CCPs is the one register the Bronze layer holds under a
     fixed name rather than one per reference date, and it has to say the same
     thing as the others when it is missing."""
-    populated(data_lake, leis=["LEI1"], ccp=False)
+    populated(spark, data_lake, leis=["LEI1"], ccp=False)
 
     with pytest.raises(FileNotFoundError, match="Bronze layer"):
         em.update_silver_entitymasterdata_public(spark, data_lake)
 
 
 def test_gleif_supplies_the_name_and_the_country(spark, data_lake):
-    populated(data_lake, leis=["LEI1"])
+    populated(spark, data_lake, leis=["LEI1"])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
     frame = public(spark, data_lake)
@@ -1534,7 +1423,7 @@ def test_gleif_supplies_the_name_and_the_country(spark, data_lake):
 
 
 def test_an_entity_no_register_covers_has_no_sector(spark, data_lake):
-    populated(data_lake, leis=["LEI1"])
+    populated(spark, data_lake, leis=["LEI1"])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
     frame = public(spark, data_lake)
@@ -1544,12 +1433,12 @@ def test_an_entity_no_register_covers_has_no_sector(spark, data_lake):
 
 def test_each_register_contributes_its_sector(spark, data_lake):
     write_gleif_level_1(
-        data_lake,
+        spark, data_lake,
         ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5"],
         ["One", "Two", "Three", "Four", "Five"],
         ["AT"] * 5,
     )
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [("LEI1", "CCP", "EUCCP")])
     write_eiopa(data_lake, ["LEI2"])
     write_iorp(data_lake, ["LEI5"])
@@ -1575,8 +1464,8 @@ def test_an_mfi_category_the_module_does_not_know_still_yields_a_sector(spark, d
     cover. Leaving the sector empty would be the worse answer: the list of MFIs
     takes precedence over the list of investment funds, so the empty sector
     would win and take the fund description down with it."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1594,8 +1483,8 @@ def test_an_mfi_category_the_module_does_not_know_still_yields_a_sector(spark, d
 def test_an_unknown_mfi_category_is_logged_with_the_spelling_it_carried(spark, data_lake, caplog):
     """The result stays valid but is coarser than the register would allow,
     which is what a warning naming the category is for."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1613,7 +1502,7 @@ def test_an_unknown_mfi_category_is_logged_with_the_spelling_it_carried(spark, d
 
 
 def test_a_known_mfi_category_is_not_logged_as_unknown(spark, data_lake, caplog):
-    populated(data_lake, leis=["LEI1"])
+    populated(spark, data_lake, leis=["LEI1"])
     write_ecb_mfi(data_lake, [("LEI1", "Credit Institution")])
     em.update_from_landing_to_bronze(data_lake)
 
@@ -1633,8 +1522,8 @@ def test_an_institution_on_the_mfi_register_is_never_read_as_uncovered(spark, da
     from one that is on none of them -- including from the entity on the fund
     register next to it, which the precedence of the registers would then have
     nothing to yield to."""
-    write_gleif_level_1(data_lake, ["LEI1", "LEI2"], ["One", "Two"], ["AT", "AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2"], ["One", "Two"], ["AT", "AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1667,8 +1556,8 @@ def test_a_register_carrying_an_lei_twice_answers_the_same_way_either_way(spark,
     in. Asserting one pick would pass just as well against an order that
     stopped at the sector, since Spark reads a small test file in one
     partition; what makes the test bite is that both orders have to agree."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, order)
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1684,14 +1573,16 @@ def test_a_register_carrying_an_lei_twice_answers_the_same_way_either_way(spark,
 
 
 def registers_of(spark, data_lake, file_of=None):
-    """Each register of the Bronze layer normalised, from the file ``file_of``
-    picks in its folder, the latest by default."""
+    """Each register normalised: GLEIF from its history as it stands, and
+    every other register from the file ``file_of`` picks in its Bronze folder,
+    the latest by default."""
     file_of = file_of or em.latest_bronze_file
     def read(folder):
         return spark.read.parquet(file_of(folder))
+    entities, relationships, _ = em.gleif_from_history(spark, data_lake)
     return dict(
-        gleif_1=em.normalise_gleif_level_1(read(em.path_bronze_gleif_level_1(data_lake))),
-        relationships=em.normalise_gleif_level_2(read(em.path_bronze_gleif_level_2(data_lake))),
+        gleif_1=em.normalise_gleif_level_1(entities),
+        relationships=em.normalise_gleif_level_2(relationships),
         ccp=em.normalise_esma_ccp(read(em.path_bronze_esma_ccp(data_lake))),
         inun=em.normalise_eiopa_insurance_undertaking(
             read(em.path_bronze_eiopa_insurance_undertaking(data_lake))),
@@ -1710,10 +1601,10 @@ def test_the_public_table_is_the_latest_registers_combined(spark, data_lake):
     """The rules that combine the registers are written once, so that a history
     built from every snapshot and the table built from the latest ones cannot
     part company."""
-    write_gleif_level_1(data_lake, ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5", "LEI6"],
+    write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5", "LEI6"],
                         ["One", "Two", "Three", "Four", "Five", "Six"],
                         ["AT", "DE", "FR", "IT", "ES", "NL"])
-    write_gleif_level_2(data_lake, [("LEI5", "LEI1", "IS_ULTIMATELY_CONSOLIDATED_BY"),
+    write_gleif_level_2(spark, data_lake, [("LEI5", "LEI1", "IS_ULTIMATELY_CONSOLIDATED_BY"),
                                     ("LEI5", "LEI6", "IS_FUND-MANAGED_BY")])
     write_ccp(data_lake, [("LEI1", "CCP", "EUCCP")])
     write_eiopa(data_lake, ["LEI2"])
@@ -1737,8 +1628,8 @@ def test_the_public_table_is_the_latest_registers_combined(spark, data_lake):
 
 def test_an_earlier_snapshot_combines_into_what_held_then(spark, data_lake):
     """A history applies the snapshots of every date, not just the latest."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [], file_name="20261001.xlsx")
     write_eiopa(data_lake, ["LEI1"], file_name="20261101.xlsx")
@@ -1763,9 +1654,9 @@ def test_sectors_are_counted_on_every_date_a_register_was_published(spark, data_
     """Each date combines the latest snapshot of every register on or before
     it; a register not yet published on a date contributes nothing and says
     so, rather than counting as a sector without entities."""
-    write_gleif_level_1(data_lake, ["LEI1", "LEI2", "LEI3"], ["One", "Two", "Three"],
+    write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2", "LEI3"], ["One", "Two", "Three"],
                         ["AT", "DE", "FR"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, ["LEI1"], file_name="20260301.xlsx")
     write_iorp(data_lake, [])
@@ -1813,8 +1704,8 @@ def test_a_row_that_states_a_subsector_beats_one_that_does_not(spark, data_lake)
     """Nulls sort last, which is the opposite of what ``orderBy`` does on its
     own. A null is the absence of a statement, so the row that says something
     is the one to keep."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [("LEI1", "CCP", None), ("LEI1", "CCP", "EUCCP")])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1832,8 +1723,8 @@ def test_a_money_market_fund_keeps_what_the_fund_register_says_about_it(spark, d
     register wins the sector. The fund characteristics are not part of that
     contest -- no other register carries them -- so they must not be lost with
     the row the sector step discards."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1857,8 +1748,8 @@ def test_the_subsector_stays_the_statement_of_the_register_that_won(spark, data_
     sector from one taxonomy with a refinement from another. Nothing is lost by
     it: the investment policy the fund register would have contributed as
     SUBSECTOR is what IF_POLICY carries."""
-    write_gleif_level_1(data_lake, ["LEI1", "LEI2"], ["One", "Two"], ["AT", "AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2"], ["One", "Two"], ["AT", "AT"])
+    write_gleif_level_2(spark, data_lake, [])
     # LEI2 is a central counterparty as well as a fund, and the CCP register
     # has a subsector of its own.
     write_ccp(data_lake, [("LEI2", "CCP", "EUCCP")])
@@ -1883,8 +1774,8 @@ def test_the_subsector_stays_the_statement_of_the_register_that_won(spark, data_
 def test_a_fund_on_no_other_register_is_described_by_the_fund_register_alone(spark, data_lake):
     """The unchanged case: where the fund register wins the sector, it supplies
     the subsector as well."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1901,8 +1792,8 @@ def test_a_fund_on_no_other_register_is_described_by_the_fund_register_alone(spa
 
 
 def test_an_entity_on_no_fund_register_has_no_fund_characteristics(spark, data_lake):
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -1923,8 +1814,8 @@ def test_an_iorp_is_described_as_one_rather_than_as_the_fund_it_also_stands_in(s
     """An institution for occupational retirement provision can be listed as an
     investment fund as well. EIOPA names the specific kind of undertaking and
     the ECB list only says that it is a fund, so the EIOPA description wins."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, ["LEI1"])
@@ -1944,8 +1835,8 @@ def test_an_insurer_running_a_pension_scheme_is_described_by_its_authorisation(s
     insurers among them. The insurance register wins, because it states the
     authorisation the entity holds while the IORP register states an activity
     carried on under it."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["Pensionsversicherung"], ["DE"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["Pensionsversicherung"], ["DE"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, ["LEI1"])
     write_iorp(data_lake, ["LEI1"])
@@ -1965,12 +1856,12 @@ def test_a_fund_is_described_by_its_ucits_status(spark, data_lake):
     reported as an alternative investment fund as an AIF, and a fund the
     register says neither about keeps the generic description."""
     write_gleif_level_1(
-        data_lake,
+        spark, data_lake,
         ["LEI1", "LEI2", "LEI3"],
         ["A UCITS", "An AIF", "Neither"],
         ["AT"] * 3,
     )
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [])
     write_eiopa(data_lake, [])
     write_iorp(data_lake, [])
@@ -2001,8 +1892,8 @@ def test_the_narrower_register_wins_where_two_describe_the_same_entity(spark, da
     it stands in both registers. Which of the two wins must hold by
     construction and not by the order in which the rows of the union happen to
     arrive."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
-    write_gleif_level_2(data_lake, [])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [])
     write_ccp(data_lake, [("LEI1", "CCP", "EUCCP")])
     write_ecb_mfi(data_lake, [("LEI1", "Credit Institution")])
     write_eiopa(data_lake, [])
@@ -2020,9 +1911,9 @@ def test_the_narrower_register_wins_where_two_describe_the_same_entity(spark, da
 def test_the_ultimate_parent_and_the_manager_come_from_different_relationships(spark, data_lake):
     """Both relationships point away from the same entity, so telling them
     apart is the whole of the Level 2 step."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
     write_gleif_level_2(
-        data_lake,
+        spark, data_lake,
         [
             ("LEI1", "PARENT", "IS_ULTIMATELY_CONSOLIDATED_BY"),
             ("LEI1", "MANAGER", "IS_FUND-MANAGED_BY"),
@@ -2044,7 +1935,7 @@ def test_the_ultimate_parent_and_the_manager_come_from_different_relationships(s
 
 
 def test_an_entity_without_relationships_keeps_them_empty(spark, data_lake):
-    populated(data_lake, leis=["LEI1"])
+    populated(spark, data_lake, leis=["LEI1"])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
     frame = public(spark, data_lake)
@@ -2058,9 +1949,9 @@ def test_a_relationship_that_has_ended_is_not_the_current_one(spark, data_lake):
     whose parent changed stands in two records of the same type. The parents
     are named so that the lapsed one sorts first: ordering the rows is what
     made the choice repeatable, and it is not what makes it right."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
     write_gleif_level_2(
-        data_lake,
+        spark, data_lake,
         [
             ("LEI1", "AAOLDPARENT", "IS_ULTIMATELY_CONSOLIDATED_BY", "INACTIVE"),
             ("LEI1", "ZZNEWPARENT", "IS_ULTIMATELY_CONSOLIDATED_BY", "ACTIVE"),
@@ -2085,9 +1976,9 @@ def test_a_relationship_that_has_ended_is_not_the_current_one(spark, data_lake):
 def test_an_entity_whose_only_relationship_has_ended_has_no_parent(spark, data_lake):
     """An entity that is no longer consolidated by anyone is not consolidated
     by the entity that used to consolidate it."""
-    write_gleif_level_1(data_lake, ["LEI1"], ["One"], ["AT"])
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
     write_gleif_level_2(
-        data_lake,
+        spark, data_lake,
         [("LEI1", "FORMER", "IS_ULTIMATELY_CONSOLIDATED_BY", "INACTIVE")],
     )
     write_ccp(data_lake, [])
@@ -2103,17 +1994,14 @@ def test_an_entity_whose_only_relationship_has_ended_has_no_parent(spark, data_l
     assert pandas.isna(entity(frame, "LEI1").ultimate_parent_lei)
 
 
-def test_the_most_recent_register_is_the_one_that_is_used(spark, data_lake):
-    populated(data_lake, leis=["LEI1"])
-    # A second GLEIF file, published a week later, renames the entity.
-    write_gleif_level_1(
-        data_lake,
-        ["LEI1"],
-        ["Entity renamed"],
-        ["AT"],
-        file_name="20260801-0000-lei2.zip",
-    )
-    em.update_bronze_gleif_level_1(data_lake)
+def test_gleif_is_read_as_its_history_stands_now(spark, data_lake):
+    populated(spark, data_lake, leis=["LEI1"])
+    # A publication a week later renames the entity.
+    apply_gleif(spark, data_lake, "level_1", [
+        {"LEI": "LEI1", "Entity.LegalName": "Entity renamed",
+         "Entity.LegalAddress.Country": "AT",
+         "Registration.LastUpdateDate": "2026-07-30T00:00:00Z"}],
+        label="20260801-0000")
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
     frame = public(spark, data_lake)
@@ -2128,7 +2016,7 @@ def test_the_most_recent_register_is_the_one_that_is_used(spark, data_lake):
 @pytest.fixture
 def built(spark, data_lake):
     """A Silver layer built from the public sources alone."""
-    populated(data_lake, leis=["LEI1", "LEI2"])
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
     em.update_silver_entitymasterdata_public(spark, data_lake)
     return data_lake
 
@@ -2288,18 +2176,28 @@ def test_a_second_update_replaces_the_table_rather_than_adding_to_it(spark, buil
 
 
 def catalogued(tmp_path, schema):
-    """A configuration file whose Silver layer is a schema in the catalogue."""
+    """A configuration file whose Silver layer is a schema in the catalogue.
+
+    The GLEIF history it reads stays in directories of its own.
+    """
+    from fincommons.gleif import common as gleif_common
+
     config_path = tmp_path / "paths.yaml"
     config_path.write_text(
         "entitymasterdata:\n"
         f"  landing: {tmp_path / 'landing'}\n"
         f"  bronze: {tmp_path / 'bronze'}\n"
         "  silver:\n"
-        f"    table: {schema}\n",
+        f"    table: {schema}\n"
+        "gleif:\n"
+        f"  landing: {tmp_path / 'gleif' / 'landing'}\n"
+        f"  bronze: {tmp_path / 'gleif' / 'bronze'}\n"
+        f"  silver: {tmp_path / 'gleif' / 'silver'}\n",
         encoding="utf-8",
     )
     config_path = str(config_path)
     em.create_directory_tree(config_path)
+    gleif_common.create_directory_tree(config_path)
     return config_path
 
 
@@ -2315,7 +2213,7 @@ def test_a_silver_layer_in_the_catalogue_is_addressed_by_name(tmp_path):
     assert em.path_silver_main(config_path) is None
     assert em.silver_format(em.ref_silver_compact(config_path)) == "delta"
     # The landing zone and the Bronze layer are still set up as directories.
-    assert os.path.isdir(em.path_bronze_gleif_level_1(config_path))
+    assert os.path.isdir(em.path_bronze_esma_ccp(config_path))
 
 
 def test_the_folders_can_be_renamed_beside_a_silver_layer_in_the_catalogue(tmp_path):
@@ -2355,7 +2253,7 @@ def test_the_silver_layer_is_written_into_the_catalogue_where_the_configuration_
     """A change of the configuration file is all it takes: the updates are
     called exactly as they are against a directory."""
     config_path = catalogued(tmp_path, schema)
-    populated(config_path, leis=["LEI1", "LEI2"])
+    populated(spark, config_path, leis=["LEI1", "LEI2"])
 
     em.update_silver_entitymasterdata_public(spark, config_path)
     em.update_silver_entitymasterdata(spark, config_path)
@@ -2386,11 +2284,11 @@ KDPW = "2594000K576D5CQXI987"
 FUND = "815600EABF185F5AF852"
 
 
-def registers(config_path, leis, ccp=(), iorp=(), mfi=()):
+def registers(spark, config_path, leis, ccp=(), iorp=(), mfi=()):
     """A landing zone of GLEIF entities and the three registers named, imported."""
-    write_gleif_level_1(config_path, leis, [f"Entity {lei}" for lei in leis],
+    write_gleif_level_1(spark, config_path, leis, [f"Entity {lei}" for lei in leis],
                         ["PL"] * len(leis))
-    write_gleif_level_2(config_path, [])
+    write_gleif_level_2(spark, config_path, [])
     write_ccp(config_path, list(ccp))
     write_iorp(config_path, list(iorp))
     write_ecb_mfi(config_path, list(mfi))
@@ -2402,7 +2300,7 @@ def registers(config_path, leis, ccp=(), iorp=(), mfi=()):
 def test_an_lei_with_a_trailing_space_still_finds_its_entity(spark, data_lake):
     """The list of CCPs of September 2026 carried six LEIs with a trailing
     space, and two central counterparties were left without a sector."""
-    registers(data_lake, [KDPW], ccp=[(KDPW + " ", "CCP", "EUCCP")])
+    registers(spark, data_lake, [KDPW], ccp=[(KDPW + " ", "CCP", "EUCCP")])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
 
@@ -2411,7 +2309,7 @@ def test_an_lei_with_a_trailing_space_still_finds_its_entity(spark, data_lake):
 
 def test_an_lei_in_lower_case_still_finds_its_entity(spark, data_lake):
     """The IORP register of the same month carried three in lower case."""
-    registers(data_lake, [FUND], iorp=[FUND.lower()])
+    registers(spark, data_lake, [FUND], iorp=[FUND.lower()])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
 
@@ -2420,7 +2318,7 @@ def test_an_lei_in_lower_case_still_finds_its_entity(spark, data_lake):
 
 def test_a_non_breaking_space_is_removed_as_well(spark, data_lake):
     """What a spreadsheet leaves behind, and what trim does not remove."""
-    registers(data_lake, [KDPW], mfi=[(" " + KDPW, "Credit Institution")])
+    registers(spark, data_lake, [KDPW], mfi=[(" " + KDPW, "Credit Institution")])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
 
@@ -2428,8 +2326,8 @@ def test_a_non_breaking_space_is_removed_as_well(spark, data_lake):
 
 
 def test_a_parent_written_differently_is_written_as_gleif_writes_it(spark, data_lake):
-    write_gleif_level_1(data_lake, [KDPW], ["KDPW_CCP"], ["PL"])
-    write_gleif_level_2(data_lake, [(KDPW.lower(), FUND + " ", "IS_ULTIMATELY_CONSOLIDATED_BY")])
+    write_gleif_level_1(spark, data_lake, [KDPW], ["KDPW_CCP"], ["PL"])
+    write_gleif_level_2(spark, data_lake, [(KDPW.lower(), FUND + " ", "IS_ULTIMATELY_CONSOLIDATED_BY")])
     for write in (write_ccp, write_iorp, write_ecb_mfi, write_eiopa, write_ecb_investment_fund):
         write(data_lake, [])
     em.update_from_landing_to_bronze(data_lake)
@@ -2441,7 +2339,7 @@ def test_a_parent_written_differently_is_written_as_gleif_writes_it(spark, data_
 
 def test_an_lei_that_is_malformed_even_so_is_named_with_its_register(spark, data_lake, caplog):
     """It is kept, but it will not match GLEIF, and the run says so."""
-    registers(data_lake, [KDPW], iorp=["81560OEABF185F5AF85"])
+    registers(spark, data_lake, [KDPW], iorp=["81560OEABF185F5AF85"])
 
     with caplog.at_level(logging.WARNING, logger="fincommons"):
         em.update_silver_entitymasterdata_public(spark, data_lake)
@@ -2563,23 +2461,6 @@ def write_gleif_history(spark, config_path, steps):
     """A GLEIF history, from (label, kind, entities, relationships), where an
     entity is (lei, name, country, update) and a relationship is (child,
     parent, type, update)."""
-    from fincommons.gleif import common as gleif, silver as gleif_silver
-
-    with open(config_path, "a", encoding="utf-8") as config:
-        base = os.path.dirname(config_path)
-        config.write("gleif:\n" + "".join(
-            f"  {layer}: {os.path.join(base, 'gleif', layer)}\n"
-            for layer in ("landing", "bronze", "silver")))
-
-    def bronze(level, label, kind, rows):
-        columns = gleif.SOURCE_COLUMNS[level]
-        records = [tuple(row.get(c) for c in columns) for row in rows]
-        path = os.path.join(gleif.path_bronze(config_path, level),
-                            f"{label}-{kind}.parquet")
-        spark.createDataFrame(records, ", ".join(f"`{c}` string" for c in columns)) \
-            .write.parquet(path)
-        return path
-
     for label, kind, entities, relationships in steps:
         level_1 = [{"LEI": lei, "Entity.LegalName": name,
                     "Entity.LegalAddress.Country": country,
@@ -2592,13 +2473,12 @@ def write_gleif_history(spark, config_path, steps):
                     "Registration.LastUpdateDate": update}
                    for child, parent, kind_, update in relationships]
         for level, rows in (("level_1", level_1), ("level_2", level_2)):
-            gleif_silver.apply_publication(spark, config_path, level, label, kind,
-                                           bronze(level, label, kind, rows))
+            apply_gleif(spark, config_path, level, rows, label=label, kind=kind)
 
 
-def test_gleif_is_read_from_its_history_where_it_has_been_built(spark, data_lake):
-    """No golden copy in this module's Bronze layer: the names, the countries
-    and the parents come from the history, as it stands and as it stood."""
+def test_gleif_is_read_from_its_history_as_it_stands_and_as_it_stood(spark, data_lake):
+    """The names, the countries and the parents come from the history of
+    fincommons.gleif, now and on a day in the past."""
     write_gleif_history(spark, data_lake, [
         ("20261101-0000", "full",
          [("LEI1", "One", "AT", "2025-01-01T00:00:00Z"),
@@ -2654,10 +2534,10 @@ def test_the_tables_are_the_tables_their_contracts_describe(spark, data_lake):
 
     from fincommons.contracts import check_quality, load_contract, spark_schema
 
-    write_gleif_level_1(data_lake, ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5", "LEI6"],
+    write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5", "LEI6"],
                         ["One", "Two", "Three", "Four", "Five", "Six"],
                         ["AT", "DE", "FR", "IT", "ES", "NL"])
-    write_gleif_level_2(data_lake, [("LEI5", "LEI1", "IS_ULTIMATELY_CONSOLIDATED_BY"),
+    write_gleif_level_2(spark, data_lake, [("LEI5", "LEI1", "IS_ULTIMATELY_CONSOLIDATED_BY"),
                                     ("LEI5", "LEI6", "IS_FUND-MANAGED_BY")])
     write_ccp(data_lake, [("LEI1", "CCP", "EUCCP")])
     write_eiopa(data_lake, ["LEI2"])
@@ -2697,10 +2577,10 @@ def test_the_tables_are_the_tables_their_contracts_describe(spark, data_lake):
         assert [r for r in check_quality(frame, contract) if r.passed is False] == [], table
 
 
-def test_the_public_table_has_one_shape_whichever_way_gleif_is_read(spark, data_lake):
+def test_the_public_table_is_dated_by_the_latest_publication_of_gleif(spark, data_lake):
     """Read from the history of fincommons.gleif, the public table has the
-    columns it has when read from a golden copy, and is dated by the latest
-    publication the history applied."""
+    columns of its contract and is dated by the latest publication the
+    history applied."""
     from fincommons.contracts import check_quality, load_contract, spark_schema
 
     write_gleif_history(spark, data_lake, [
@@ -2730,17 +2610,11 @@ def test_the_public_table_has_one_shape_whichever_way_gleif_is_read(spark, data_
 
 
 def with_mic_lei(spark, config_path, files):
-    """Give the lake a ``gleif`` section and build the MIC-to-LEI history of
-    fincommons.gleif from ``files``, a dict of a day to (lei, mic) pairs."""
+    """Build the MIC-to-LEI history of fincommons.gleif from ``files``, a dict
+    of a day to (lei, mic) pairs."""
     from fincommons.gleif import common as gleif_common
     from fincommons.gleif import mic_lei
 
-    base = os.path.dirname(config_path)
-    with open(config_path, "a", encoding="utf-8") as f:
-        f.write("gleif:\n" + "".join(
-            f"  {layer}: {os.path.join(base, 'gleif', layer)}\n"
-            for layer in ("landing", "bronze", "silver")))
-    gleif_common.create_directory_tree(config_path)
     for day, pairs in files.items():
         frame = pandas.DataFrame({"LEI": [p[0] for p in pairs],
                                   "MIC": [p[1] for p in pairs]})
@@ -2757,7 +2631,7 @@ def test_an_entity_is_given_every_market_it_operates(spark, data_lake):
     list, sorted so that it is the same on every run."""
     with_mic_lei(spark, data_lake, {"20261116": [
         ("LEI1", "XWBO"), ("lei1 ", "wbah"), ("LEI9", "XNOT")]})
-    populated(data_lake, leis=["LEI1", "LEI2"])
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
     frame = public(spark, data_lake)
@@ -2771,7 +2645,7 @@ def test_an_entity_is_given_every_market_it_operates(spark, data_lake):
 def test_the_mics_are_those_gleif_links_to_the_lei_now(spark, data_lake):
     with_mic_lei(spark, data_lake, {"20261109": [("LEI1", "XWBO"), ("LEI1", "XOLD")],
                                     "20261116": [("LEI1", "XWBO"), ("LEI2", "XOLD")]})
-    populated(data_lake, leis=["LEI1", "LEI2"])
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
     frame = public(spark, data_lake)
@@ -2783,7 +2657,7 @@ def test_the_mics_are_those_gleif_links_to_the_lei_now(spark, data_lake):
 def test_the_mics_of_a_day_are_those_gleif_linked_then(spark, data_lake):
     with_mic_lei(spark, data_lake, {"20261109": [("LEI1", "XOLD")],
                                     "20261116": [("LEI2", "XOLD")]})
-    populated(data_lake, leis=["LEI1", "LEI2"])
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
 
     entities, _ = em.entities_as_of(spark, data_lake, datetime.date(2026, 11, 10))
 
@@ -2791,7 +2665,7 @@ def test_the_mics_of_a_day_are_those_gleif_linked_then(spark, data_lake):
 
 
 def test_the_table_is_built_without_the_mic_lei_history(spark, data_lake, caplog):
-    populated(data_lake, leis=["LEI1"])
+    populated(spark, data_lake, leis=["LEI1"])
 
     with caplog.at_level(logging.WARNING, logger="fincommons"):
         em.update_silver_entitymasterdata_public(spark, data_lake)
@@ -2804,7 +2678,7 @@ def test_an_entity_the_internal_list_describes_keeps_its_mics(spark, data_lake):
     """The MICs are GLEIF's identifier for a market, not a description of the
     entity the proprietary list could state otherwise."""
     with_mic_lei(spark, data_lake, {"20261116": [("LEI1", "XWBO"), ("LEI2", "XFRA")]})
-    populated(data_lake, leis=["LEI1", "LEI2"])
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
     em.update_silver_entitymasterdata_public(spark, data_lake)
     write_internal(data_lake, pandas.DataFrame(
         {"LEI": ["LEI1", None], "INTERNALID_1": ["A1", "A2"],
@@ -2838,10 +2712,10 @@ def versions_of(spark, config_path, table, key, column="sector"):
             for r in frame.where(frame[name] == key).orderBy("valid_from").collect()]
 
 
-def registers_on_two_days(config_path):
+def registers_on_two_days(spark, config_path):
     """LEI1 an insurer from 1 November 2026, LEI2 an MFI throughout."""
-    write_gleif_level_1(config_path, ["LEI1", "LEI2"], ["One", "Two"], ["AT", "DE"])
-    write_gleif_level_2(config_path, [])
+    write_gleif_level_1(spark, config_path, ["LEI1", "LEI2"], ["One", "Two"], ["AT", "DE"])
+    write_gleif_level_2(spark, config_path, [])
     write_ccp(config_path, [])
     write_eiopa(config_path, [], file_name="20261001.xlsx")
     write_eiopa(config_path, ["LEI1"], file_name="20261101.xlsx")
@@ -2857,13 +2731,13 @@ OCT, NOV = datetime.date(2026, 10, 1), datetime.date(2026, 11, 1)
 @pytest.fixture
 def built_in_october(spark, data_lake):
     """A public history begun on 1 October 2026, from the public sources alone."""
-    populated(data_lake, leis=["LEI1", "LEI2"])
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
     em.update_silver_entitymasterdata_public(spark, data_lake, day=OCT)
     return data_lake
 
 
 def test_the_public_history_records_what_changed_from_one_day_to_the_next(spark, data_lake):
-    registers_on_two_days(data_lake)
+    registers_on_two_days(spark, data_lake)
 
     em.update_silver_entitymasterdata_public(spark, data_lake, day=OCT)
     em.update_silver_entitymasterdata_public(spark, data_lake, day=NOV)
@@ -2874,7 +2748,7 @@ def test_the_public_history_records_what_changed_from_one_day_to_the_next(spark,
 
 
 def test_the_history_is_rebuilt_from_every_snapshot_of_the_bronze_layer(spark, data_lake):
-    registers_on_two_days(data_lake)
+    registers_on_two_days(spark, data_lake)
 
     steps = em.rebuild_entitymasterdata_history(spark, data_lake)
 
@@ -2886,7 +2760,7 @@ def test_the_history_is_rebuilt_from_every_snapshot_of_the_bronze_layer(spark, d
 
 
 def test_a_rebuild_replaces_the_history_there_was(spark, data_lake):
-    registers_on_two_days(data_lake)
+    registers_on_two_days(spark, data_lake)
     em.update_silver_entitymasterdata_public(spark, data_lake, day=datetime.date(2026, 12, 1))
 
     em.rebuild_entitymasterdata_history(spark, data_lake)
@@ -2897,7 +2771,7 @@ def test_a_rebuild_replaces_the_history_there_was(spark, data_lake):
 
 
 def test_what_the_history_held_on_a_day_is_what_the_snapshots_combine_into(spark, data_lake):
-    registers_on_two_days(data_lake)
+    registers_on_two_days(spark, data_lake)
     em.rebuild_entitymasterdata_history(spark, data_lake)
     stated = [c for c in em.PUBLIC_COLUMNS if c != "ref_date"]
 
@@ -2908,7 +2782,7 @@ def test_what_the_history_held_on_a_day_is_what_the_snapshots_combine_into(spark
 
 
 def test_a_day_before_the_last_one_applied_is_refused(spark, data_lake):
-    registers_on_two_days(data_lake)
+    registers_on_two_days(spark, data_lake)
     em.update_silver_entitymasterdata_public(spark, data_lake, day=NOV)
 
     with pytest.raises(ValueError, match="before the last one applied"):
@@ -2994,7 +2868,7 @@ def test_a_table_written_before_the_history_is_refused(spark, data_lake, table, 
     today and say nothing of the snapshots the Bronze layer still holds."""
     from fincommons.entitymasterdata import common
 
-    populated(data_lake)
+    populated(spark, data_lake)
     old = spark.createDataFrame([("LEI1", "One")], "lei string, name string")
     common.write_silver(old, common.TABLES[table](data_lake), file_format=file_format)
 
@@ -3015,7 +2889,7 @@ def test_the_history_is_a_delta_table_whatever_compact_is(spark, built):
 def test_each_day_applied_is_named_by_its_commit(spark, data_lake):
     from fincommons.addressing import delta_table
 
-    registers_on_two_days(data_lake)
+    registers_on_two_days(spark, data_lake)
     em.update_silver_entitymasterdata_public(spark, data_lake, day=OCT)
     em.update_silver_entitymasterdata_public(spark, data_lake, day=NOV)
 
