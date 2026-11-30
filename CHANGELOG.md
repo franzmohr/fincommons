@@ -67,6 +67,28 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- `entitymasterdata` receives GLEIF from `fincommons.gleif` and keeps no copy
+  of its own. The names, countries and parents of the entities are read from
+  the GLEIF history of that module, and the MICs from its MIC-to-LEI
+  history, so the configuration file needs a `gleif` section. Where a
+  history has not been built, `update_entitymasterdata` has `fincommons.gleif`
+  begin it (`take_gleif`), from yesterday's publication or from the new
+  argument `gleif_start_date`; where it has, it is read as it stands and not
+  carried forward, so `gleif.update_gleif` runs before it on a schedule. A
+  GLEIF history that cannot be begun stops the update; a MIC-to-LEI history
+  that cannot be built leaves `mic` empty, as before. A build without the
+  history raises `FileNotFoundError` naming `fincommons.gleif`. Removed with
+  the module's own copy: `download_latest_gleif`, `download_gleif_level_1`,
+  `download_gleif_level_2`, `latest_gleif_urls`, `gleif_file_name`,
+  `GLEIF_LATEST_URL`, `GLEIF_DATA_SETS`, `update_bronze_gleif_level_1`,
+  `update_bronze_gleif_level_2`, the `path_landing_gleif*` and
+  `path_bronze_gleif*` folders, the arguments `url_gleif_level_1` and
+  `url_gleif_level_2` of `update_entitymasterdata`, and the argument `spark`
+  of `update_from_landing_to_bronze`, which only the GLEIF import read. The
+  folders `gleif` of an existing landing zone and Bronze layer are no longer
+  read and can be deleted. `history_days` and the sector counts take their
+  days from the sectoral registers alone, GLEIF being read as it stood on
+  each of them.
 - The handbook is a Quarto book (#9). Its chapters are `.qmd` files in
   `docs/handbook`, rendered with `quarto render` to HTML and PDF, and the
   LaTeX sources are gone; the two TikZ diagrams keep their source as

@@ -54,10 +54,8 @@ COLUMNS = ["id", "lei",
 
 #: The columns of the public entity master data, in the order they are stored
 #: in: those of :data:`COLUMNS` that the public sources state, followed by the
-#: reference date of the GLEIF data the table was built from. The table is
-#: written in this shape whether GLEIF is read from a golden copy of the
-#: Bronze layer or from the history of :mod:`fincommons.gleif`, so that its
-#: contract describes one table rather than two.
+#: reference date of the GLEIF data the table was built from: the day of the
+#: latest publication the history of :mod:`fincommons.gleif` had applied.
 PUBLIC_COLUMNS = ["lei", "mic", "name", "country", "sector", "subsector",
                   "ultimate_parent_lei", "amc",
                   "if_policy", "if_type", "if_ucits_compl", "ref_date"]
@@ -616,12 +614,12 @@ def update_silver_entitymasterdata_public(spark, config_path, day = None):
 
 
 def normalise_gleif_level_1(data):
-    """The entities of one GLEIF Level 1 golden copy: who an LEI is."""
+    """The entities of GLEIF Level 1, as read from its history: who an LEI is."""
     return with_normalised_lei(data.transform(with_silver_names), "GLEIF_L1")
 
 
 def normalise_gleif_level_2(data):
-    """The current relationships of one GLEIF Level 2 golden copy, one row per LEI.
+    """The current relationships of GLEIF Level 2, as read from its history, one row per LEI.
 
     The ultimate parent and, for a fund, the asset management company, which
     are the same reading of the same file under different relationship types.
@@ -883,11 +881,11 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
 # --------------------------------------------------------------------------
 
 
-#: The registers :func:`entities_as_of` combines, with the Bronze folder of
-#: each and the ``normalise_`` function that reads one snapshot of it.
+#: The registers :func:`entities_as_of` reads from snapshots, with the Bronze
+#: folder of each and the ``normalise_`` function that reads one snapshot of
+#: it. GLEIF is not among them: it is read from the history of
+#: :mod:`fincommons.gleif`.
 SNAPSHOT_REGISTERS = {
-    "gleif_1": (common.path_bronze_gleif_level_1, normalise_gleif_level_1),
-    "relationships": (common.path_bronze_gleif_level_2, normalise_gleif_level_2),
     "ccp": (common.path_bronze_esma_ccp, normalise_esma_ccp),
     "inun": (common.path_bronze_eiopa_insurance_undertaking,
              normalise_eiopa_insurance_undertaking),
@@ -936,13 +934,14 @@ def snapshot_as_of(snapshots, day):
 # GLEIF from the history of fincommons.gleif
 # --------------------------------------------------------------------------
 #
-# Where the configuration file has a ``gleif`` section and that module's
-# history has been built, the entities and their parents are read from it
-# rather than from the golden copies this module's Bronze layer holds: the
-# history says what GLEIF said on any day since it was begun, where the
-# snapshots say it only on the days they were downloaded. The frames are
-# given names the normalisation reads, so that everything after the reading
-# -- the normalisation, the combination -- is the same either way.
+# This module receives GLEIF from :mod:`fincommons.gleif` and holds no copy of
+# it: the entities and their parents are read from that module's history,
+# which says what GLEIF said on any day since it was begun. The configuration
+# file therefore needs a ``gleif`` section. Where the history has not been
+# built, :func:`update_entitymasterdata` begins it with that module's own
+# :func:`fincommons.gleif.silver.update_gleif`; once it has, carrying it
+# forward is that module's business and not this one's. The frames are given
+# the names the normalisation reads.
 
 
 def gleif_history_held(spark, config_path):
@@ -958,6 +957,78 @@ def gleif_history_held(spark, config_path):
     return all(delta_table_exists(spark, ref) for ref in refs)
 
 
+def require_gleif_history(spark, config_path):
+    """Raise where the GLEIF history of :mod:`fincommons.gleif` is not there to read."""
+    if not gleif_history_held(spark, config_path):
+        raise FileNotFoundError(
+            "The GLEIF history of fincommons.gleif has not been built, and the "
+            "entity master data reads GLEIF from nowhere else. Give the "
+            "configuration file a 'gleif' section and run "
+            "fincommons.gleif.update_gleif, or update_entitymasterdata, which "
+            "begins the history where it is missing."
+        )
+
+
+def take_gleif(spark, config_path, start_date=None):
+    """Have :mod:`fincommons.gleif` download what this module reads of GLEIF.
+
+    Nothing is downloaded where it is held already: this module receives
+    GLEIF, and carrying the history forward is the business of the module
+    that keeps it. Where the history of the entities and relationships has
+    not been built, it is begun with
+    :func:`fincommons.gleif.silver.update_gleif`, and its failure is raised,
+    since the entity master data cannot be built without GLEIF. Where the
+    MIC-to-LEI history has not been built, it is built with
+    :func:`fincommons.gleif.mic_lei.update_gleif_mic_lei`; its failure is
+    logged and the update goes on, since the MICs only add an identifier to
+    entities the table describes already.
+
+    Parameters
+    ----------
+    start_date: datetime.date or str, optional
+        The first day a history begun here covers. Yesterday where left out,
+        so that it begins with the latest publication; an earlier day reads
+        GLEIF's publications back to it, which takes longer.
+
+    Returns
+    -------
+    dict
+        For ``gleif`` and ``mic_lei``, ``"held"`` or ``"begun"``, or
+        ``"failed"`` for a MIC-to-LEI history that could not be built.
+    """
+    import datetime as _datetime
+
+    from ..gleif import mic_lei
+    from ..gleif import silver as gleif_silver
+
+    taken = {}
+    if gleif_history_held(spark, config_path):
+        taken["gleif"] = "held"
+    else:
+        if start_date is None:
+            start_date = _datetime.date.today() - _datetime.timedelta(days=1)
+        gleif_silver.update_gleif(spark, config_path, start_date)
+        require_gleif_history(spark, config_path)
+        taken["gleif"] = "begun"
+
+    if mic_lei.mic_lei_held(spark, config_path):
+        taken["mic_lei"] = "held"
+    else:
+        try:
+            mic_lei.update_gleif_mic_lei(spark, config_path)
+            taken["mic_lei"] = "begun"
+        except (requests.RequestException, ValueError, zipfile.BadZipFile):
+            logger.error(
+                "The MIC-to-LEI history of fincommons.gleif could not be "
+                "built, mic is left empty",
+                exc_info=True,
+                extra=context(module="entitymasterdata", layer="landing",
+                              source="GLEIF_MIC"),
+            )
+            taken["mic_lei"] = "failed"
+    return taken
+
+
 def gleif_from_history(spark, config_path, day=None):
     """GLEIF's entities and relationships, from the history, in this module's names.
 
@@ -966,8 +1037,7 @@ def gleif_from_history(spark, config_path, day=None):
     day: datetime.date, optional
         The day to read them as of; the records in force now where left out.
         For a day before the history was begun the state it was begun with is
-        read, as :func:`entities_as_of` reads the earliest golden copy where
-        none of the day is held.
+        read, since GLEIF is the frame the registers are joined onto.
 
     Returns
     -------
@@ -976,15 +1046,15 @@ def gleif_from_history(spark, config_path, day=None):
         :func:`normalise_gleif_level_2` read -- the entities under the Silver
         names, the relationships under GLEIF's -- and the day the history was
         read as of, which is the day it was begun where ``day`` is before it.
-        The entities carry that day as ``ref_date``, as a golden copy carries
-        its own; where ``day`` is left out it is the day of the latest
-        publication the history has applied.
+        The entities carry that day as ``ref_date``; where ``day`` is left
+        out it is the day of the latest publication the history has applied.
     """
     from datetime import datetime
 
     from ..gleif import common as gleif_common
     from ..gleif import history as gleif_history
 
+    require_gleif_history(spark, config_path)
     frames, read_as_of, dated = [], None, None
     for level in ("level_1", "level_2"):
         versions = gleif_common.connect_to_gleif(spark, config_path, level)
@@ -995,6 +1065,11 @@ def gleif_from_history(spark, config_path, day=None):
                 dated = datetime.strptime(latest, "%Y%m%d-%H%M").date() if latest else None
         else:
             begun = versions.agg(func.min(gleif_history.PUBLICATION)).first()[0]
+            if begun is None:
+                # A level that holds no record at all -- a history begun from
+                # a copy of Level 2 without relationships -- is read as it is.
+                frames.append(versions)
+                continue
             begun = datetime.strptime(begun, "%Y%m%d-%H%M").date()
             as_of = max(day, begun)
             read_as_of = as_of if read_as_of is None else max(read_as_of, as_of)
@@ -1010,8 +1085,8 @@ def gleif_from_history(spark, config_path, day=None):
         frames.append(current)
 
     entities, relationships = frames
-    # The Silver names already: normalise_gleif_level_1 renames the Bronze
-    # names of a golden copy into these, and leaves a frame that has them.
+    # The Silver names already, which normalise_gleif_level_1 leaves as they
+    # are.
     entities = entities.select(
         "lei",
         func.col("legal_name").alias("name"),
@@ -1036,14 +1111,13 @@ def entities_as_of(spark, config_path, day):
     contributes nothing, which :func:`sector_counts_over_time` reports apart
     from a register that had no entity of a sector.
 
-    GLEIF is read from the history of :mod:`fincommons.gleif` where it has
-    been built, as of ``day``; see :func:`gleif_from_history`. Otherwise it
-    is the exception among the snapshots. It is the frame the registers are
-    joined onto rather than a statement about a sector, so where no golden
-    copy of ``day`` or before is held the earliest one is used. A golden copy keeps every LEI
-    ever issued, lapsed and retired ones included, so an entity a register
-    names on ``day`` is in any later copy; what the later copy changes is the
-    name and the relationships, which a count of sectors does not read.
+    GLEIF is read from the history of :mod:`fincommons.gleif` as of ``day``;
+    see :func:`gleif_from_history`. It is the frame the registers are joined
+    onto rather than a statement about a sector, so for a day before the
+    history was begun the state it was begun with is read. GLEIF keeps every
+    LEI ever issued, lapsed and retired ones included, so an entity a register
+    names on ``day`` is in that state; what a later state changes is the name
+    and the relationships, which a count of sectors does not read.
 
     ``mic`` holds the MICs GLEIF linked to an LEI on ``day`` where the
     MIC-to-LEI history of :mod:`fincommons.gleif` has been built, and is empty
@@ -1057,16 +1131,12 @@ def entities_as_of(spark, config_path, day):
         from, its reference date or ``None``.
     """
     frames, used = {}, {}
-    from_history = gleif_history_held(spark, config_path)
-    if from_history:
-        entities, relationships, read_as_of = gleif_from_history(
-            spark, config_path, day)
-        frames["gleif_1"] = normalise_gleif_level_1(entities)
-        frames["relationships"] = normalise_gleif_level_2(relationships)
-        used["gleif_1"] = used["relationships"] = read_as_of
+    entities, relationships, read_as_of = gleif_from_history(
+        spark, config_path, day)
+    frames["gleif_1"] = normalise_gleif_level_1(entities)
+    frames["relationships"] = normalise_gleif_level_2(relationships)
+    used["gleif_1"] = used["relationships"] = read_as_of
     for name, (path_of, normalise) in SNAPSHOT_REGISTERS.items():
-        if from_history and name in ("gleif_1", "relationships"):
-            continue
         snapshots = snapshot_dates(path_of(config_path))
         if not snapshots:
             raise FileNotFoundError(
@@ -1074,8 +1144,6 @@ def entities_as_of(spark, config_path, day):
                 f"{path_of(config_path)!r}."
             )
         snapshot = snapshot_as_of(snapshots, day)
-        if snapshot is None and name in ("gleif_1", "relationships"):
-            snapshot = snapshots[0]
         if snapshot is None:
             frames[name] = normalise(spark.read.parquet(snapshots[0][1]).limit(0))
             used[name] = None
@@ -1121,9 +1189,7 @@ def sector_counts_over_time(spark, config_path, dates=None):
     import pandas
 
     if dates is None:
-        sectoral = [n for n in SNAPSHOT_REGISTERS if n not in ("gleif_1", "relationships")]
-        dates = sorted({day for name in sectoral
-                        for day, _ in snapshot_dates(SNAPSHOT_REGISTERS[name][0](config_path))})
+        dates = history_days(config_path)
     counts, coverage = [], []
     for day in dates:
         entities, used = entities_as_of(spark, config_path, day)
@@ -1177,7 +1243,6 @@ def _update_silver_entitymasterdata_public(spark, config_path, day, outcome):
     else:
         day = history.as_date(day)
         build, used = entities_as_of(spark, config_path, day)
-        outcome["gleif"] = "history" if gleif_history_held(spark, config_path) else "bronze"
     outcome["day"] = day.isoformat()
     outcome.update(apply_day(spark, common.ref_silver_public(config_path), "public",
                              build, day))
@@ -1187,25 +1252,13 @@ def latest_public_build(spark, config_path, outcome = None):
     """The public entity master data from the latest snapshot of every register.
 
     One row per LEI, in :data:`PUBLIC_COLUMNS`. GLEIF is read from the history
-    of :mod:`fincommons.gleif` where it has been built, and from the latest
-    golden copy of this module's Bronze layer otherwise; which of the two is
-    recorded in ``outcome`` where one is given.
+    of :mod:`fincommons.gleif` as it stands. ``outcome`` is kept for the
+    callers that pass one; nothing is recorded in it.
     """
-    if outcome is None:
-        outcome = {}
-
     def latest(path):
         return spark.read.parquet(latest_bronze_file(path))
 
-    # GLEIF from the history of fincommons.gleif where it has been built, and
-    # from the latest golden copy of this module's Bronze layer otherwise.
-    if gleif_history_held(spark, config_path):
-        entities, relationships, _ = gleif_from_history(spark, config_path)
-        outcome["gleif"] = "history"
-    else:
-        entities = latest(common.path_bronze_gleif_level_1(config_path))
-        relationships = latest(common.path_bronze_gleif_level_2(config_path))
-        outcome["gleif"] = "bronze"
+    entities, relationships, _ = gleif_from_history(spark, config_path)
 
     result = combine_registers(
         gleif_1=normalise_gleif_level_1(entities),
@@ -1449,8 +1502,10 @@ def history_days(config_path):
     """The days a history built from the Bronze layer is carried through.
 
     Every reference date of a snapshot of a register the Bronze layer holds,
-    GLEIF's golden copies included, oldest first: the days on which what the
-    registers state can have changed.
+    oldest first: the days on which what the registers state about a sector
+    can have changed. GLEIF is read as it stood on each of them from the
+    history of :mod:`fincommons.gleif`, which changes with every publication
+    and so sets no days of its own.
     """
     return sorted({day for path_of, _ in SNAPSHOT_REGISTERS.values()
                    for day, _ in snapshot_dates(path_of(config_path))})
@@ -1711,8 +1766,8 @@ def main_build(spark, config_path, public, outcome = None):
         .select(*[c for c in MAIN_HISTORY_COLUMNS if c not in history.BOOKKEEPING])
 
 
-def update_entitymasterdata(spark, config_path, url_gleif_level_1 = None,
-                            url_gleif_level_2 = None, file_format = None):
+def update_entitymasterdata(spark, config_path, gleif_start_date = None,
+                            file_format = None):
     """Update the entity master data set.
 
     Updates the entity master data set by calling the necessary update
@@ -1720,26 +1775,27 @@ def update_entitymasterdata(spark, config_path, url_gleif_level_1 = None,
     everything the landing zone holds into the Bronze layer, and the two steps
     of the Silver layer.
 
-    Every register is downloaded on every run: the GLEIF golden copies from
-    the links passed in, or else the latest publication the Bronze layer
-    lacks, and the list of CCPs and the registers of the ECB and EIOPA. A
-    register whose download fails is logged and the one the Bronze layer
-    holds is used, except for a GLEIF link that was passed in, whose failure
-    is raised; a register can be placed into the landing zone by hand as the
-    module README describes.
+    GLEIF is not downloaded by this module. It is read from the histories of
+    :mod:`fincommons.gleif`, and where one of them has not been built it is
+    built by that module's own functions; see :func:`take_gleif`. A history
+    that is held is read as it stands and not carried forward, which is the
+    business of :func:`fincommons.gleif.silver.update_gleif`.
+
+    The list of CCPs and the registers of the ECB and EIOPA are downloaded on
+    every run. A register whose download fails is logged and the one the
+    Bronze layer holds is used; a register can be placed into the landing zone
+    by hand as the module README describes.
 
     Parameters
     ----------
     spark: pyspark.sql.session.SparkSession
         An active Spark session.
     config_path: str
-        Path to the configuration file, where paths are specified. This must be a yaml-file.
-    url_gleif_level_1: str, optional
-        URL of the GLEIF Level 1 csv file. Where it is not given, the latest
-        golden copy is downloaded unless the Bronze layer holds one of its day;
-        see :func:`download_latest_gleif`.
-    url_gleif_level_2: str, optional
-        URL of the GLEIF Level 2 csv file, as for Level 1.
+        Path to the configuration file, where paths are specified. This must
+        be a yaml-file, with a ``gleif`` section beside the one of this module.
+    gleif_start_date: datetime.date or str, optional
+        The first day the GLEIF history covers, where it has to be begun here;
+        yesterday where left out. It decides nothing once the history exists.
     file_format: str, optional
         Format ``compact`` is written in, ``'parquet'`` or ``'delta'``. Where
         it is left out the configuration file decides, so that moving the
@@ -1762,32 +1818,20 @@ def update_entitymasterdata(spark, config_path, url_gleif_level_1 = None,
         module="entitymasterdata",
         config_path=config_path,
     ):
-        _update_entitymasterdata(
-            spark, config_path, url_gleif_level_1, url_gleif_level_2, file_format
-        )
+        _update_entitymasterdata(spark, config_path, gleif_start_date, file_format)
 
 
-def _update_entitymasterdata(spark, config_path, url_gleif_level_1,
-                             url_gleif_level_2, file_format):
+def _update_entitymasterdata(spark, config_path, gleif_start_date, file_format):
     """Do the work of :func:`update_entitymasterdata`."""
-    # Update the landing zone. A GLEIF link that is given is downloaded, and
-    # its failure stops the update, since it was asked for; a data set without
-    # one is taken from the latest publication, as the other registers are.
-    if url_gleif_level_1 is not None:
-        download_gleif_level_1(config_path, url_gleif_level_1)
-    if url_gleif_level_2 is not None:
-        download_gleif_level_2(config_path, url_gleif_level_2)
-    latest = tuple(data_set for data_set, url in
-                   (("lei2", url_gleif_level_1), ("rr", url_gleif_level_2))
-                   if url is None)
+    # GLEIF, from fincommons.gleif: begun there where it is missing, read as
+    # it stands otherwise.
+    take_gleif(spark, config_path, gleif_start_date)
     # The list of CCPs and the registers of the ECB and EIOPA are the downloads
     # that run without being asked for, so an environment without access to
     # them -- a cluster without internet access, a host that is down, a page
     # that has changed -- must not stop the update. The Bronze layer keeps the
     # register it imported last, and the failure is recorded.
     unasked = (
-        (lambda config_path: download_latest_gleif(config_path, latest),
-         "GLEIF", "The latest GLEIF golden copy"),
         (download_esma_ccp, "ESMA_CCP", "The list of CCPs"),
         (download_ecb_mfi, "ECB_MFI", "The ECB's list of MFIs"),
         (download_ecb_investment_fund, "ECB_IF",
@@ -1811,7 +1855,7 @@ def _update_entitymasterdata(spark, config_path, url_gleif_level_1,
             )
 
     # Update the Bronze layer
-    update_from_landing_to_bronze(config_path, spark)
+    update_from_landing_to_bronze(config_path)
 
     # Update the Silver layer
     update_silver_entitymasterdata_public(spark = spark, config_path = config_path)
@@ -1864,6 +1908,8 @@ __all__ = [
     "normalise_esma_ccp",
     "gleif_from_history",
     "gleif_history_held",
+    "require_gleif_history",
+    "take_gleif",
     "normalise_gleif_level_1",
     "normalise_gleif_level_2",
     "normalise_gleif_mic_lei",

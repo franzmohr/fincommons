@@ -20,4 +20,4 @@ Module *gleif* has four parts: *landing* chooses the publications a history need
 gleif.update_gleif(spark, "paths.yaml", start_date="2025-01-01")
 ```
 
-The entity master data set builds on it. Where the configuration file has a `gleif` section and the history has been built, the names, countries and parents of the entities are read from it, as they stand or as they stood on a day, rather than from golden copies of the entity master data module's own; without it the entity master data module reads its own golden copies, as before.
+The entity master data set builds on it and on nothing else for GLEIF: the names, countries and parents of the entities are read from this history, as they stand or as they stood on a day, and the entity master data module keeps no copy of GLEIF of its own. Where the history has not been built, the entity master data update has this module begin it; where it has, the entity master data update only reads it, so this module is run before it to keep it current.
