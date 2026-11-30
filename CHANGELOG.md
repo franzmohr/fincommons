@@ -90,6 +90,17 @@ release may change the public API, which `tests/test_public_api.py` lists.
 - `describe_check("RESTATED_MATERIALLY")` needs `dataset=`, since `esef` and
   `sec` both define the code now; the READMEs' examples name `sec`.
 
+### Fixed
+
+- `esef.quality`, `edinet.quality` and `sec.quality`: `find_issues` releases
+  the frames it caches for the checks, and `firds.history.apply_changes` the
+  plan it caches. They stayed cached for the life of the session, since
+  nothing kept a handle to release them by, so a session that ran the checks
+  or applied files again and again filled the heap with them. Both now
+  compute their result when called, as a local checkpoint that Spark frees
+  once the frame is no longer referenced, rather than returning a frame that
+  is computed when it is read.
+
 ### Project
 
 - The Spark tests of FIRDS run as three jobs of the continuous integration

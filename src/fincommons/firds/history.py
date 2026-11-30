@@ -502,10 +502,21 @@ def apply_changes(history: DataFrame, incoming: DataFrame) -> DataFrame:
     Returns
     -------
     pyspark.sql.DataFrame
-        The historical database after the file has been applied.
+        The historical database after the file has been applied, computed when
+        the function is called rather than when the frame is read.
     """
     columns = history.columns
     planned = plan_changes(history, incoming).cache()
+    try:
+        return _rewrite_history(history, planned, columns)
+    finally:
+        planned.unpersist()
+
+
+def _rewrite_history(history, planned, columns):
+    """The new history of :func:`apply_changes`, computed while the plan is
+    cached, so that the plan can be released before the history is returned.
+    """
     check_supersession(planned, "the file")
 
     closing = records_to_close(planned).withColumnRenamed(VALID_TO, "_new_vldto")
@@ -540,6 +551,7 @@ def apply_changes(history: DataFrame, incoming: DataFrame) -> DataFrame:
         .unionByName(updated)
         .unionByName(replacing)
         .unionByName(inserting)
+        .localCheckpoint()
     )
 
 
