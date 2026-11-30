@@ -624,6 +624,8 @@ It is an extra and not a dependency because it is the only thing in the package 
 
 The download therefore asks for the closes without the dividend adjustment (`auto_adjust=False`) and with the splits (`actions=True`), and `traded_closes` multiplies each close by the ratios of the splits that took effect after it. The query runs to the day after the run, so that a split taking effect on the day of the run is in the answer; that day's own close is not kept.
 
+**The dividends come in the same answer, and an empty dividend layer is filled with the history once.** The cash dividend per share on its ex-date is kept in `bronze/yahoo_dividends`, divided back by the splits as the closes are. Because the closes carry on from their own partitions and ask only for the last fortnight again, a dividend layer added beside closes that already hold a history would receive dividends only from that day on, and a trailing yield would stay short of a year for a year. `backfill_yahoo_dividends` therefore asks the tickers once for their actions from 2020 up to the day the closes carry on from, whenever the dividend layer holds no partition and the closes do, and keeps only the dividends.
+
 **A partition is named after the day the download was *run*, not after the last reference date it brought back.** Yahoo Finance is queried for the half-open range `[start_date, end_date)` and `end_date` is the day of the run, so `LASTDT=2024-02-01` holds prices up to the 31st of January and the next run starts on the first of February -- on the day the partition names rather than the day after it. `get_start_date` is the one place that has to know this, and `test_no_reference_date_falls_between_two_downloads` is what holds it.
 
 #### The instruments

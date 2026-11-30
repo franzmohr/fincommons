@@ -180,3 +180,50 @@ def test_a_dividend_identifier_is_described_as_one():
     described = mp.describe_instrument("DIV-AT0000743059")
     assert described.kind == "cash dividend"
     assert described.currency == "EUR"
+
+
+class PayingYahoo(FakeYahoo):
+    """Answers like :class:`FakeYahoo` and pays 0.75 on the second-last day."""
+
+    def download(self, tickers, start, end, auto_adjust, actions, progress):
+        self.calls.append({"tickers": list(tickers), "start": start, "end": end})
+        days = pd.bdate_range(start, end, inclusive="left")
+        closes = pd.DataFrame(10.0, index=days, columns=pd.MultiIndex.from_product([["Close"], tickers]))
+        dividends = pd.DataFrame(0.0, index=days, columns=pd.MultiIndex.from_product([["Dividends"], tickers]))
+        dividends.iloc[-2] = 0.75
+        return pd.concat([closes, dividends], axis=1)
+
+
+def test_an_empty_dividend_layer_beside_a_history_of_closes_is_filled_once(
+        spark, data_lake, monkeypatch):
+    """The closes were collected before the dividends were; the first run
+    that collects them asks for the history, the next one does not."""
+    fake = PayingYahoo()
+    monkeypatch.setattr(bronze_yahoo, "_yfinance", lambda: fake)
+    monkeypatch.setattr(bronze_yahoo, "YAHOO_BATCH_PAUSE", 0)
+    table = mapping(("AT0000743059", "OMV.VI"))
+    closes = mp.path_bronze_yahoo_marketpricedata(data_lake)
+    dividends = mp.path_bronze_yahoo_dividends(data_lake)
+
+    def run(day):
+        class Today(date):
+            @classmethod
+            def today(cls):
+                return day
+        monkeypatch.setattr(bronze_yahoo, "date", Today)
+        bronze_yahoo.download_yahoo_prices(spark, table, "ISIN", closes, "2019-01-01",
+                                           dividends_path=dividends)
+
+    run_on(monkeypatch, date(2026, 9, 8), spark, table, data_lake)  # without dividends
+    fake.calls.clear()
+
+    run(date(2026, 9, 8))
+    # The closes are current, so the one request is the history of the dividends.
+    assert fake.calls == [{"tickers": ["OMV.VI"], "start": bronze_yahoo.YAHOO_NEW_TICKER_FIRST_DATE,
+                           "end": "2026-09-08"}]
+    held = spark.read.parquet(dividends).collect()
+    assert [(str(r.REFDT), r.VALUE) for r in held] == [("2026-09-04", 0.75)]
+
+    fake.calls.clear()
+    run(date(2026, 9, 9))
+    assert [c["start"] for c in fake.calls] == ["2026-08-25"]

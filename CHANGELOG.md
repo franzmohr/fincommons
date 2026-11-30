@@ -15,6 +15,9 @@ release may change the public API, which `tests/test_public_api.py` lists.
   dividend per share. `paid_dividends`, `update_silver_yahoo_dividends` and
   `path_bronze_yahoo_dividends` are new, and `download_yahoo_prices` takes
   `dividends_path`.
+  An empty dividend layer beside closes that already hold a history is
+  filled once from 2020 (`backfill_yahoo_dividends`), since the closes ask
+  only for the last fortnight again.
 - `marketpricedata.curves`: PLN, CZK and HUF have curves. Their swaps
   reference WIBOR, PRIBOR and BUBOR and their overnight indexed swap
   markets are thin, so each gets an interbank curve: the fixings of the
