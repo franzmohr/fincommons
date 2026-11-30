@@ -56,3 +56,7 @@ docs/handbook/*~
 # Coverage reports
 .coverage
 coverage.xml
+
+# Quarto build output of the handbook
+docs/handbook/_book/
+docs/handbook/.quarto/

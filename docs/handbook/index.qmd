@@ -1,0 +1,13 @@
+# Executive summary {.unnumbered}
+
+**Financial data work rests on the same public data, whichever side of supervision it is done on.** Supervisory authorities, central banks, banks, insurers and investment firms all need exchange rates, market prices, reference data on financial instruments and a reliable picture of who a legal entity is. Each of them prepares that data for itself, at considerable cost, and arrives at results that differ in detail for no reason other than that they were prepared separately.
+
+**This handbook documents *fincommons*, shared infrastructure for that work.** *fincommons* is an open-source Python package, licensed under the European Union Public Licence, which builds data lakes from public financial data and provides the infrastructure on which further pipelines can be built: the layout of a data lake, the addressing of its tables through one configuration file, logging, the physical layout of tables, declared schemas and a catalogue of what each column holds.
+
+**A commons is infrastructure that a community builds and maintains together.** The name is deliberate. *fincommons* is neutral between the supervising and the supervised side and between banking, insurance and investment, so that a firm's data team can adopt it as readily as an authority can, and so that the effort one institution puts into a pipeline benefits every other institution that runs it.
+
+**Trust in shared code is earned through professional practice.** An institution that installs a package written by someone else cannot audit it line by line, and should not have to. The package therefore adheres to established practices of data modelling and software development: declared schemas, transactional updates, structured logging, tests on synthetic data that any recipient can reproduce, and documentation that states what a caller may rely on.
+
+***fincommons* is open and complete on its own.** Pipelines on supervisory reporting data such as EMIR, SFTR, SECR and MiFIR can build on it and be distributed separately, for instance only among central banks and supervisory authorities; *fincommons* knows nothing of them. Such pipelines are documented separately.
+
+**The first part of this handbook explains the architecture and the practices the package is built on. The second part is addressed to data engineers and domain experts** and documents the individual data sets: how their pipelines work, which decisions were taken and why, and what a user may rely on.

@@ -1,0 +1,176 @@
+# Entity master data {#sec-entitymasterdata}
+
+Under current European reporting regimes such as EMIR or SFTR the identification of individual counterparties is based on the Legal Entity Identifier (LEI). The LEI is a string of twenty seemingly random alphanumeric values with no immediately recognisable meaning unless it is augmented with further reference data. This includes, among others, the name, country or sector of an entity. Although some reference data such as sector and country of a counterparty is also reported under EMIR and SFTR, there are several analytical use cases, which benefit from a well-curated entity master data set. This pertains mostly to the calculation of group-specific market indicators such as aggregates based on countries, sectors or business models, which is a necessary data processing step for the generation of dashboards and market reports. To facilitate such analyses, the *fincommons* Python package includes functions for the creation of such an entity master data set.
+
+![Data pipeline of entity master data.](figures/entity-master-data-architecture){#fig-function-entitymasterdata}
+
+Within the *fincommons* framework, the creation of an entity master data set follows @ESMA.2018 and @Lenoci.2021.[^entitymasterdata-1] The corresponding data pipeline is shown in figure [-@fig-function-entitymasterdata] and consists of the following steps:
+
+- Load data from various public sources (ECB, EIOPA, ESMA, GLEIF) into the respective folders of the landing zone. GLEIF describes who an entity is and how it is related to other entities, and the sectoral registers state what it does: the ECB lists of investment funds and of monetary financial institutions, the EIOPA registers of insurance undertakings and of institutions for occupational retirement provision (IORPs), and the ESMA list of central counterparties. Between them they fill the field `sector`, whose values are listed in table [-@tbl-entitymasterdata-sector].[^entitymasterdata-2] The ECB's lists of financial vehicle corporations (FVCs) and of payment statistics relevant institutions (PSRIs) are collected and imported as well, but do not yet contribute to `sector`, since where they rank among the other registers is still to be decided. Every register is downloaded by the package, in the ways section [-@sec-entitymasterdata-downloads] describes. A register can still be placed in the landing zone by hand, under the names the module's README file states, from which the reference date of the register is read.
+
+  A download leaves the register or nothing. The answer is written under a temporary name and put in place only once it is complete, so an interrupted download leaves nothing behind under the name the Bronze import reads. An error answer, and an answer that is served with a success status but does not open as the archive it should be, are refused for the same reason: a GLEIF link that has gone stale answers with an error page, which would otherwise be stored under the name of the register and imported as if it were one.
+
+- The registers are imported into the Bronze layer to make them queryable. This entails that the data is converted to Parquet from the formats the publishers use: the GLEIF golden copies are read from the zipped CSV files that GLEIF publishes alongside its XML ones, the ECB's lists from the workbooks they are handed out as, and the list of MFIs, the EIOPA registers and the list of CCPs from CSV files. The registers of the ECB and EIOPA are imported with every column as text: their workbooks mix numbers, dates and text in a column -- a postcode that is a number in one row and `1012 AB` in the next, a commercial name that a spreadsheet took for a date -- which Parquet does not allow, and an identifier read as a number loses what makes it an identifier. No major changes to the schema are made so that all potentially useful information remains available.
+
+- Optional: Prepare internal entity master data so that it conforms to the structure the module's README describes: a header row naming the columns `LEI`, `INTERNALID_1` to `INTERNALID_4`, `NAME`, `CTRY`, `SECTOR`, `SUBSECTOR`, `ULTPAR_LEI`, `AMC`, `IF_POLICY`, `IF_TYPE` and `IF_UCITS_COMPL`, of which only `LEI` is required. This data could be obtained from supervisory or proprietary sources as in, e.g., @Lenoci.2021. Save the result as a CSV-file in the Bronze layer as specified in the directory tree in figure [-@fig-dirstruct-entitymasterdata]. The CSV file format was chosen, because it allows to impose a schema, which supports data validation and contributes to greater stability of the data pipeline. The file is checked before it is combined with anything: a file without the field LEI, one with a field the entity master data set does not have, and one that describes the same LEI twice are refused, because the first would displace nothing, the second would lose what it says under the unknown field when the table is written, and the third would leave the choice between the two descriptions to the order in which Spark happens to read them. An LEI that does not have the form of one is kept and named in a warning.
+
+- In case internal data is used, the public and internal data sets are combined and de-duplicated. The current implementation of *fincommons* prefers internal data over public data. Thus, data engineers should ensure that when internal data is used, it is *at least* of the same quality than the public data. This is because the processing function only keeps the internal information when there are duplicated values in the merged data set.[^entitymasterdata-3].
+
+- Add two catch-all entities, which serve at later stages of a data processing pipeline. The entity "Other" collects what an aggregation does not show on its own -- the reporting counterparties below the top fifteen of the data quality monitoring of EMIR and SFTR are filed under it, for example, and a chart whose legend names the top five categories puts the rest there -- and the entity "Unknown" takes what could not be identified at all, which makes data quality issues easy to spot. The package adds both to the entity master data set itself, under the LEIs `XOTHERX0000000000064` and `XUNKNOWNX00000000025`. Both have the form ISO 17442 prescribes, so that they pass every check an LEI is put to: eighteen characters, padded with zeros, followed by two check digits that make the whole number leave a remainder of one on division by 97. The first four characters of an LEI name the Local Operating Unit that issued it, and none has issued one under `XOTH` or `XUNK`: of the 3,424,918 LEIs of the GLEIF golden copy of 8 September 2026, 521 begin with an X and none with either prefix. A proprietary list that describes one of the two, with a sector of its own for instance, takes precedence over the package's description as it does for any other entity.
+
+| `sector` | Rank | Register | Content |
+|:---|:---|:---|:---|
+| `CCP` | 1 | ESMA | Central counterparty. The field `subsector` distinguishes an authorised EU counterparty (`EUCCP`) from a recognised third country one (`T1CCP`, `T2CCP`). |
+| `INUN` | 2 | EIOPA | Insurance undertaking. |
+| `ORPI` | 3 | EIOPA | Institution for occupational retirement provision. |
+| `CB` | 4 | ECB | Central bank. |
+| `CDTI` | 4 | ECB | Credit institution. |
+| `OFI` | 4 | ECB | Other institution on the list of monetary financial institutions. |
+| `MMF` | 4 | ECB | Money market fund. |
+| `IF` | 5 | ECB | Investment fund. The field `subsector` distinguishes a fund compliant with the UCITS directive (`UCIT`) from an alternative investment fund (`AIFD`) and from a fund the register reports neither about (`INVF`); the investment policy is in `if_policy`. |
+
+: Values of the field `sector`, with the register each is taken from and the rank that settles which one is kept where an entity stands in more than one of them. {#tbl-entitymasterdata-sector}
+
+An entity can appear in several of these registers, and the rank in table [-@tbl-entitymasterdata-sector] decides which description is kept. The ordering is by how much the register says: a central counterparty is licensed as a credit institution in a number of member states and would otherwise carry that description, and a money market fund stands on the list of investment funds as well. Two of the ranks deserve a word. The insurance register is placed above the register of institutions for occupational retirement provision because a number of entities stand in both -- the Pensionskassen constituted as insurers among them -- and the insurance register states the authorisation the entity holds, whereas the IORP register states an activity carried on under it. The four values the list of monetary financial institutions supplies share one rank, since they come from one register and are mutually exclusive within it; the list of investment funds supplies the one value `IF`. A register can also carry the same LEI twice -- a central counterparty authorised under more than one heading stands in the list of CCPs once per heading, and an institution licensed in several member states stands in the list of MFIs once per state -- and the rank settles nothing there. The choice therefore runs on through the sector and the subsector, preferring a row that states one to a row that does not and otherwise taking the alphabetical one. That decides nothing anyone asked about, but it decides it the same way on every run, which is what the table has to do to be comparable with itself. The three fund codes of `subsector` are read off what the register says about compliance with the UCITS directive; the field `if_ucits_compl` keeps that statement itself, and `if_policy` carries the investment policy the fund pursues.
+
+All of this rests on the LEI being written the same way in every register, since the registers are joined on it as text and an LEI written differently is a different key: it matches no entity of the GLEIF data, and the entity it stands for goes without the sector the register would have given it. The registers do not always write it the same way. The ECB and EIOPA registers come from spreadsheets and exports maintained by hand at the publishers, and the list of central counterparties is compiled from ESMA's pdf files, and in September 2026 the list of central counterparties carried six LEIs with a trailing space and the IORP register three in lower case. Joined as they stand, they leave two central counterparties, KDPW_CCP and Euronext Clearing Athens, and three Italian pension funds without a sector, and with them their positions in every sector aggregate of the EMIR and SFTR data. Every LEI is therefore written the way GLEIF writes it before it is joined -- blanks, including the non-breaking space a spreadsheet leaves, removed and letters put in upper case -- in the registers, in the GLEIF data itself and in a proprietary list alike. Since an LEI contains neither blanks nor lower-case letters, this changes no LEI that was well-formed. One that still does not have the form ISO 17442 gives it, eighteen letters or digits followed by two check digits, is kept but named in a warning together with the register it came from.
+
+Figure [-@fig-dirstruct-entitymasterdata] shows the directory structure that is used for the implementation of this pipeline. The Silver layer holds three tables, addressed by path or, where the configuration file says so, by catalogue name: *public*, the history of the data set built from the public registers alone, *main*, the history of the one a proprietary list has been put in front of, and *compact*, the versions of *main* in force, one row per entity, which is the table a report joins its counterparties to. Section [-@sec-entitymasterdata-history] describes the two histories.
+
+The two histories are Delta tables, since a day is applied to a history by rewriting it in a single transaction, which Parquet has no way to do. *compact* can be written as Parquet or as Delta, and the update functions take the choice as an argument. Parquet is the default, because it is the format every engine reads without a further dependency, which is what a table meant to be shared should be. Delta buys two things Parquet does not have and is worth choosing where they matter: a rebuild replaces the table in a single transaction, so that a reader either sees the previous version in full or the new one and never the half-written state that overwriting a set of Parquet files in place would leave behind, and the previous versions of the table remain readable. The table is read back in whichever format it was written in, so the choice does not have to be repeated when it is queried. Switching an existing table from Parquet to Delta is the one direction that needs a hand, since Delta will not adopt Parquet files it has no transaction log for: the directory has to be deleted before the first Delta update.
+
+::: {#fig-dirstruct-entitymasterdata}
+
+::: {#fig-dirstruct-entitymasterdata-a}
+
+```text
+landing
+├── ecb
+│   ├── investment_fund
+│   │   └── IF_2026_08.xlsx
+│   ├── mfi
+│   │   └── 20261027.csv
+│   ├── fvc
+│   │   └── FVC_2026_Q3.xlsx
+│   └── psri
+│       └── PSRIs_2026_H1.xlsx
+├── eiopa
+│   ├── insurance_undertaking
+│   │   └── 20261028.csv
+│   └── iorp
+│       └── 20261028.csv
+├── esma
+│   └── ccp
+│       └── 20261028.csv
+└── gleif
+    ├── level_1
+    │   └── 20260202-0800.zip
+    └── level_2
+        └── 20260202-0800.zip
+```
+
+Landing zone.
+
+:::
+
+::: {#fig-dirstruct-entitymasterdata-b}
+
+```text
+bronze
+├── ecb
+│   ├── investment_fund
+│   │   ├── 2019-03-31.parquet
+│   │   ├── ...
+│   │   └── 2026-08-31.parquet
+│   ├── mfi
+│   │   └── 20261027.parquet
+│   ├── fvc
+│   │   └── 2026-09-30.parquet
+│   └── psri
+│       ├── 2014-12-31.parquet
+│       ├── ...
+│       └── 2026-06-30.parquet
+├── eiopa
+│   ├── insurance_undertaking
+│   │   └── 20261028.parquet
+│   └── iorp
+│       └── 20261028.parquet
+├── esma
+│   └── ccp
+│       └── 20261028.parquet
+├── gleif
+│   ├── level_1
+│   │   └── 20260202.parquet
+│   └── level_2
+│       └── 20260202.parquet
+├── internal
+│   └── entitymasterdata_internal.csv
+└── ...
+```
+
+Bronze layer.
+
+:::
+
+::: {#fig-dirstruct-entitymasterdata-c}
+
+```text
+silver
+├── public
+│   ├── _delta_log
+│   └── part-....parquet
+├── main
+│   ├── _delta_log
+│   └── part-....parquet
+└── compact
+    ├── _delta_log
+    └── part-....parquet
+```
+
+Silver layer, written as Delta.
+
+:::
+
+Directory structures used for entity master data. *compact* written as Parquet holds the same part files without the transaction log beside them.
+
+:::
+
+The data processing steps described above are implemented in module *entitymasterdata* of the *fincommons* Python package. Documentation of its functionality and application is found in the README file of the module in the code repository, which also states the names under which a register stored by hand has to be placed, the reference date being read off the name of the file.
+
+## Downloading the registers {#sec-entitymasterdata-downloads}
+
+Until release 0.2.0 the registers of the ECB and EIOPA were placed in the landing zone by hand, the link of the GLEIF golden copy had to be copied from GLEIF's download page, and the list of central counterparties was a copy kept by hand, because none of the publishers offers the latest version at a stable address in a form a program reads. Each sits behind a page, and the package now reads the page the way a person would, but without one. The guarantee a download gives is the one stated above for every download: it leaves the register or nothing, and an answer that is not the register is refused rather than stored under its name. A register whose download fails does not stop the update. The failure is logged as an error and the update carries on with the register the Bronze layer already holds, since a cluster without internet access, a host that is down or a page that has changed should cost the entity master data set its freshness, not its existence.
+
+**GLEIF's golden copy.** GLEIF publishes the golden copy three times a day, and the link of every file changes with every publication. Its Golden Copy API, however, names the files of the latest publication at a fixed address, and the update asks it for the links of Level 1 and Level 2 on every run. A file is downloaded only where the Bronze layer holds no golden copy of its day: Level 1 is about half a gigabyte zipped, and a second publication of the same day differs from the first by the changes of a few hours, which do not justify the transfer. A link passed to the update is downloaded instead of the latest file, which is how an earlier golden copy is brought in, and its failure stops the update, since it was asked for. How the copy is read is a question of the machine rather than of the register, and is settled in section [-@sec-infra-given]: the Level 1 file is 4.74 gigabytes as csv over some two hundred columns, and the import takes a Spark session so that it need not hold that at once.
+
+**The ECB's lists.** The ECB's page of the lists of financial institutions links each list under a name that changes with every list -- the daily list of MFIs carries its date, `mfi_csv_261027.csv`, and the archives of the lists of investment funds and FVCs their year. The downloads therefore read the current link off the page rather than keeping an address that would go stale within a day. The lists of investment funds, FVCs and PSRIs come as zip archives of workbooks, one workbook per period, and the archive of a year is replaced as the year's lists are published. The latest archive is taken -- the latest of a single year, where the page also links archives of several years, which hold no newer list -- and only the workbooks whose period the Bronze layer does not hold yet are put into the landing zone. A run after the first thus unpacks only the lists published since, and the history stays as it was imported. The list of MFIs is published as text separated by tabs and encoded in UTF-16, which is why it used to be opened in a spreadsheet and saved as a workbook by hand. It is now imported as it is published, which removes a step at which a spreadsheet could alter a value, and a day the Bronze layer holds is not downloaded again.
+
+**EIOPA's registers.** EIOPA's registers are SharePoint pages whose export is not a link but a postback of the page's form: the browser sends the form back with its hidden fields -- the view state and the event validation -- and the name of the link it clicked, and the server answers with the file. The download does the same. It reads the form off the page and sends it back as the link would, with the cookies the page set, which keep the export on the server that issued the form's view state. EIOPA's gateway now and then refuses an export with `403 Forbidden` that it serves a moment later, as it did in the first run of the download, so an export that is turned away is asked for again from a fresh page, at most three times and thirty seconds apart.
+
+The CSV export is taken rather than the Excel one. The workbook stores an LEI that consists of digits alone as a number, and a twenty-digit number does not survive as a floating-point value: in the register of insurance undertakings of 28 October 2026, 276 LEIs came out of the workbook as `31570010000000098304`, `31570010000000000000` and the like, so that several undertakings shared one LEI and none of them had its own, and in the register of IORPs 337 did. Since every register is joined on the LEI, that is not a cosmetic loss but a wrong sector for each undertaking concerned. The CSV export writes every value as the register holds it, and every LEI of the insurance register then has the form ISO 17442 prescribes. Its dates are written day first with a time, `14/11/2013 00:00:00`, and now and then as ISO 8601, `1990-12-10T00:00:00Z`, within the same column; both are read into `YYYY-MM-DD`, and a value that is neither is refused rather than taken for a missing date. A workbook stored by hand is still read, with whatever LEIs it has lost.
+
+**ESMA's lists of CCPs.** ESMA publishes the central counterparties authorised in the Union and the third-country counterparties recognised to offer their services in it as two pdf files, which it updates at fixed addresses. Until release 0.2.0 the package took the list from a copy kept by hand in a public repository, pinned to a reviewed version, because a pdf file cannot be read as a table. It can, however, be read the way a person reads it, by where its text stands. Only Table 1 of each file is read, since the tables after it list the same counterparties again for other purposes. ESMA does not remove a counterparty whose authorisation or recognition was withdrawn but crosses its row out, and a strike-through is not a property of the text but a thin bar drawn through it: the reader compares the bars of each page with the position of each LEI, and a row with a bar through its LEI is withdrawn. A counterparty withdrawn and recognised again stands in the table twice and counts as current. The LEI column is narrow, so an LEI is often wrapped over two lines; the pieces are joined where they stand one below the other, and only where the result carries the check digits ISO 17442 prescribes, so that a wrong join yields no LEI rather than a false one. The Tier of a recognised counterparty is read off its row. A list read as naming fewer than five current counterparties in the Union or ten recognised ones, or a recognised counterparty without a Tier, is refused as a layout the reader no longer understands, and the list in the Bronze layer is kept. The list is stored under the day of its download and the Bronze layer keeps one per day, as for EIOPA's registers: ESMA dates neither file and publishes only the current one, so the lists kept are the only record of when a counterparty was authorised, recognised or withdrawn, which a history of the registers needs. The first reading added six counterparties the copy kept by hand lacked, among them one authorised in July 2026 and three recognised again after their recognition had been withdrawn.
+
+**FVCs and PSRIs.** The quarterly lists of financial vehicle corporations and the yearly, since 2022 half-yearly, lists of payment statistics relevant institutions are downloaded and imported into the Bronze layer like the lists of investment funds, each under the last day of its period, with their columns as each list names them. They do not yet contribute to the entity master data set. An FVC or a payment service provider can stand in another register too -- a credit institution is a payment service provider as well -- and where the two lists rank in table [-@tbl-entitymasterdata-sector] is a decision of its own.
+
+## The registers over time {#sec-entitymasterdata-history}
+
+*compact* describes the entities as the registers stand today. A question about the past -- which sector a counterparty was in on the day of a report, or how many investment funds there were a year ago -- needs the registers as they stood then, and only some publishers keep that record. GLEIF publishes every golden copy and the ECB keeps archives of its lists of investment funds, FVCs and PSRIs; the list of MFIs, EIOPA's two registers and ESMA's lists of central counterparties are published as they stand and replaced. For those, the Bronze layer is the only record there is: the package stores every download under its day, and a day not downloaded is lost. A deployment that wants their history therefore downloads them every day, and whatever runs that job has to be awake to run it.
+
+From those snapshots, `entities_as_of` rebuilds the public table for any day. Every register is read from its latest snapshot on or before the day, normalised as the Silver update normalises it, and the registers are combined by the same rules of precedence (table [-@tbl-entitymasterdata-sector]), since the Silver update and this function share the code that does both. A sectoral register with no snapshot by the day contributes nothing. GLEIF is the exception, because it is the frame the registers are joined onto rather than a statement about a sector: where no golden copy of the day or before is held, the earliest one is taken. A golden copy keeps every LEI ever issued, lapsed and retired ones included, so an entity a register names on the day is in any later copy, and what a later copy changes -- names and relationships -- is not what a count of sectors reads. A snapshot whose file name carries no date, as the list of central counterparties did until it was stored by day, is dated by the day the file was last written, which is the day of the download it holds.
+
+`sector_counts_over_time` applies this to every date on which a register was published and counts the entities by sector, subsector and investment policy, and `write_sector_counts` writes the counts and the snapshot each register contributed on each date into the Silver layer. A report template of the module, `entitymasterdata-sector-report.qmd`, turns them into a report on banks, insurers and investment funds over time, the banks broken down by the category of the list of MFIs and the funds by UCITS compliance and by investment policy. It shows a register with no snapshot by a date as not yet collected rather than as zero, since a count of zero and a register nobody had downloaded are different statements. On 20 November 2026 the registers named 4,008 credit institutions, 3,154 insurance undertakings, 1,753 IORPs, 56 central counterparties and 55,004 investment funds, of them 24,453 UCITS and 30,088 alternative investment funds; the funds go back to March 2025 with the ECB's archives, while the three registers published only as they stand begin with the first day they were collected.
+
+A register is only as good as the download it was taken from: EIOPA's export of the insurance undertakings returns whatever the register holds while it is rebuilt during the day, which can be a fraction of it, so a snapshot that names far fewer LEIs than the one before it is better checked before it is trusted.
+
+`entities_as_of` combines the registers anew every time it is called: it answers for a day, but it does not say when an entity's sector changed, and joining a year of transactions on the LEI and the date of each needs a table that holds each entity's periods of validity. Since release 0.7.0 the tables *public* and *main* are such tables. They hold one row per version of an entity, read the way the FIRDS history and the GLEIF history are read: a version holds from `valid_from` to `valid_to`, both inclusive, `valid_to` is empty while the version is in force, and `latest_record` marks the newest version of each entity, one that has ended included. A version begins whenever anything the table states about the entity changes, which a digest of those fields, `record_hash`, tells; the reference date of the GLEIF data is kept with a version but not digested, so a newer golden copy that changed nothing about an entity begins no version of it.
+
+The registers say nothing about when they changed, so a history is fed as the GLEIF history is fed by full copies: each build is the complete state of one day, and it is set against the latest version of every entity. An entity the history does not know begins a version on the day; one that states something else has its open version closed on the day before and begins a new one; one the build no longer holds has its version closed on the day before and keeps it as its latest record, since that is the last state known and it ended; one that comes back after it ended begins a new version. A version therefore begins on the day of the build that first held it, which is as precise as the builds are frequent: a register that changed on a Tuesday and was downloaded on the Friday is a version of the Friday. A day is applied in one Delta commit that names the day, and applying the last day a second time -- a proprietary list corrected in the afternoon -- first takes back what the day did and then applies the new build. A day before the last one applied is refused, since it would rewrite what came after it.
+
+`rebuild_entitymasterdata_history` builds the public history from every snapshot the Bronze layer holds, a day for each reference date of a snapshot of any register, each combined by `entities_as_of`, so the history of the public registers reaches back as far as their snapshots do. The history of *main* cannot be rebuilt in the same way, since the proprietary list keeps no past of its own, and begins with its first build; an entity of the list without an LEI is known to it by the list's first internal identifier. `entities_on` reads what a history held on a day, which is what a report joins its counterparties to where they should be described as of its own date.
+
+[^entitymasterdata-1]: More recently, also see @Pezzini.2024.
+
+[^entitymasterdata-2]: The target folders are listed in the module's README file.
+
+[^entitymasterdata-3]: One approach to achieve this is to build on the public data set and enrich it with internal information before saving in the Bronze layer from where it is combined with the public data again. Although this leads to computational redundancies, it ensures that the *fincommons* code base can be used within any organisation to produce the best internationally harmonised entity master data set

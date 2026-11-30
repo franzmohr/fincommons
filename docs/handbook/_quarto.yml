@@ -1,0 +1,49 @@
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "fincommons"
+  subtitle: "Shared infrastructure for financial data work — Handbook"
+  author: "Franz X. Mohr (Ed.)"
+  date: today
+  date-format: long
+  chapters:
+    - index.qmd
+    - part: "General aspects"
+      chapters:
+        - introduction.qmd
+        - foundations.qmd
+        - infrastructure.qmd
+    - part: part-pipelines.qmd
+      chapters:
+        - exchangerate.qmd
+        - entitymasterdata.qmd
+        - gleif.qmd
+        - firds.qmd
+        - sts.qmd
+        - marketpricedata.qmd
+        - famafrenchdata.qmd
+        - esef.qmd
+        - sec.qmd
+        - edinet.qmd
+        - financialreport.qmd
+        - references.qmd
+
+bibliography: fincommons.bib
+lang: en-GB
+
+crossref:
+  chapters: true
+
+format:
+  html:
+    theme: cosmo
+    default-image-extension: svg
+    number-depth: 3
+  pdf:
+    documentclass: scrreprt
+    papersize: a4
+    geometry: margin=2.4cm
+    default-image-extension: pdf
+    number-depth: 3
