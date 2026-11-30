@@ -298,8 +298,11 @@ def describe_instrument(identifier, config_path=None):
         return InstrumentDescription(
             ident, f"LBMA {metal} price", "precious metal benchmark", "LBMA",
             f"LBMA {metal.title()} Price", "US dollars per troy ounce", "USD",
-            "daily, London business days", "update_bronze_lbma",
-            ["A benchmark set by auction, not a traded close."])
+            "daily, London business days", "update_silver_internal",
+            ["A benchmark set by auction, not a traded close.",
+             "The LBMA has served its prices only under an IBA licence since "
+             "autumn 2026, so they reach the table through the internal file "
+             "(from a data vendor) rather than through update_bronze_lbma."])
     if ident.startswith("CO-"):
         row = _yahoo_row(load_list_of_yahoo_commodities(), "INSTRID", ident)
         if row is not None:
