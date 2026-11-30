@@ -128,3 +128,55 @@ def test_a_row_can_ask_for_more_history_than_the_default():
     # Never before the lake's own first date.
     assert bronze_yahoo.new_ticker_starts(table, "2015-01-01", "2026-09-01")["VNM.VN"] \
         == "2015-01-01"
+
+
+
+def test_a_dividend_is_kept_in_the_shares_the_close_is_in(spark, data_lake, monkeypatch):
+    """Yahoo divides a dividend paid before a split by its ratio, as it does
+    the closes; the split is undone, and a day without a dividend has no row."""
+    days = pd.bdate_range("2024-06-03", "2024-06-07")
+    tickers = ["AAA.VI"]
+    frame = pd.DataFrame(index=days, columns=pd.MultiIndex.from_product(
+        [["Close", "Dividends", "Stock Splits"], tickers]), dtype=float)
+    frame[("Close", "AAA.VI")] = 10.0
+    frame[("Dividends", "AAA.VI")] = [0.0, 0.5, 0.0, 0.0, 0.0]
+    frame[("Stock Splits", "AAA.VI")] = [0.0, 0.0, 0.0, 2.0, 0.0]
+
+    paid = bronze_yahoo.paid_dividends(frame)
+
+    assert paid["AAA.VI"].dropna().to_dict() == {pd.Timestamp("2024-06-04"): 1.0}
+
+
+def test_the_dividends_reach_the_price_table_under_their_own_prefix(spark, data_lake, monkeypatch):
+    class Paying(FakeYahoo):
+        def download(self, tickers, start, end, auto_adjust, actions, progress):
+            days = pd.bdate_range(start, end, inclusive="left")
+            closes = pd.DataFrame(10.0, index=days, columns=pd.MultiIndex.from_product([["Close"], tickers]))
+            dividends = pd.DataFrame(0.0, index=days, columns=pd.MultiIndex.from_product([["Dividends"], tickers]))
+            dividends.iloc[-2] = 0.75
+            return pd.concat([closes, dividends], axis=1)
+
+    monkeypatch.setattr(bronze_yahoo, "_yfinance", lambda: Paying())
+    monkeypatch.setattr(bronze_yahoo, "YAHOO_BATCH_PAUSE", 0)
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return date(2024, 6, 10)
+    monkeypatch.setattr(bronze_yahoo, "date", Today)
+    bronze_yahoo.download_yahoo_prices(
+        spark, mapping(("AT0000743059", "OMV.VI")), "ISIN",
+        mp.path_bronze_yahoo_marketpricedata(data_lake), "2024-06-01",
+        dividends_path=mp.path_bronze_yahoo_dividends(data_lake))
+
+    mp.update_silver_yahoo_dividends(spark, data_lake)
+
+    table = mp.connect_to_marketpricedata(spark, data_lake).toPandas()
+    assert table.instr_id.tolist() == ["DIV-AT0000743059"]
+    assert table.value.tolist() == [0.75]
+
+
+def test_a_dividend_identifier_is_described_as_one():
+    described = mp.describe_instrument("DIV-AT0000743059")
+    assert described.kind == "cash dividend"
+    assert described.currency == "EUR"

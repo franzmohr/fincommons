@@ -8,6 +8,13 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Added
 
+- `marketpricedata`: the cash dividends of the listed instruments. The Yahoo
+  Finance answer that carries the closes carries them too; they are kept in
+  their own Bronze layer (`bronze/yahoo_dividends`), adjusted for splits as
+  the closes are, and merged as `DIV-<ISIN>` on their ex-date, the cash
+  dividend per share. `paid_dividends`, `update_silver_yahoo_dividends` and
+  `path_bronze_yahoo_dividends` are new, and `download_yahoo_prices` takes
+  `dividends_path`.
 - `marketpricedata.curves`: PLN, CZK and HUF have curves. Their swaps
   reference WIBOR, PRIBOR and BUBOR and their overnight indexed swap
   markets are thin, so each gets an interbank curve: the fixings of the

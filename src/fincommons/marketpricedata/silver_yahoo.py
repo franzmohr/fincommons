@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 #: leaves by half and comes back the next day is not one of those.
 YAHOO_FX_ISOLATED_FACTOR = 1.5
 
+#: The prefix a cash dividend is given in the price table, followed by the
+#: ISIN of the instrument that paid it: ``DIV-AT0000743059``.
+DIVIDEND_PREFIX = "DIV-"
+
 
 def deliveries_to_merge(spark, parquet_path, config_path, source, full=False):
     """The Bronze rows of a Yahoo source that have not been merged yet.
@@ -150,6 +154,50 @@ def update_silver_yahoo(spark, config_path, full=False):
 
     standard_upsert(spark, config_path, bronze)
     write_watermark(config_path, "YAHOO", watermark)
+
+
+def update_silver_yahoo_dividends(spark, config_path, full=False):
+    """Import the cash dividends of the listed instruments into the Silver layer.
+
+    A dividend reaches the table as ``DIV-<ISIN>``, dated on its ex-date and
+    valued at the cash dividend per share, in the currency the instrument's
+    close is in. A day without a dividend has no row, so a trailing yield is
+    the sum of the rows of a period divided by a close.
+
+    Only the downloads that have not been merged yet are read; see
+    :func:`deliveries_to_merge`.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An active Spark session.
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    full: bool
+        Merge every download again rather than only the new ones.
+    """
+    bronze, watermark = deliveries_to_merge(
+        spark, path_bronze_yahoo_dividends(config_path), config_path,
+        "YAHOO-DIVIDENDS", full)
+
+    if bronze is None:
+        logger.info(
+            "Nothing new in the Bronze layer to merge",
+            extra=context(module="marketpricedata", layer="silver",
+                          source="YAHOO-DIVIDENDS"))
+        return
+
+    downloads = Window.partitionBy("isin", "ref_date") \
+                      .orderBy(func.col("last_date").desc())
+
+    bronze = bronze \
+        .withColumn("DELIVERY", func.row_number().over(downloads)) \
+        .filter(func.col("DELIVERY") == 1) \
+        .withColumn("instr_id", func.concat(func.lit(DIVIDEND_PREFIX), func.col("isin"))) \
+        .select("ref_date", "instr_id", "value")
+
+    standard_upsert(spark, config_path, bronze)
+    write_watermark(config_path, "YAHOO-DIVIDENDS", watermark)
 
 
 def isolated_prints(frame, factor=YAHOO_FX_ISOLATED_FACTOR):

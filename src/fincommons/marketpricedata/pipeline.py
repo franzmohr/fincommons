@@ -367,6 +367,7 @@ def update_silver_layer(spark, config_path, full=False):
             ("VNDIRECT", update_silver_vndirect, True),
             ("ELECTRICITY", update_silver_electricity, True),
             ("YAHOO", update_silver_yahoo, True),
+            ("YAHOO-DIVIDENDS", update_silver_yahoo_dividends, True),
             ("INTERNAL", update_silver_internal, False),
         )
 

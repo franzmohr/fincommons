@@ -210,7 +210,41 @@ def traded_closes(answer):
     return closes
 
 
-def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date):
+def paid_dividends(answer):
+    """The cash dividends an answer of ``yfinance.download`` carries.
+
+    The answer asked for with ``actions=True`` carries a column ``Dividends``
+    beside the closes, the cash dividend per share on its ex-date and zero on
+    every other day. Yahoo adjusts the dividends for splits as it adjusts the
+    closes, dividing a dividend paid before a split by its ratio, and the
+    adjustment is undone in the same way as in :func:`traded_closes`, so that
+    a dividend and the close of its day are in the same shares.
+
+    Returns a frame with one column per ticker, indexed by date, holding the
+    dividends paid and nothing on the days without one.
+    """
+    if answer is None or answer.empty or \
+            "Dividends" not in answer.columns.get_level_values(0):
+        return pd.DataFrame()
+
+    answer = answer.sort_index()
+    dividends = answer["Dividends"]
+
+    if "Stock Splits" in answer.columns.get_level_values(0):
+        splits = answer["Stock Splits"].reindex(columns=dividends.columns) \
+                                       .fillna(0.0)
+        splits = splits.where(splits > 0, 1.0)
+        later = splits.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1.0)
+        dividends = dividends * later
+
+    dividends = dividends.where(dividends > 0)
+    dividends.index.name = "Date"
+    dividends.columns.name = "Ticker"
+    return dividends
+
+
+def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date,
+                          dividends_path=None):
     """Download the closing prices of a set of tickers into a Bronze layer.
 
     The listed instruments and the commodities are downloaded the same way and
@@ -238,6 +272,11 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date):
     min_date: str
         Earliest reference date to be collected, in the format YYYY-MM-DD. It
         only applies to the first run.
+    dividends_path: str
+        Optional. Where the cash dividends the same answer carries are
+        appended, see :func:`paid_dividends`. Only the listed instruments pay
+        them, so only their download passes one. A download without a
+        dividend writes no partition there.
     """
     carry_on = start_date_from_partitions(parquet_path, min_date)
     end_date = str(date.today())
@@ -270,7 +309,7 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date):
             extra=context(module="marketpricedata", layer="bronze",
                           source=os.path.basename(parquet_path.rstrip("/\\"))))
 
-    frames = []
+    frames, paid_frames = [], []
     for number, (first, batch) in enumerate(_batches(wanted)):
         if number:
             time.sleep(YAHOO_BATCH_PAUSE)
@@ -286,6 +325,10 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date):
         closes = traded_closes(answer)
         if not closes.empty:
             frames.append(closes[closes.index < pd.Timestamp(end_date)])
+        if dividends_path is not None:
+            paid = paid_dividends(answer)
+            if not paid.empty:
+                paid_frames.append(paid[paid.index < pd.Timestamp(end_date)])
 
     yahoo_data = pd.concat(
         [pd.melt(c, ignore_index=False).dropna().reset_index() for c in frames],
@@ -320,6 +363,22 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date):
                .withColumn("REFDT", to_date("REFDT")), "LASTDT") \
         .write.partitionBy("LASTDT").mode("append") \
         .parquet(parquet_path)
+
+    # Written after the closes, so that a failure in between leaves the
+    # dividends of a delivery missing rather than the closes; the next run
+    # asks for the revisited days again, and their dividends with them.
+    if paid_frames:
+        paid = pd.concat(
+            [pd.melt(p, ignore_index=False).dropna().reset_index() for p in paid_frames],
+            ignore_index=True).rename(columns={"Date": "REFDT", "Ticker": "yahoo",
+                                               "value": "VALUE"})
+        if not paid.empty:
+            paid = paid.merge(mapping, on = "yahoo", how = "left")[
+                ["REFDT", identifier, "VALUE"]]
+            paid.loc[:, "LASTDT"] = end_date
+            spark.createDataFrame(paid).withColumn("REFDT", to_date("REFDT")) \
+                .write.partitionBy("LASTDT").mode("append") \
+                .parquet(dividends_path)
 
 
 def new_ticker_starts(mapping, min_date, start_date):
@@ -415,7 +474,8 @@ def update_bronze_yahoo(spark, config_path, min_date=YAHOO_FIRST_DATE):
                           load_list_of_yahoo_tickers().rename(columns={"isin": "ISIN"}),
                           "ISIN",
                           path_bronze_yahoo_marketpricedata(config_path),
-                          min_date)
+                          min_date,
+                          dividends_path=path_bronze_yahoo_dividends(config_path))
 
 
 def update_bronze_yahoo_commodities(spark, config_path, min_date=YAHOO_FIRST_DATE):
