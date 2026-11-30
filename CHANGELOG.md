@@ -16,6 +16,15 @@ release may change the public API, which `tests/test_public_api.py` lists.
   curves read them, so payments in CHF, JPY, SEK, NOK and CAD are
   discounted where they used to get no discount factor.
 
+### Changed
+
+- `marketpricedata`: the LBMA source is no longer part of
+  `update_bronze_layer` and `update_silver_layer`. The LBMA serves its gold
+  and silver prices only under an IBA licence since autumn 2026 and its
+  feed answers 403, so every run set it aside. `CO-GOLD` and `CO-SILVER`
+  now come through the proprietary file; `update_bronze_lbma` and
+  `update_silver_lbma` remain and can be called on their own.
+
 ## 0.7.0
 
 The entity master data keeps a history: `public` and `main` hold one row per

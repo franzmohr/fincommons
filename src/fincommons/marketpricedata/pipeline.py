@@ -38,7 +38,6 @@ from .bronze_dse import *
 from .bronze_vndirect import *
 from .bronze_ecb import *
 from .bronze_electricity import *
-from .bronze_lbma import *
 from .bronze_nyfed import *
 from .bronze_yahoo import *
 from .common import *
@@ -48,7 +47,6 @@ from .silver_dse import *
 from .silver_vndirect import *
 from .silver_ecb import *
 from .silver_electricity import *
-from .silver_lbma import *
 from .silver_exchangerate import *
 from .silver_nyfed import *
 from .silver_internal import *
@@ -149,7 +147,6 @@ def update_bronze_layer(spark, config_path):
             ("ECB", update_bronze_ecb),
             ("NYFED", update_bronze_nyfed),
             ("ELECTRICITY", update_bronze_electricity),
-            ("LBMA", update_bronze_lbma),
             ("BOE", update_bronze_boe),
             ("SNB", update_bronze_snb),
             ("BOJ", update_bronze_boj),
@@ -238,9 +235,9 @@ def update_marketpricedata(spark, config_path, min_date=YAHOO_FIRST_DATE,
     it leaves a ticker it cannot answer for out of a download rather than
     failing it.
 
-    The ECB, the New York Fed, the Bank of England and the LBMA are collected
-    in full every run, and that is deliberate rather than unfinished. Each of
-    them publishes its whole series as one file and offers no way to ask for
+    The ECB, the New York Fed, the Bank of England and the other central banks
+    are collected in full every run, and that is deliberate rather than
+    unfinished. Each of them publishes its whole series as one file and offers no way to ask for
     part of it, and a file is also how a *revision* to an older value arrives:
     SOFR carries a revision marker, and a download that only ever asked for
     days after the last one held would never see a value corrected behind it.
@@ -361,7 +358,6 @@ def update_silver_layer(spark, config_path, full=False):
             ("RIKSBANK", update_silver_riksbank, False),
             ("NORGESBANK", update_silver_norgesbank, False),
             ("BOC", update_silver_boc, False),
-            ("LBMA", update_silver_lbma, False),
             ("YAHOO-COMMODITIES", update_silver_yahoo_commodities, True),
             ("YAHOO-VOLATILITY", update_silver_yahoo_volatility, True),
             ("YAHOO-INDICES", update_silver_yahoo_indices, True),

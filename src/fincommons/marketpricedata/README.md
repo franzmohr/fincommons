@@ -6,7 +6,7 @@ A supervisory data set records an amount, a notional or a price in the terms tha
 
 **At a glance**
 
-* **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the LBMA (London Bullion Market Association), Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own.
+* **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how the LBMA (London Bullion Market Association) gold and silver benchmarks arrive now that the association licenses them.
 * **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat.
 * **Tables written:** the combined Silver table `marketpricedata` (columns `ref_date`, `instr_id`, `value`; one row per instrument and reference date) and `dse_corporate_actions` (one row per corporate action of a Dhaka share). The Silver layer holds the cleaned tables that analyses read; the Bronze layer holds each publisher's downloads, unchanged.
 * **Needs:** network access (no credentials), Spark with **Delta** (the `local` extra off-cluster), and the `yfinance` package for the Yahoo Finance sources (the `marketprice` extra).
@@ -107,7 +107,7 @@ The instrument identifier is not a single code system but a convention per sourc
 | Norges Bank, NOWA | a name for the overnight rate | `ON-NOWA` |
 | Bank of Canada, CORRA | a name for the overnight rate | `ON-CORRA` |
 | `exchangerate` | the currency pair as `BASE/QUOTE` | `EUR/USD` |
-| LBMA | a name for the metal | `CO-GOLD`, `CO-SILVER` |
+| LBMA, through the internal file | a name for the metal | `CO-GOLD`, `CO-SILVER` |
 | Yahoo Finance, commodities | a name for the commodity | `CO-BRENT`, `CO-WTI`, `CO-NATGAS`, `CO-COPPER` |
 | Yahoo Finance, instruments | the ISIN of the instrument | `IE00B4L5Y983` |
 | Yahoo Finance, exchange rates the ECB does not fix | the currency pair as `BASE/QUOTE` | `EUR/BDT`, `EUR/VND` |
@@ -244,8 +244,8 @@ discounted = curves.add_discount_factor(payments, segments, "currency", "years",
 When a single source needs to be collected, inspected or collected again on its own, call its Bronze and Silver stages:
 
 ```python
-mp.update_bronze_lbma(spark, config_path)
-mp.update_silver_lbma(spark, config_path)
+mp.update_bronze_boe(spark, config_path)
+mp.update_silver_boe(spark, config_path)
 ```
 
 Every publisher has such a pair; they are listed under [Reference](#public-functions). A source collected for a date range takes `min_date`, for instance `mp.update_bronze_yahoo(spark, config_path, min_date = "2024-01-01")`; an incremental Silver stage takes `full=True` to merge its whole Bronze layer again.
@@ -280,7 +280,7 @@ mp.update_marketpricedata(spark, config_path)
 
 It runs three stages in order:
 
-1. `update_bronze_layer` -- collects the ECB, the New York Fed, electricity, the LBMA, the Bank of England, the DSE and VNDirect into the Bronze layer;
+1. `update_bronze_layer` -- collects the ECB, the New York Fed, electricity, the Bank of England, the five other central banks, the DSE and VNDirect into the Bronze layer;
 2. `update_bronze_yahoo_layer` -- collects the five Yahoo Finance sources: instruments, commodities, volatility indices, stock indices and exchange rates;
 3. `update_silver_layer` -- folds the whole Bronze layer into the Silver table, in one merge.
 
@@ -380,13 +380,13 @@ Yahoo's fortnight is there for a different reason from electricity's week:
 * **Yahoo does not fail a download it cannot answer in full.** When it rate limits, it leaves the tickers it refused out and returns the rest. A run that carried on exactly where the last one stopped would never go back for them, so one bad morning would leave a permanent gap in those series. Asking for the last fortnight again closes the gap on the next run that succeeds. A ticker that comes back with nothing over a fortnight is named in a warning, and a download with nothing for any ticker is raised, not written.
 * **An electricity day can be republished.** "New" cannot mean "after the last date held" alone: a run that began the morning after the last date would never see the correction. Within the week the service is what the table says, so a day it revises is revised here and a day it withdraws is withdrawn here. Outside it, a day already collected is never touched.
 
-**Collected in full, every run: the ECB, the New York Fed, the Bank of England and the LBMA.** That is deliberate rather than unfinished:
+**Collected in full, every run: the ECB, the New York Fed, the Bank of England and the other central banks.** That is deliberate rather than unfinished:
 
 * Each publishes its whole series as one file and offers no way to ask for part of it.
 * That file is also how a **revision to an older value** arrives: SOFR carries a revision marker, and a download that only ever asked for days after the last one held would never see a figure corrected behind it.
 * Because the Silver stage merges rather than appends, collecting the file again replaces the rows it has seen before, so the whole download is what keeps the table *current* rather than merely longer.
 
-They are not all small, and it is worth knowing which is which before reading a run's timings: the ECB `FM` flow is about 94,000 rows and the €STR file 26,000, the two LBMA benchmarks about 15,000 each, SONIA 7,500 and SOFR 2,100.
+They are not all small, and it is worth knowing which is which before reading a run's timings: the ECB `FM` flow is about 94,000 rows and the €STR file 26,000, SONIA 7,500 and SOFR 2,100.
 
 ### The merge is incremental on the same terms
 
@@ -578,6 +578,8 @@ Two things about this source are properties of it rather than choices, and both 
 The series is `IUDSOIA`, the Bank's code for the daily SONIA rate, and the identifier in the Silver table stays `ON-SONA`. An identifier names the rate and not the publisher, so a change of source is not a change of identifier -- and renaming it would leave the rows collected under the old name behind, because the upsert replaces a row but never removes one.
 
 ### Public data from the LBMA
+
+**The LBMA source is no longer part of a run.** In autumn 2026 the association moved its price history into the MyLBMA portal, which needs an approved account and a licence from ICE Benchmark Administration, and the JSON feed below now answers `403 Forbidden`. `update_bronze_layer` and `update_silver_layer` therefore leave it out, and the two benchmarks reach the table under the same identifiers, `CO-GOLD` and `CO-SILVER`, through the [proprietary file](#proprietary-data), filled from a data vendor the lake's owner is licensed for. The functions below are kept for a lake that has access to the feed and can be called on their own.
 
 **Gold and silver are benchmarks that a body sets and publishes**: the London Bullion Market Association sets the LBMA Gold Price and the LBMA Silver Price, and they are taken from the association for the same reason SONIA is taken from the Bank of England.
 

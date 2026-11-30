@@ -58,23 +58,33 @@ def sources(monkeypatch):
 def test_a_stage_counts_the_source_it_set_aside(sources, caplog):
     """The failure is recorded with its traceback, the sources after it still
     run, and the stage ends with a warning that counts what it set aside."""
-    sources["failing"].add("update_bronze_lbma")
+    sources["failing"].add("update_bronze_electricity")
 
     with caplog.at_level(logging.INFO, logger="fincommons"):
         outcome = pipeline.update_bronze_layer(None, "paths.yaml")
 
     assert outcome["failed"] == 1
-    assert outcome["failed_sources"] == ["bronze/LBMA"]
+    assert outcome["failed_sources"] == ["bronze/ELECTRICITY"]
     assert "update_bronze_boe" in sources["ran"]
 
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1
-    assert "update_bronze_lbma did not answer" in errors[0].exc_text
-    assert errors[0].ctx["source"] == "LBMA"
+    assert "update_bronze_electricity did not answer" in errors[0].exc_text
+    assert errors[0].ctx["source"] == "ELECTRICITY"
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert warnings[0].ctx["failed"] == 1
+
+
+def test_the_lbma_is_not_part_of_a_run(sources):
+    """The LBMA put its prices behind a licence in autumn 2026, so a run no
+    longer asks for them; gold and silver arrive through the internal file."""
+    pipeline.update_bronze_layer(None, "paths.yaml")
+    pipeline.update_silver_layer(None, "paths.yaml")
+
+    assert not [name for name in sources["ran"] if "lbma" in name]
+    assert "update_silver_internal" in sources["ran"]
 
 
 def test_a_stage_without_a_failure_reports_none(sources, caplog):
