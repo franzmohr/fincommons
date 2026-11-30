@@ -6,6 +6,18 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+## 0.8.0
+
+The market price data discounts payments in five more currencies: the
+overnight rates of the SNB, the Bank of Japan, Sveriges Riksbank, Norges
+Bank and the Bank of Canada are downloaded from the banks and read by the
+curves. The proprietary file can be filled from Bloomberg or Refinitiv
+through workbooks the package ships, which also carry the OIS pillars of
+the curves and the LBMA gold and silver benchmarks; the LBMA source itself
+leaves the pipeline, since the association put its prices behind a
+licence. The quality checks and the FIRDS history release the frames they
+cache. The public API gains functions and changes none.
+
 ### Added
 
 - `marketpricedata`: the overnight rates of five more central banks --
