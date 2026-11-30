@@ -276,8 +276,14 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date,
         Optional. Where the cash dividends the same answer carries are
         appended, see :func:`paid_dividends`. Only the listed instruments pay
         them, so only their download passes one. A download without a
-        dividend writes no partition there.
+        dividend writes no partition there, and a layer without a partition
+        beside closes that hold a history is first filled with the dividends
+        of that history, see :func:`backfill_yahoo_dividends`.
     """
+    if dividends_path is not None:
+        backfill_yahoo_dividends(spark, mapping, identifier, parquet_path,
+                                 dividends_path, min_date)
+
     carry_on = start_date_from_partitions(parquet_path, min_date)
     end_date = str(date.today())
     start_date = revisit_start_date(parquet_path, carry_on, min_date)
@@ -367,18 +373,89 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date,
     # Written after the closes, so that a failure in between leaves the
     # dividends of a delivery missing rather than the closes; the next run
     # asks for the revisited days again, and their dividends with them.
-    if paid_frames:
-        paid = pd.concat(
-            [pd.melt(p, ignore_index=False).dropna().reset_index() for p in paid_frames],
-            ignore_index=True).rename(columns={"Date": "REFDT", "Ticker": "yahoo",
-                                               "value": "VALUE"})
+    _write_dividends(spark, paid_frames, mapping, identifier, end_date,
+                     dividends_path)
+
+
+def _write_dividends(spark, paid_frames, mapping, identifier, last_date,
+                     dividends_path):
+    """Append the dividends of a download to their Bronze layer.
+
+    Nothing is written when the download carried no dividend, so a layer
+    without a partition is one that has never been filled.
+    """
+    if not paid_frames:
+        return
+    paid = pd.concat(
+        [pd.melt(p, ignore_index=False).dropna().reset_index() for p in paid_frames],
+        ignore_index=True).rename(columns={"Date": "REFDT", "Ticker": "yahoo",
+                                           "value": "VALUE"})
+    if paid.empty:
+        return
+    paid = paid.merge(mapping, on = "yahoo", how = "left")[
+        ["REFDT", identifier, "VALUE"]]
+    paid.loc[:, "LASTDT"] = last_date
+    spark.createDataFrame(paid).withColumn("REFDT", to_date("REFDT")) \
+        .write.partitionBy("LASTDT").mode("append") \
+        .parquet(dividends_path)
+
+
+def _has_partitions(path):
+    return os.path.isdir(path) and any("LASTDT" in k for k in os.listdir(path))
+
+
+def backfill_yahoo_dividends(spark, mapping, identifier, parquet_path,
+                             dividends_path, min_date):
+    """Fill an empty Bronze layer of dividends with the history of the closes.
+
+    The dividends arrive in the same answer as the closes, but the closes
+    carry on from their own partitions and ask only for the last
+    :data:`YAHOO_REVISIT_DAYS` days again. A dividend layer added beside a
+    layer of closes that already holds a history -- as it was, when the
+    dividends were first collected -- would therefore only ever receive the
+    dividends from that day on, and a trailing yield would stay short of a
+    year for a year. Where the dividend layer holds no partition and the
+    closes do, the tickers are asked once for the actions from
+    :data:`YAHOO_NEW_TICKER_FIRST_DATE` (never before ``min_date``) up to the
+    day the closes carry on from, and only the dividends are kept.
+
+    Nothing is written when either layer is in the state this does not
+    apply to: an empty layer of closes is filled with its whole history, and
+    its dividends with it, by the download itself; a dividend layer with a
+    partition has been filled already. A backfill without a dividend
+    writes nothing, and the next run asks again.
+    """
+    if _has_partitions(dividends_path) or not _has_partitions(parquet_path):
+        return
+
+    end_date = start_date_from_partitions(parquet_path, min_date)
+    start_date = max(YAHOO_NEW_TICKER_FIRST_DATE, min_date)
+    if start_date >= end_date:
+        return
+    tickers = sorted(set(mapping["yahoo"]))
+    logger.info(
+        "The dividend layer is empty and is filled with the history of the closes",
+        extra=context(module="marketpricedata", layer="bronze",
+                      source=os.path.basename(dividends_path.rstrip("/\\")),
+                      start=start_date, end=end_date, tickers=len(tickers)))
+
+    paid_frames = []
+    for number, (first, batch) in enumerate(_batches([(t, start_date) for t in tickers])):
+        if number:
+            time.sleep(YAHOO_BATCH_PAUSE)
+        # The query runs to the day the closes carry on from, so the days after
+        # it are left to the regular download; the split adjustment of a
+        # dividend is undone with the splits within this answer, which are the
+        # ones Yahoo divided it by.
+        answer = _yfinance().download(
+            batch, start = first, end = end_date,
+            auto_adjust = False, actions = True, progress = False)
+        paid = paid_dividends(answer)
         if not paid.empty:
-            paid = paid.merge(mapping, on = "yahoo", how = "left")[
-                ["REFDT", identifier, "VALUE"]]
-            paid.loc[:, "LASTDT"] = end_date
-            spark.createDataFrame(paid).withColumn("REFDT", to_date("REFDT")) \
-                .write.partitionBy("LASTDT").mode("append") \
-                .parquet(dividends_path)
+            paid_frames.append(paid)
+
+    _write_dividends(spark, paid_frames, mapping, identifier, end_date,
+                     dividends_path)
 
 
 def new_ticker_starts(mapping, min_date, start_date):
