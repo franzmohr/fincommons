@@ -1,0 +1,60 @@
+%% Source of figures/framework-overview.pdf and .svg. Build with
+%%   pdflatex framework-overview.tex                        (the PDF)
+%%   latex framework-overview-dvi.tex && dvisvgm --no-fonts --exact-bbox framework-overview-dvi.dvi -o framework-overview.svg
+%% where framework-overview-dvi.tex is this file preceded by
+%%   \def\pgfsysdriver{pgfsys-dvisvgm.def}
+\documentclass[tikz, border=4pt]{standalone}
+\usepackage[T1]{fontenc}
+\renewcommand{\familydefault}{\sfdefault}
+\usetikzlibrary{arrows.meta, positioning}
+\begin{document}
+\begin{tikzpicture}[
+		x=1cm, y=1cm, font=\small,
+		group/.style={draw, dashed, gray},
+		grouplabel/.style={anchor=north west, inner sep=4pt},
+		box/.style={draw, align=center, inner sep=2pt},
+		flow/.style={-{Stealth}, densely dotted},
+		serves/.style={-{Triangle[open, length=7pt, width=7pt]}, densely dotted},
+		link/.style={thick}]
+		% Groups
+		\draw[group] (0, 5.4) rectangle (8.6, 7.2);
+		\node[grouplabel] at (0, 7.2) {Data sources};
+		\draw[group] (9.4, 2.6) rectangle (15.2, 7.2);
+		\node[grouplabel] at (9.4, 7.2) {Existing infrastructure};
+		\draw[group] (0, 0) rectangle (8.6, 5.0);
+		\node[grouplabel] at (0, 5.0) {\emph{fincommons}};
+		% Data sources
+		\node[box, minimum width=2.2cm, minimum height=0.9cm] (public) at (1.4, 6.2) {Public data};
+		\node[box, minimum width=2.2cm, minimum height=0.9cm] (commercial) at (4.3, 6.2) {Commercial\\data};
+		\node[box, minimum width=2.2cm, minimum height=0.9cm] (regulatory) at (7.2, 6.2) {Regulatory\\data};
+		% Existing infrastructure
+		\node[box, minimum width=5.2cm, minimum height=2.0cm] (infra) at (12.3, 5.6) {Data infrastructure};
+		\node[box, minimum width=2.3cm, minimum height=0.9cm] (dashboards) at (11.0, 3.4) {Dashboards};
+		\node[box, minimum width=2.3cm, minimum height=0.9cm] (reports-ext) at (13.6, 3.4) {Reports};
+		% fincommons
+		\node[box, minimum width=1.6cm, minimum height=3.8cm] (landing) at (1.4, 2.3) {Landing\\zone};
+		\node[box, minimum width=1.6cm, minimum height=3.8cm] (bronze) at (3.5, 2.3) {Bronze\\layer};
+		\node[box, minimum width=1.6cm, minimum height=3.8cm] (silver) at (5.6, 2.3) {Silver\\layer};
+		\node[box, minimum width=1.6cm, minimum height=1.4cm] (gold) at (7.6, 3.5) {Gold\\layer};
+		\node[box, minimum width=1.6cm, minimum height=1.0cm] (reports-fc) at (7.6, 1.0) {Reports};
+		% Analytics
+		\node[box, rounded corners=6pt, fill=gray!15, minimum width=5.8cm, minimum height=1.0cm] (analytics) at (12.3, 1.0) {Analytics};
+		% Data flows
+		\draw[flow] ([xshift=0.72cm]public.south) -- ([xshift=0.72cm]landing.north);
+		\draw[flow] (8.6, 6.2) -- (infra.west |- 0, 6.2);
+		\draw[link] (landing) -- (bronze);
+		\draw[link] (bronze) -- (silver);
+		\draw[link] (silver.east |- gold.west) -- (gold.west);
+		\draw[link] (silver.north) |- (infra.west |- 0, 5.3);
+		\draw[link] (gold.north) |- (infra.west |- 0, 4.85);
+		\draw[flow] (gold.east) -- (dashboards.west |- gold.east);
+		\draw[flow] (gold.south) -- (reports-fc.north);
+		\draw[flow] (silver.east |- reports-fc.west) -- (reports-fc.west);
+		\draw[flow] (infra.south -| dashboards.north) -- (dashboards.north);
+		\draw[flow] (infra.south -| reports-ext.north) -- (reports-ext.north);
+		% What serves the analytics
+		\draw[serves] (dashboards.south) -- (dashboards.south |- analytics.north);
+		\draw[serves] (reports-ext.south) -- (reports-ext.south |- analytics.north);
+		\draw[serves] (reports-fc.east) -- (analytics.west);
+	\end{tikzpicture}
+\end{document}

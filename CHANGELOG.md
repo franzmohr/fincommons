@@ -67,6 +67,14 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- The handbook is a Quarto book (#9). Its chapters are `.qmd` files in
+  `docs/handbook`, rendered with `quarto render` to HTML and PDF, and the
+  LaTeX sources are gone; the two TikZ diagrams keep their source as
+  standalone `.tex` files in `docs/handbook/figures`. The Handbook workflow
+  renders the book with Quarto, attaches the HTML and the PDF to the run, and
+  fails when the render reports a warning, which is how Quarto reports an
+  unresolved cross-reference or citation.
+
 - `entitymasterdata`: `connect_to_entitymasterdata` opens `compact` unless a
   table is named, so a reader of the default table gets the one row per
   entity it got before; `"main"` and `"public"` open the histories. The

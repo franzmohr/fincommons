@@ -1,6 +1,8 @@
 # Builds the handbook whenever it changes, so that a change to it can be
-# reviewed as it will read: the PDF is attached to the run as an artifact.
-# A document that does not compile fails the check.
+# reviewed as it will read: the book is rendered with Quarto to HTML and PDF,
+# and both are attached to the run as an artifact. A book that does not
+# render fails the check, and so does one that renders with a warning -- an
+# unresolved cross-reference or citation is reported by Quarto only as one.
 
 name: Handbook
 
@@ -29,13 +31,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # latexmk runs biber for the bibliography as often as it is needed.
-      - uses: xu-cheng/latex-action@v4
+      # The version the book was last rendered with locally; TinyTeX is the
+      # LaTeX distribution Quarto installs the packages of the PDF into.
+      - uses: quarto-dev/quarto-actions/setup@v2
         with:
-          root_file: fincommons.tex
-          working_directory: docs/handbook
-          latexmk_use_lualatex: false
+          version: 1.11.9
+          tinytex: true
+      - name: Render HTML and PDF
+        working-directory: docs/handbook
+        run: |
+          set -o pipefail
+          quarto render 2>&1 | tee render.log
+          if grep -E 'WARN|\[WARNING\]' render.log; then
+            echo "::error::The handbook renders with warnings."
+            exit 1
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: handbook
-          path: docs/handbook/fincommons.pdf
+          path: docs/handbook/_book

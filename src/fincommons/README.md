@@ -49,7 +49,7 @@ The examples below that need no Spark were run as shown; those that take
 `spark` assume a session and a `paths.yaml` in the working directory.
 
 The design behind these modules is in the handbook
-([`docs/handbook/fincommons.tex`](../../docs/handbook/fincommons.tex)):
+([`docs/handbook/foundations.qmd`](../../docs/handbook/foundations.qmd)):
 the sections *Data architecture*, *Data contracts and the semantic layer*,
 *Physical layout of a table*, *Naming conventions* and *Logging*.
 

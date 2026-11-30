@@ -1,0 +1,3 @@
+# Data pipelines on public data
+
+This part documents the pipelines that build the data lake from public sources, one chapter per data set. Each chapter describes the stages of its pipeline -- landing zone, Bronze, Silver and, where there is one, Gold -- the decisions taken in building it, and the guarantees a user may rely on.

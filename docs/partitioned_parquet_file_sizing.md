@@ -135,6 +135,6 @@ is one of them.
 ## Documentation
 
 The handbook's section *Physical layout of a table*
-(`fincommons.tex`, `sec:intro-data-layout`) explains why the framework's
+(`foundations.qmd`, `sec-intro-data-layout`) explains why the framework's
 plain Parquet tables need their own remedy and why the rebalance hint is
 chosen over `coalesce` and `repartition`.
