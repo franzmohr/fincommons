@@ -61,7 +61,7 @@ PUBLIC_API = {
         "load_list_of_yahoo_commodities",
     ],
     "fincommons.marketpricedata.curves": [
-        "OVERNIGHT_INSTRUMENT", "add_discount_factor", "build_curves",
+        "OVERNIGHT_INSTRUMENT", "INTERBANK_INDEX", "short_rate_instrument", "add_discount_factor", "build_curves",
         "build_segments", "discount_of", "parallel_shift", "read_pillars",
         "segment_frame", "tenor_in_years",
     ],

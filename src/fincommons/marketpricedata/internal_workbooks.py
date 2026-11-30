@@ -4,7 +4,7 @@ The proprietary file of :mod:`~fincommons.marketpricedata.silver_internal` is
 filled from a market data terminal the lake's owner is licensed for. The
 package ships one Excel workbook per vendor that asks the terminal for every
 series the internal file is meant to carry -- term and interbank rates, OIS
-quotes for the curves, the LBMA precious metal benchmarks -- and reads the
+quotes for the curves, interbank swap rates for the curves of PLN, CZK and HUF, the LBMA precious metal benchmarks -- and reads the
 refreshed workbook back into the file's three columns.
 
 Both workbooks are built from one code list, ``marketpricedata_internal_codes.csv``
@@ -21,7 +21,7 @@ Workbook                  Refreshed with
 ========================  ================================================
 
 Each workbook has one sheet per group of series (``rates``, ``ois``,
-``metals``) and a sheet ``Codes`` listing what is asked for and how sure the
+``irs``, ``metals``) and a sheet ``Codes`` listing what is asked for and how sure the
 code is. Not every code could be checked against the vendors' own reference:
 the column ``bloomberg_status`` or ``refinitiv_status`` says which. A wrong
 code returns an error in the terminal and is skipped when the workbook is read.
@@ -76,6 +76,7 @@ INTERNAL_WORKBOOKS = {
 INTERNAL_SHEETS = {
     "rates": dt.date(1999, 1, 1),
     "ois": dt.date(1999, 1, 1),
+    "irs": dt.date(1999, 1, 1),
     "metals": dt.date(1968, 4, 1),
 }
 

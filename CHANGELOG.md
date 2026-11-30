@@ -6,6 +6,17 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Added
+
+- `marketpricedata.curves`: PLN, CZK and HUF have curves. Their swaps
+  reference WIBOR, PRIBOR and BUBOR and their overnight indexed swap
+  markets are thin, so each gets an interbank curve: the fixings of the
+  interbank rate up to a year (`IBOR-<currency><tenor>`) and the swap rates
+  against it beyond (`IRS-<index>-<tenor>`). `INTERBANK_INDEX` names the
+  three, and `short_rate_instrument` gives the shortest rate of any curve.
+- The vendor workbooks have a sheet `irs` asking for those swap rates,
+  2 to 10 years, and the Refinitiv workbook asks for RICs it lacked.
+
 ## 0.8.0
 
 The market price data discounts payments in five more currencies: the

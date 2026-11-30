@@ -17,6 +17,10 @@ its Silver table. Two kinds of identifier are read:
 * overnight indexed swap quotes for the longer maturities, under identifiers of
   the form ``OIS-<index>-<tenor>``, for instance ``OIS-ESTR-1Y``.
 
+PLN, CZK and HUF have no overnight rate among these, and their curves are
+interbank curves instead, read from the fixings of the interbank rate and the
+swap rates against it; see :data:`INTERBANK_INDEX`.
+
 The overnight rate is the closest observable approximation to a risk-free rate,
 and the swaps extend it along the term structure while referencing the same
 rate, so that the curve is internally consistent. No tenor pillar is delivered
@@ -92,6 +96,39 @@ OVERNIGHT_INSTRUMENT = {
     "NOK": "ON-NOWA",
     "CAD": "ON-CORRA",
 }
+
+#: The currencies whose curve is an interbank curve rather than a risk-free
+#: one, with the interbank rate their swaps reference. Their swap markets
+#: trade against WIBOR, PRIBOR and BUBOR, and the overnight indexed swap
+#: market in each is thin, so the curve a swap in them is priced off is the
+#: interbank one: the fixings of the rate from overnight to a year
+#: (``IBOR-<currency><tenor>``, for instance ``IBOR-PLN6M``) at the short end
+#: and the swap rates against it (``IRS-<index>-<tenor>``, for instance
+#: ``IRS-WIBOR-5Y``) beyond. An interbank rate carries the credit risk of the
+#: banks that fix it, so such a curve discounts at more than a risk-free rate;
+#: it is the curve the market prices these swaps off, and a currency that has
+#: an overnight rate in :data:`OVERNIGHT_INSTRUMENT` is never given one.
+INTERBANK_INDEX = {
+    "PLN": "WIBOR",
+    "CZK": "PRIBOR",
+    "HUF": "BUBOR",
+}
+
+
+def short_rate_instrument(currency):
+    """The identifier of the shortest rate of a currency's curve.
+
+    The overnight rate where the currency has one in
+    :data:`OVERNIGHT_INSTRUMENT`, and the overnight interbank fixing where its
+    curve is an interbank curve (:data:`INTERBANK_INDEX`); None otherwise. It
+    is the rate whose daily changes measure how much the curve moves.
+    """
+    if currency in OVERNIGHT_INSTRUMENT:
+        return OVERNIGHT_INSTRUMENT[currency]
+    if currency in INTERBANK_INDEX:
+        return f"IBOR-{currency}ON"
+    return None
+
 
 #: The index each currency's swap pillars reference, which is the same
 #: benchmark as its overnight rate. A pillar is identified as
@@ -300,7 +337,7 @@ def read_pillars(spark, prices, refdt, currencies = None):
         The date the curves are built for, as ``YYYY-MM-DD``.
     currencies: list
         Optional. The currencies to build a curve for. The default is every
-        currency :data:`OVERNIGHT_INSTRUMENT` names.
+        currency :data:`OVERNIGHT_INSTRUMENT` or :data:`INTERBANK_INDEX` names.
 
     Returns
     -------
@@ -309,18 +346,27 @@ def read_pillars(spark, prices, refdt, currencies = None):
         currency no quote was found for is absent rather than empty.
     """
     if currencies is None:
-        currencies = list(OVERNIGHT_INSTRUMENT)
-    currencies = [ccy for ccy in currencies if ccy in OVERNIGHT_INSTRUMENT]
+        currencies = list(OVERNIGHT_INSTRUMENT) + list(INTERBANK_INDEX)
+    currencies = [ccy for ccy in currencies
+                  if ccy in OVERNIGHT_INSTRUMENT or ccy in INTERBANK_INDEX]
 
     wanted = {}
     for currency in currencies:
-        wanted[OVERNIGHT_INSTRUMENT[currency]] = (currency, "ON")
+        if currency in OVERNIGHT_INSTRUMENT:
+            wanted[OVERNIGHT_INSTRUMENT[currency]] = (currency, "ON")
 
     # The pillars beyond the overnight rate are not enumerated, because the
     # set of tenors a publisher delivers is not known here and should not have
     # to be maintained in two places. Whatever arrives under the prefix of a
-    # currency is a pillar of its curve.
-    prefixes = {f"OIS-{SWAP_INDEX[ccy]}-": ccy for ccy in currencies}
+    # currency is a pillar of its curve. An interbank fixing names its tenor
+    # straight after the currency (IBOR-PLN6M), a swap quote after a hyphen.
+    prefixes = {}
+    for ccy in currencies:
+        if ccy in OVERNIGHT_INSTRUMENT:
+            prefixes[f"OIS-{SWAP_INDEX[ccy]}-"] = ccy
+        else:
+            prefixes[f"IBOR-{ccy}"] = ccy
+            prefixes[f"IRS-{INTERBANK_INDEX[ccy]}-"] = ccy
 
     quotes = prices \
         .filter(func.col("ref_date") <= func.lit(refdt)) \
@@ -345,9 +391,9 @@ def read_pillars(spark, prices, refdt, currencies = None):
         if row.instr_id in wanted:
             currency, tenor = wanted[row.instr_id]
         else:
-            currency = next(ccy for prefix, ccy in prefixes.items()
-                            if row.instr_id.startswith(prefix))
-            tenor = row.instr_id.rsplit("-", 1)[1]
+            prefix, currency = next((prefix, ccy) for prefix, ccy in prefixes.items()
+                                    if row.instr_id.startswith(prefix))
+            tenor = row.instr_id[len(prefix):]
 
         try:
             years = tenor_in_years(tenor)
