@@ -8,8 +8,16 @@ is the danger it carries: a series that is overwritten whole is lost whole when
 what is written over it is not the series. It is therefore written once, here,
 together with the check that stands between an answer and the history it would
 replace.
+
+The central banks whose overnight rates are added beside them -- the SNB, the
+Bank of Japan, Sveriges Riksbank, Norges Bank and the Bank of Canada -- each
+have a Bronze module of their own, but differ only in how their answer is
+shaped, so reading it and writing the series over the Bronze layer are shared
+here too: :func:`parse_rate`, :func:`read_answer_text`,
+:func:`read_answer_json` and :func:`write_whole_series`.
 """
 
+import json
 import os
 import tempfile
 from contextlib import contextmanager
@@ -130,3 +138,49 @@ def refuse_empty_answer(frame, source, url):
             f"The answer of {source} to {url} holds no observation. It is not "
             "written over the Bronze layer, which keeps the series it held."
         )
+
+
+def parse_rate(text):
+    """A rate as the publisher wrote it, or None where it wrote none."""
+    if text is None:
+        return None
+    text = str(text).strip().strip('"')
+    return float(text) if text not in ("", "null") else None
+
+
+def read_answer_text(file_path):
+    """The downloaded answer as text, a byte order mark at its start dropped."""
+    with open(file_path, encoding="utf-8-sig") as fd:
+        return fd.read()
+
+
+def read_answer_json(file_path, source, url):
+    """The parsed answer, or a refusal naming the source where it is no JSON."""
+    try:
+        return json.loads(read_answer_text(file_path))
+    except ValueError as err:
+        raise ValueError(
+            f"The answer of {source} to {url} could not be read as the series. "
+            "It is not written over the Bronze layer, which keeps the series "
+            "it held."
+        ) from err
+
+
+def write_whole_series(spark, rows, schema, value_column, source, url, parquet_path):
+    """Write one downloaded series over its Bronze data set.
+
+    The rows carry the date as ``YYYY-MM-DD`` text in the column ``date``. The
+    dates are parsed strictly, so that a date the publisher wrote in another
+    form fails the refusal of :func:`refuse_empty_answer` instead of becoming
+    an empty date, and a row without a rate is dropped.
+    """
+    from pyspark.sql.functions import col, to_date
+
+    answer = spark.createDataFrame(rows, schema) \
+        .withColumn("date", to_date(col("date"), "yyyy-MM-dd")) \
+        .dropna(subset=["date", value_column]) \
+        .orderBy("date")
+
+    refuse_empty_answer(answer, source, url)
+
+    answer.write.mode("overwrite").parquet(parquet_path)

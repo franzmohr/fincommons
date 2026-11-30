@@ -18,6 +18,8 @@ import fincommons.marketpricedata as mp
     ("EUR/VND", "exchange rate", "Yahoo Finance", "VND per EUR", None),
     ("ON-ESTR", "overnight rate", "ECB", "per cent per annum", None),
     ("ON-SOFR", "overnight rate", "Federal Reserve Bank of New York", "per cent per annum", None),
+    ("ON-SARON", "overnight rate", "Swiss National Bank", "per cent per annum", None),
+    ("ON-CORRA", "overnight rate", "Bank of Canada", "per cent per annum", None),
     ("KR-DFR", "policy rate", "ECB Statistical Data Warehouse, FM flow", "per cent per annum", None),
     ("YLD-EA10Y-M", "bond yield", "ECB Statistical Data Warehouse, FM flow", "per cent per annum", None),
     ("EQ-ESTOXX-M", "equity index", "ECB Statistical Data Warehouse, FM flow", "index points", None),
