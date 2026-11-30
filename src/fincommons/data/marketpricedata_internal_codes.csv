@@ -1,0 +1,130 @@
+sheet,instr_id,description,unit,bloomberg,refinitiv,refinitiv_field,last_date,bloomberg_status,refinitiv_status,use
+rates,ON-ESTR,€STR,per cent per annum,ESTRON Index,EUROSTR=,PRIMACT_1,,in use,listed by DNB,no: the ECB publishes it
+rates,ON-SOFR,SOFR,per cent per annum,SOFRRATE Index,,,,in use,,no: the New York Fed publishes it
+rates,IBOR-EUR1M,EURIBOR 1M,per cent per annum,EUR001M Index,EURIBOR1MD=,PRIMACT_1,,in use,RIC by the pattern of EURIBOR3MD=,yes
+rates,IBOR-EUR3M,EURIBOR 3M,per cent per annum,EUR003M Index,EURIBOR3MD=,PRIMACT_1,,in use,RIC in LSEG symbology,yes
+rates,IBOR-EUR6M,EURIBOR 6M,per cent per annum,EUR006M Index,EURIBOR6MD=,PRIMACT_1,,in use,RIC in LSEG symbology,yes
+rates,IBOR-EUR1Y,EURIBOR 1Y,per cent per annum,EUR012M Index,EURIBOR1YD=,PRIMACT_1,,in use,RIC by the pattern of EURIBOR3MD=,yes
+rates,CMP-SARON1M,"SARON compounded in arrears, 1M",per cent per annum,SARO1MC Index,,,,in use,no RIC known,yes
+rates,CMP-SARON3M,"SARON compounded in arrears, 3M",per cent per annum,SARO3MC Index,,,,in use,no RIC known,yes
+rates,CMP-SARON6M,"SARON compounded in arrears, 6M",per cent per annum,SARO6MC Index,,,,in use,no RIC known,yes
+rates,CMP-SARON1Y,"SARON compounded in arrears, 1Y",per cent per annum,SARO12MC Index,,,,in use,no RIC known,yes
+rates,IBOR-USDON,USD LIBOR ON,per cent per annum,US00O/N Index,USDONFSR=,PRIMACT_1,2023-06-30,discontinued,unconfirmed,yes
+rates,IBOR-USD1M,USD LIBOR 1M (synthetic from July 2023),per cent per annum,US0001M Index,USD1MFSR=,PRIMACT_1,2024-09-30,discontinued,unconfirmed,yes
+rates,IBOR-USD3M,USD LIBOR 3M (synthetic from July 2023),per cent per annum,US0003M Index,USD3MFSR=,PRIMACT_1,2024-09-30,discontinued,unconfirmed,yes
+rates,IBOR-USD6M,USD LIBOR 6M (synthetic from July 2023),per cent per annum,US0006M Index,USD6MFSR=,PRIMACT_1,2024-09-30,discontinued,unconfirmed,yes
+rates,IBOR-USD1Y,USD LIBOR 1Y,per cent per annum,US0012M Index,USD1YFSR=,PRIMACT_1,2023-06-30,discontinued,unconfirmed,yes
+rates,CMP-SOFR1M,"SOFR average, 30 days",per cent per annum,SOFR30A Index,,,,in use,no RIC known,yes
+rates,CMP-SOFR3M,"SOFR average, 90 days",per cent per annum,SOFR90A Index,,,,in use,no RIC known,yes
+rates,CMP-SOFR6M,"SOFR average, 180 days",per cent per annum,SOFR180A Index,,,,in use,no RIC known,yes
+rates,IBOR-CZKON,PRIBOR ON,per cent per annum,PRIBOVN Index,PRCZKOND=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-CZK1M,PRIBOR 1M,per cent per annum,PRIB01M Index,PRCZK1MD=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-CZK3M,PRIBOR 3M,per cent per annum,PRIB03M Index,PRCZK3MD=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-CZK6M,PRIBOR 6M,per cent per annum,PRIB06M Index,PRCZK6MD=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-CZK1Y,PRIBOR 1Y,per cent per annum,PRIB01Y Index,PRCZK1YD=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-HUFON,BUBOR ON,per cent per annum,BUBORON Index,BUHUFOND=,PRIMACT_1,,in use,listed by DNB,yes
+rates,IBOR-HUF1M,BUBOR 1M,per cent per annum,BUBOR01M Index,BUHUF1MD=,PRIMACT_1,,in use,RIC by the pattern of BUHUFOND=,yes
+rates,IBOR-HUF3M,BUBOR 3M,per cent per annum,BUBOR03M Index,BUHUF3MD=,PRIMACT_1,,in use,RIC by the pattern of BUHUFOND=,yes
+rates,IBOR-HUF6M,BUBOR 6M,per cent per annum,BUBOR06M Index,BUHUF6MD=,PRIMACT_1,,in use,RIC by the pattern of BUHUFOND=,yes
+rates,IBOR-HUF1Y,BUBOR 1Y,per cent per annum,BUBOR01Y Index,BUHUF1YD=,PRIMACT_1,,in use,RIC by the pattern of BUHUFOND=,yes
+rates,IBOR-PLNON,WIBOR ON,per cent per annum,WIBRON Index,WIPLNOND=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-PLN1M,WIBOR 1M,per cent per annum,WIBR1M Index,WIPLN1MD=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-PLN3M,WIBOR 3M,per cent per annum,WIBR3M Index,WIPLN3MD=,PRIMACT_1,,in use,RIC in an LSEG forum answer,yes
+rates,IBOR-PLN6M,WIBOR 6M,per cent per annum,WIBR6M Index,WIPLN6MD=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-PLN1Y,WIBOR 1Y,per cent per annum,WIBR1Y Index,WIPLN1YD=,PRIMACT_1,,in use,RIC by the pattern of WIPLN3MD=,yes
+rates,IBOR-RUBON,MosPrime ON,per cent per annum,MOSKON Index,,,2023-06-30,discontinued,no RIC known,yes
+rates,IBOR-RUB1M,MosPrime 1M,per cent per annum,MOSKP1 Index,,,2023-06-30,discontinued,no RIC known,yes
+rates,IBOR-RUB3M,MosPrime 3M,per cent per annum,MOSKP3 Index,,,2023-06-30,discontinued,no RIC known,yes
+rates,IBOR-RUB6M,MosPrime 6M,per cent per annum,MOSKP6 Index,,,2023-06-30,discontinued,no RIC known,yes
+ois,OIS-ESTR-1M,€STR OIS 1M,per cent per annum,EESWEA Curncy,EUREST1M=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-3M,€STR OIS 3M,per cent per annum,EESWEC Curncy,EUREST3M=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-6M,€STR OIS 6M,per cent per annum,EESWEF Curncy,EUREST6M=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-9M,€STR OIS 9M,per cent per annum,EESWEI Curncy,EUREST9M=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-1Y,€STR OIS 1Y,per cent per annum,EESWE1 Curncy,EUREST1Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-18M,€STR OIS 18M,per cent per annum,EESWE1F Curncy,EUREST18M=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-2Y,€STR OIS 2Y,per cent per annum,EESWE2 Curncy,EUREST2Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-3Y,€STR OIS 3Y,per cent per annum,EESWE3 Curncy,EUREST3Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-4Y,€STR OIS 4Y,per cent per annum,EESWE4 Curncy,EUREST4Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-5Y,€STR OIS 5Y,per cent per annum,EESWE5 Curncy,EUREST5Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-7Y,€STR OIS 7Y,per cent per annum,EESWE7 Curncy,EUREST7Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-10Y,€STR OIS 10Y,per cent per annum,EESWE10 Curncy,EUREST10Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-15Y,€STR OIS 15Y,per cent per annum,EESWE15 Curncy,EUREST15Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-20Y,€STR OIS 20Y,per cent per annum,EESWE20 Curncy,EUREST20Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-ESTR-30Y,€STR OIS 30Y,per cent per annum,EESWE30 Curncy,EUREST30Y=,BID,,found in published documents,RIC by the pattern of EUREST3M= (EIOPA),yes
+ois,OIS-SOFR-1M,SOFR OIS 1M,per cent per annum,USOSFRA Curncy,USDSROIS1M=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-3M,SOFR OIS 3M,per cent per annum,USOSFRC Curncy,USDSROIS3M=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-6M,SOFR OIS 6M,per cent per annum,USOSFRF Curncy,USDSROIS6M=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-9M,SOFR OIS 9M,per cent per annum,USOSFRI Curncy,USDSROIS9M=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-1Y,SOFR OIS 1Y,per cent per annum,USOSFR1 Curncy,USDSROIS1Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-18M,SOFR OIS 18M,per cent per annum,USOSFR1F Curncy,USDSROIS18M=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-2Y,SOFR OIS 2Y,per cent per annum,USOSFR2 Curncy,USDSROIS2Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-3Y,SOFR OIS 3Y,per cent per annum,USOSFR3 Curncy,USDSROIS3Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-4Y,SOFR OIS 4Y,per cent per annum,USOSFR4 Curncy,USDSROIS4Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-5Y,SOFR OIS 5Y,per cent per annum,USOSFR5 Curncy,USDSROIS5Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-7Y,SOFR OIS 7Y,per cent per annum,USOSFR7 Curncy,USDSROIS7Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-10Y,SOFR OIS 10Y,per cent per annum,USOSFR10 Curncy,USDSROIS10Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-15Y,SOFR OIS 15Y,per cent per annum,USOSFR15 Curncy,USDSROIS15Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-20Y,SOFR OIS 20Y,per cent per annum,USOSFR20 Curncy,USDSROIS20Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SOFR-30Y,SOFR OIS 30Y,per cent per annum,USOSFR30 Curncy,USDSROIS30Y=,BID,,found in published documents,RIC by the pattern of the USDSROIS family (LSEG forum),yes
+ois,OIS-SONA-1M,SONIA OIS 1M,per cent per annum,BPSWSA Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-3M,SONIA OIS 3M,per cent per annum,BPSWSC Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-6M,SONIA OIS 6M,per cent per annum,BPSWSF Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-9M,SONIA OIS 9M,per cent per annum,BPSWSI Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-1Y,SONIA OIS 1Y,per cent per annum,BPSWS1 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-18M,SONIA OIS 18M,per cent per annum,BPSWS1F Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-2Y,SONIA OIS 2Y,per cent per annum,BPSWS2 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-3Y,SONIA OIS 3Y,per cent per annum,BPSWS3 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-4Y,SONIA OIS 4Y,per cent per annum,BPSWS4 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-5Y,SONIA OIS 5Y,per cent per annum,BPSWS5 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-7Y,SONIA OIS 7Y,per cent per annum,BPSWS7 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-10Y,SONIA OIS 10Y,per cent per annum,BPSWS10 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-15Y,SONIA OIS 15Y,per cent per annum,BPSWS15 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-20Y,SONIA OIS 20Y,per cent per annum,BPSWS20 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SONA-30Y,SONIA OIS 30Y,per cent per annum,BPSWS30 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-1M,SARON OIS 1M,per cent per annum,SFSNTA Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-3M,SARON OIS 3M,per cent per annum,SFSNTC Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-6M,SARON OIS 6M,per cent per annum,SFSNTF Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-9M,SARON OIS 9M,per cent per annum,SFSNTI Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-1Y,SARON OIS 1Y,per cent per annum,SFSNT1 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-18M,SARON OIS 18M,per cent per annum,SFSNT1F Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-2Y,SARON OIS 2Y,per cent per annum,SFSNT2 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-3Y,SARON OIS 3Y,per cent per annum,SFSNT3 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-4Y,SARON OIS 4Y,per cent per annum,SFSNT4 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-5Y,SARON OIS 5Y,per cent per annum,SFSNT5 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-7Y,SARON OIS 7Y,per cent per annum,SFSNT7 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-10Y,SARON OIS 10Y,per cent per annum,SFSNT10 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-15Y,SARON OIS 15Y,per cent per annum,SFSNT15 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-20Y,SARON OIS 20Y,per cent per annum,SFSNT20 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-SARON-30Y,SARON OIS 30Y,per cent per annum,SFSNT30 Curncy,,,,found in published documents,no RIC known,yes
+ois,OIS-TONA-1M,TONA OIS 1M,per cent per annum,JYSOA Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-3M,TONA OIS 3M,per cent per annum,JYSOC Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-6M,TONA OIS 6M,per cent per annum,JYSOF Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-9M,TONA OIS 9M,per cent per annum,JYSOI Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-1Y,TONA OIS 1Y,per cent per annum,JYSO1 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-18M,TONA OIS 18M,per cent per annum,JYSO1F Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-2Y,TONA OIS 2Y,per cent per annum,JYSO2 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-3Y,TONA OIS 3Y,per cent per annum,JYSO3 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-4Y,TONA OIS 4Y,per cent per annum,JYSO4 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-5Y,TONA OIS 5Y,per cent per annum,JYSO5 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-7Y,TONA OIS 7Y,per cent per annum,JYSO7 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-10Y,TONA OIS 10Y,per cent per annum,JYSO10 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-15Y,TONA OIS 15Y,per cent per annum,JYSO15 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-20Y,TONA OIS 20Y,per cent per annum,JYSO20 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-TONA-30Y,TONA OIS 30Y,per cent per annum,JYSO30 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-1M,CORRA OIS 1M,per cent per annum,CDSOA Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-3M,CORRA OIS 3M,per cent per annum,CDSOC Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-6M,CORRA OIS 6M,per cent per annum,CDSOF Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-9M,CORRA OIS 9M,per cent per annum,CDSOI Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-1Y,CORRA OIS 1Y,per cent per annum,CDSO1 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-18M,CORRA OIS 18M,per cent per annum,CDSO1F Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-2Y,CORRA OIS 2Y,per cent per annum,CDSO2 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-3Y,CORRA OIS 3Y,per cent per annum,CDSO3 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-4Y,CORRA OIS 4Y,per cent per annum,CDSO4 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-5Y,CORRA OIS 5Y,per cent per annum,CDSO5 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-7Y,CORRA OIS 7Y,per cent per annum,CDSO7 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-10Y,CORRA OIS 10Y,per cent per annum,CDSO10 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-15Y,CORRA OIS 15Y,per cent per annum,CDSO15 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-20Y,CORRA OIS 20Y,per cent per annum,CDSO20 Curncy,,,,unconfirmed,no RIC known,yes
+ois,OIS-CORRA-30Y,CORRA OIS 30Y,per cent per annum,CDSO30 Curncy,,,,unconfirmed,no RIC known,yes
+metals,CO-GOLD,LBMA Gold Price PM,US dollars per troy ounce,GOLDLNPM Index,XAUFIXPM=,TRDPRC_1,,unconfirmed,RIC and field in an LSEG forum answer,yes
+metals,CO-SILVER,LBMA Silver Price,US dollars per troy ounce,SLVRLN Index,XAGFIX=,TRDPRC_1,,unconfirmed,unconfirmed,yes
