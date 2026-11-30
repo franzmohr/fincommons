@@ -25,6 +25,17 @@ release may change the public API, which `tests/test_public_api.py` lists.
   now come through the proprietary file; `update_bronze_lbma` and
   `update_silver_lbma` remain and can be called on their own.
 
+### Fixed
+
+- `esef.quality`, `edinet.quality` and `sec.quality`: `find_issues` releases
+  the frames it caches for the checks, and `firds.history.apply_changes` the
+  plan it caches. They stayed cached for the life of the session, since
+  nothing kept a handle to release them by, so a session that ran the checks
+  or applied files again and again filled the heap with them. Both now
+  compute their result when called, as a local checkpoint that Spark frees
+  once the frame is no longer referenced, rather than returning a frame that
+  is computed when it is read.
+
 ## 0.7.0
 
 The entity master data keeps a history: `public` and `main` hold one row per
