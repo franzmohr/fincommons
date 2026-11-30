@@ -167,6 +167,17 @@ def path_bronze_internal_marketpricedata(config_path):
 def path_bronze_yahoo_marketpricedata(config_path):
     return os.path.join(path_bronze_base(config_path), "yahoo")
 
+def path_bronze_yahoo_dividends(config_path):
+    """The cash dividends of the listed instruments downloaded from Yahoo Finance.
+
+    They arrive in the same answer as the closes of
+    :func:`path_bronze_yahoo_marketpricedata` and are kept beside them rather
+    than in the same data set, because a dividend is an event on its ex-date
+    and not a price of the day: the two are read differently and should not
+    be told apart by their value.
+    """
+    return os.path.join(path_bronze_base(config_path), "yahoo_dividends")
+
 def path_bronze_yahoo_volatility(config_path):
     """The volatility indices downloaded from Yahoo Finance.
 
@@ -535,6 +546,7 @@ def create_directory_tree(config_path):
                    path_bronze_boc_corra(config_path),
                    path_bronze_internal_marketpricedata(config_path),
                    path_bronze_yahoo_marketpricedata(config_path),
+                   path_bronze_yahoo_dividends(config_path),
                    path_bronze_yahoo_commodities(config_path),
                    path_bronze_yahoo_volatility(config_path),
                    path_bronze_yahoo_indices(config_path),

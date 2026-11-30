@@ -110,6 +110,7 @@ The instrument identifier is not a single code system but a convention per sourc
 | LBMA, through the internal file | a name for the metal | `CO-GOLD`, `CO-SILVER` |
 | Yahoo Finance, commodities | a name for the commodity | `CO-BRENT`, `CO-WTI`, `CO-NATGAS`, `CO-COPPER` |
 | Yahoo Finance, instruments | the ISIN of the instrument | `IE00B4L5Y983` |
+| Yahoo Finance, cash dividends | `DIV-` and the ISIN of the instrument, on the ex-date | `DIV-AT0000743059` |
 | Yahoo Finance, exchange rates the ECB does not fix | the currency pair as `BASE/QUOTE` | `EUR/BDT`, `EUR/VND` |
 | Yahoo Finance, volatility indices | a name for the index | `VOL-VIX`, `VOL-MOVE` |
 | Yahoo Finance, stock indices | a name for the index | `IX-N225`, `IX-HSI` |
@@ -122,7 +123,7 @@ What the prefixes mean:
 
 * `ON-` is an overnight rate the market traded at, `KR-` a policy rate a central bank decided on. The two kinds are not read the same way, which is why the prefix says which kind of rate it is.
 * `-M` at the end marks a **monthly** series, dated to the last day of its month (see [The monthly ECB series](#the-monthly-ecb-series)).
-* `YLD-`, `SPR-`, `IBOR-` and `EQ-` are the ECB's yields, spreads, interbank rates and equity indices; `CO-` commodities; `VOL-` and `IX-` volatility and stock indices; `EL-` electricity; `DSE-` Dhaka shares.
+* `YLD-`, `SPR-`, `IBOR-` and `EQ-` are the ECB's yields, spreads, interbank rates and equity indices; `CO-` commodities; `VOL-` and `IX-` volatility and stock indices; `EL-` electricity; `DSE-` Dhaka shares; `DIV-` the cash dividend per share of a listed instrument on its ex-date.
 
 There is no column saying which source a row came from, so an identifier must not be claimed by two sources at once. The six rates are named rather than given an ISIN (International Securities Identification Number) for that reason: they are rates, not instruments, and an ISIN would collide with the Yahoo source.
 
@@ -185,7 +186,7 @@ EUR/VND -- Vietnamese dong per euro
 ```
 
 * The result is an `InstrumentDescription`, whose fields (`identifier`, `name`, `kind`, `source`, `source_id`, `unit`, `currency`, `frequency`, `collected_by`, `notes`) can also be read one by one. `currency` is None for a rate, a ratio or an index level.
-* It knows every kind of identifier the public sources write -- ISINs of listed instruments (with the name and the ticker they are downloaded by), `EUR/XXX` rates from the ECB or Yahoo, the `ON-` and `KR-` rates, the ECB's `YLD-`, `SPR-`, `IBOR-` and `EQ-` series, the `EL-` electricity zones, the `CO-` commodities, the `VOL-` and `IX-` indices and the `DSE-` shares.
+* It knows every kind of identifier the public sources write -- ISINs of listed instruments (with the name and the ticker they are downloaded by), `EUR/XXX` rates from the ECB or Yahoo, the `ON-` and `KR-` rates, the ECB's `YLD-`, `SPR-`, `IBOR-` and `EQ-` series, the `EL-` electricity zones, the `CO-` commodities, the `VOL-` and `IX-` indices, the `DSE-` shares and the `DIV-` dividends.
 * It reads them from the same tables the downloads are driven by, so it cannot describe a series differently from how it is collected. The ISIN mapping table carries a `name` column for this: the full name FIRDS records for the European shares, VNDirect's English company name for the Vietnamese ones, and the index or fund name for the hand-chosen benchmarks.
 * It needs neither Spark nor the data lake, with one exception: the name of a Hanoi share is only in VNDirect's listings, so it is read from the lake:
 

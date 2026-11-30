@@ -37,6 +37,7 @@ from .bronze_yahoo import (load_list_of_yahoo_commodities, load_list_of_yahoo_fx
                            load_list_of_yahoo_volatility)
 from .silver_ecb import ECB_KEY_RATES, ECB_MONTHLY_EA, ECB_MONTHLY_US
 from .silver_dse import DSE_PREFIX
+from .silver_yahoo import DIVIDEND_PREFIX
 
 __all__ = ["InstrumentDescription", "describe_instrument"]
 
@@ -352,6 +353,19 @@ def describe_instrument(identifier, config_path=None):
              "in the table connect_to_dse_corporate_actions opens, not in the price.",
              "The exchange serves two years of history; the lake holds what it "
              "collected since."])
+
+    if ident.startswith(DIVIDEND_PREFIX):
+        isin = ident[len(DIVIDEND_PREFIX):]
+        share = describe_instrument(isin, config_path)
+        currency = share.currency
+        return InstrumentDescription(
+            ident, f"cash dividend of {share.name or isin}", "cash dividend",
+            "Yahoo Finance", share.source_id,
+            f"{currency} per share" if currency else "per share, in the currency of the close",
+            currency, "on each ex-date, no row on the other days",
+            "update_bronze_yahoo",
+            ["Dated on its ex-date; splits undone as for the closes (see paid_dividends).",
+             "A trailing dividend yield is the sum over a period divided by a close."])
 
     row = _yahoo_row(load_list_of_yahoo_tickers(), "isin", ident)
     if row is not None:
