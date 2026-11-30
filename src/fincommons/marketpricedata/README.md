@@ -101,6 +101,11 @@ The instrument identifier is not a single code system but a convention per sourc
 | ECB, euro area | a name for the yield, rate or index, ending in `-M` | `YLD-EA10Y-M`, `IBOR-EUR3M-M`, `EQ-ESTOXX-FINANC-M` |
 | New York Fed, SOFR | a name for the overnight rate | `ON-SOFR` |
 | Bank of England, SONIA | a name for the overnight rate | `ON-SONA` |
+| Swiss National Bank, SARON | a name for the overnight rate | `ON-SARON` |
+| Bank of Japan, TONA | a name for the overnight rate | `ON-TONA` |
+| Sveriges Riksbank, SWESTR | a name for the overnight rate | `ON-SWESTR` |
+| Norges Bank, NOWA | a name for the overnight rate | `ON-NOWA` |
+| Bank of Canada, CORRA | a name for the overnight rate | `ON-CORRA` |
 | `exchangerate` | the currency pair as `BASE/QUOTE` | `EUR/USD` |
 | LBMA | a name for the metal | `CO-GOLD`, `CO-SILVER` |
 | Yahoo Finance, commodities | a name for the commodity | `CO-BRENT`, `CO-WTI`, `CO-NATGAS`, `CO-COPPER` |
@@ -850,6 +855,11 @@ All are called as `mp.<function>` after `from fincommons import marketpricedata 
 | `update_bronze_ecb`, `update_bronze_ecb_estr`, `update_bronze_ecb_fm` | the ECB `EST` and `FM` flows |
 | `update_bronze_nyfed`, `update_bronze_nyfed_sofr` | SOFR |
 | `update_bronze_boe`, `update_bronze_boe_sonia` | SONIA |
+| `update_bronze_snb`, `update_bronze_snb_saron` | the SNB cube SARON is read from |
+| `update_bronze_boj`, `update_bronze_boj_tona` | TONA |
+| `update_bronze_riksbank`, `update_bronze_riksbank_swestr` | SWESTR |
+| `update_bronze_norgesbank`, `update_bronze_norgesbank_nowa` | NOWA |
+| `update_bronze_boc`, `update_bronze_boc_corra` | CORRA |
 | `update_bronze_lbma`, `update_bronze_lbma_gold`, `update_bronze_lbma_silver` | the LBMA Gold and Silver Prices |
 | `update_bronze_yahoo`* | listed instruments |
 | `update_bronze_yahoo_commodities`* | commodity front month futures |

@@ -118,6 +118,41 @@ def path_bronze_boe_sonia(config_path):
     return os.path.join(path_bronze_boe(config_path), "sonia")
 
 
+def path_bronze_snb(config_path):
+    return os.path.join(path_bronze_base(config_path), "snb")
+
+def path_bronze_snb_saron(config_path):
+    return os.path.join(path_bronze_snb(config_path), "saron")
+
+
+def path_bronze_boj(config_path):
+    return os.path.join(path_bronze_base(config_path), "boj")
+
+def path_bronze_boj_tona(config_path):
+    return os.path.join(path_bronze_boj(config_path), "tona")
+
+
+def path_bronze_riksbank(config_path):
+    return os.path.join(path_bronze_base(config_path), "riksbank")
+
+def path_bronze_riksbank_swestr(config_path):
+    return os.path.join(path_bronze_riksbank(config_path), "swestr")
+
+
+def path_bronze_norgesbank(config_path):
+    return os.path.join(path_bronze_base(config_path), "norgesbank")
+
+def path_bronze_norgesbank_nowa(config_path):
+    return os.path.join(path_bronze_norgesbank(config_path), "nowa")
+
+
+def path_bronze_boc(config_path):
+    return os.path.join(path_bronze_base(config_path), "boc")
+
+def path_bronze_boc_corra(config_path):
+    return os.path.join(path_bronze_boc(config_path), "corra")
+
+
 def path_bronze_internal_marketpricedata(config_path):
     """Folder the proprietary market price data is picked up from.
 
@@ -488,6 +523,16 @@ def create_directory_tree(config_path):
                    path_bronze_nyfed_sofr(config_path),
                    path_bronze_boe(config_path),
                    path_bronze_boe_sonia(config_path),
+                   path_bronze_snb(config_path),
+                   path_bronze_snb_saron(config_path),
+                   path_bronze_boj(config_path),
+                   path_bronze_boj_tona(config_path),
+                   path_bronze_riksbank(config_path),
+                   path_bronze_riksbank_swestr(config_path),
+                   path_bronze_norgesbank(config_path),
+                   path_bronze_norgesbank_nowa(config_path),
+                   path_bronze_boc(config_path),
+                   path_bronze_boc_corra(config_path),
                    path_bronze_internal_marketpricedata(config_path),
                    path_bronze_yahoo_marketpricedata(config_path),
                    path_bronze_yahoo_commodities(config_path),

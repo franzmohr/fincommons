@@ -96,7 +96,11 @@ jobs:
             shard: 3/3
             flag: firds
           - name: entitymasterdata
-            tests: tests/test_entitymasterdata.py
+            tests: tests/test_entitymasterdata*.py
+          - name: gleif
+            tests: tests/test_gleif*.py
+          - name: sts
+            tests: tests/test_sts_*.py
           - name: exchangerate
             tests: tests/test_exchangerate.py
           - name: marketpricedata
@@ -117,10 +121,11 @@ jobs:
             tests: tests/test_famafrenchdata*.py
           # The layer the data sets share: how a Silver table is read and
           # written, the file layout of a partitioned table, and the machinery
-          # every data quality run uses. The checks themselves belong to their
-          # data sets and run with them, in the esef and sec rows.
+          # every data quality run uses, and the data contracts with the
+          # semantic layer generated from them. The checks themselves belong
+          # to their data sets and run with them, in the esef and sec rows.
           - name: infrastructure
-            tests: tests/test_layout.py tests/test_storage.py tests/test_dataquality.py tests/test_credentials.py
+            tests: tests/test_layout.py tests/test_storage.py tests/test_dataquality.py tests/test_credentials.py tests/test_contracts.py tests/test_semantic.py
     steps:
       - uses: actions/checkout@v7
 

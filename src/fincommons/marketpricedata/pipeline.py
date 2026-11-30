@@ -29,6 +29,11 @@ from functools import partial
 
 from ..log import context, pipeline_run
 from .bronze_boe import *
+from .bronze_snb import *
+from .bronze_boj import *
+from .bronze_riksbank import *
+from .bronze_norgesbank import *
+from .bronze_boc import *
 from .bronze_dse import *
 from .bronze_vndirect import *
 from .bronze_ecb import *
@@ -38,6 +43,7 @@ from .bronze_nyfed import *
 from .bronze_yahoo import *
 from .common import *
 from .silver_boe import *
+from .silver_centralbanks import *
 from .silver_dse import *
 from .silver_vndirect import *
 from .silver_ecb import *
@@ -145,6 +151,11 @@ def update_bronze_layer(spark, config_path):
             ("ELECTRICITY", update_bronze_electricity),
             ("LBMA", update_bronze_lbma),
             ("BOE", update_bronze_boe),
+            ("SNB", update_bronze_snb),
+            ("BOJ", update_bronze_boj),
+            ("RIKSBANK", update_bronze_riksbank),
+            ("NORGESBANK", update_bronze_norgesbank),
+            ("BOC", update_bronze_boc),
             ("DSE", update_bronze_dse),
             ("VNDIRECT", update_bronze_vndirect),
         )
@@ -345,6 +356,11 @@ def update_silver_layer(spark, config_path, full=False):
             ("EXCHANGERATE", update_silver_exchangerate, False),
             ("NYFED", update_silver_nyfed, False),
             ("BOE", update_silver_boe, False),
+            ("SNB", update_silver_snb, False),
+            ("BOJ", update_silver_boj, False),
+            ("RIKSBANK", update_silver_riksbank, False),
+            ("NORGESBANK", update_silver_norgesbank, False),
+            ("BOC", update_silver_boc, False),
             ("LBMA", update_silver_lbma, False),
             ("YAHOO-COMMODITIES", update_silver_yahoo_commodities, True),
             ("YAHOO-VOLATILITY", update_silver_yahoo_volatility, True),

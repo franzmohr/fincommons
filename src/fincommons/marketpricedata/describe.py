@@ -154,6 +154,16 @@ _OVERNIGHT = {
                 "SOFR", "NYFED"),
     "ON-SONA": ("SONIA, the sterling overnight index average", "Bank of England",
                 "series IUDSOIA", "BOE"),
+    "ON-SARON": ("SARON, the Swiss average rate overnight", "Swiss National Bank",
+                 "cube snbgwdzid, SARON", "SNB"),
+    "ON-TONA": ("TONA, the Tokyo overnight average rate", "Bank of Japan",
+                "series STRDCLUCON of FM01", "BOJ"),
+    "ON-SWESTR": ("SWESTR, the Swedish krona short-term rate", "Sveriges Riksbank",
+                  "SWESTR", "RIKSBANK"),
+    "ON-NOWA": ("NOWA, the Norwegian overnight weighted average", "Norges Bank",
+                "SHORT_RATES B.NOWA.ON.R", "NORGESBANK"),
+    "ON-CORRA": ("CORRA, the Canadian overnight repo rate average", "Bank of Canada",
+                 "series AVG.INTWO", "BOC"),
 }
 
 

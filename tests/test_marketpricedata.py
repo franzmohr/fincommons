@@ -2253,3 +2253,136 @@ def test_the_silver_layer_runs_the_yahoo_source(spark, data_lake):
 
     frame = silver(spark, data_lake)
     assert value_of(frame, "IE00B4L5Y983", "2024-01-31") == pytest.approx(98.5)
+
+
+# The overnight rates of five more central banks
+# --------------------------------------------------------------------------
+
+
+def snb_csv(*rows):
+    """An answer of the SNB data portal: three lines describing the cube, a
+    header, then the rates of every series of the cube, a day without a
+    fixing as an empty field."""
+    lines = ['﻿"CubeId";"snbgwdzid"', '"PublishingDate";"2026-11-30 10:00"', "",
+             '"Date";"D0";"Value"']
+    lines += [f'"{d}";"{series}";' + ("" if v is None else f'"{v}"') for d, series, v in rows]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def boj_json(*rows):
+    """An answer of the Bank of Japan API: the dates and the rates as two
+    parallel lists, a day without a rate as null."""
+    payload = {"STATUS": 200, "NEXTPOSITION": None, "RESULTSET": [{
+        "SERIES_CODE": "STRDCLUCON",
+        "VALUES": {"SURVEY_DATES": [int(d.replace("-", "")) for d, _ in rows],
+                   "VALUES": [v for _, v in rows]}}]}
+    return json.dumps(payload).encode("utf-8")
+
+
+def riksbank_json(*rows):
+    """An answer of the Riksbank SWESTR API, one object per day."""
+    return json.dumps([
+        {"rate": v, "date": d, "pctl12_5": v - 0.05, "pctl87_5": v + 0.05, "volume": 90000,
+         "alternativeCalculation": False, "alternativeCalculationReason": None,
+         "publicationTime": f"{d}T09:00:00Z", "republication": False,
+         "numberOfTransactions": 250, "numberOfAgents": 6}
+        for d, v in rows]).encode("utf-8")
+
+
+def norgesbank_csv(*rows):
+    """An answer of the Norges Bank SDMX API in CSV, with a code and a label
+    for every dimension."""
+    header = ("FREQ;Frequency;INSTRUMENT_TYPE;Instrument Type;TENOR;Tenor;UNIT_MEASURE;"
+              "Unit of Measure;COLLECTION;DECIMALS;TIME_PERIOD;OBS_VALUE;CALC_METHOD;"
+              "Calculation Method")
+    lines = [header] + [f"B;Business;NOWA;NOWA;ON;Overnight;R;Rate;;2;{d};{v};{m};Label"
+                        for d, v, m in rows]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def boc_json(*rows):
+    """An answer of the Bank of Canada Valet service, the rate written as text."""
+    return json.dumps({"terms": {}, "seriesDetail": {"AVG.INTWO": {}},
+                       "observations": [{"d": d, "AVG.INTWO": {"v": v}} for d, v in rows]}) \
+        .encode("utf-8")
+
+
+#: Each of the five, with an answer holding one rate on 2026-10-30, the
+#: identifier it reaches the table under and that rate.
+CENTRAL_BANKS = {
+    "SNB": (lambda: snb_csv(("2026-10-30", "LZ", "0"), ("2026-10-30", "SARON", "-0.04"),
+                            ("2026-10-31", "SARON", None)),
+            "ON-SARON", -0.04),
+    "BOJ": (lambda: boj_json(("2026-10-30", 1.227), ("2026-10-31", None)), "ON-TONA", 1.227),
+    "RIKSBANK": (lambda: riksbank_json(("2026-10-30", 1.665)), "ON-SWESTR", 1.665),
+    "NORGESBANK": (lambda: norgesbank_csv(("2026-10-30", "4.5", "N")), "ON-NOWA", 4.5),
+    "BOC": (lambda: boc_json(("2026-10-30", "2.2500")), "ON-CORRA", 2.25),
+}
+
+
+@pytest.mark.parametrize("source", list(CENTRAL_BANKS))
+def test_a_central_bank_rate_reaches_the_table_under_its_own_name(
+        monkeypatch, spark, data_lake, source):
+    """Each rate is read from its publisher and reaches the table under an
+    identifier naming the rate. A day without a rate is no row, and from the
+    SNB cube only SARON is taken."""
+    answer, identifier, rate = CENTRAL_BANKS[source]
+    answer_with(monkeypatch, source, FakeResponse(answer()))
+
+    getattr(mp, f"update_bronze_{source.lower()}")(spark, data_lake)
+    getattr(mp, f"update_silver_{source.lower()}")(spark, data_lake)
+
+    frame = silver(spark, data_lake)
+    assert list(frame.instr_id) == [identifier]
+    assert value_of(frame, identifier, "2026-10-30") == pytest.approx(rate)
+
+
+@pytest.mark.parametrize("source", list(CENTRAL_BANKS))
+@pytest.mark.parametrize("payload", [b"", ERROR_PAGE, b"{}", b"[]"],
+                         ids=["empty answer", "error page", "empty object", "empty list"])
+def test_a_central_bank_answer_without_a_rate_leaves_the_bronze_layer_alone(
+        monkeypatch, spark, data_lake, source, payload):
+    """As for SOFR and SONIA, the series is written whole over the Bronze
+    layer, so an answer without a rate has to fail, naming the source, and
+    leave the series the last run wrote."""
+    answer, _, _ = CENTRAL_BANKS[source]
+    update = getattr(mp, f"update_bronze_{source.lower()}")
+    path = {"SNB": mp.path_bronze_snb_saron, "BOJ": mp.path_bronze_boj_tona,
+            "RIKSBANK": mp.path_bronze_riksbank_swestr,
+            "NORGESBANK": mp.path_bronze_norgesbank_nowa,
+            "BOC": mp.path_bronze_boc_corra}[source]
+
+    answer_with(monkeypatch, source, FakeResponse(answer()))
+    update(spark, data_lake)
+    before = spark.read.parquet(path(data_lake)).count()
+
+    answer_with(monkeypatch, source, FakeResponse(payload))
+    with pytest.raises(ValueError, match=f"answer of {source}"):
+        update(spark, data_lake)
+
+    assert spark.read.parquet(path(data_lake)).count() == before
+
+
+def test_what_swestr_is_drawn_from_stays_in_the_bronze_layer(monkeypatch, spark, data_lake):
+    answer_with(monkeypatch, "RIKSBANK", FakeResponse(riksbank_json(("2026-10-30", 1.665))))
+    mp.update_bronze_riksbank(spark, data_lake)
+
+    row = spark.read.parquet(mp.path_bronze_riksbank_swestr(data_lake)).first()
+    assert row["number_of_transactions"] == 250
+    assert row["percentile87_5"] == pytest.approx(1.715)
+
+
+def test_the_calculation_method_of_nowa_stays_in_the_bronze_layer(monkeypatch, spark, data_lake):
+    answer_with(monkeypatch, "NORGESBANK",
+                FakeResponse(norgesbank_csv(("2026-10-29", "4.5", "T"), ("2026-10-30", "4.5", "E"))))
+    mp.update_bronze_norgesbank(spark, data_lake)
+
+    bronze = spark.read.parquet(mp.path_bronze_norgesbank_nowa(data_lake)).orderBy("date")
+    assert [r["calculation_method"] for r in bronze.collect()] == ["T", "E"]
+
+
+def test_the_central_banks_have_directories_of_their_own(data_lake):
+    for folder in [mp.path_bronze_snb_saron(data_lake), mp.path_bronze_boj_tona(data_lake),
+                   mp.path_bronze_riksbank_swestr(data_lake),
+                   mp.path_bronze_norgesbank_nowa(data_lake), mp.path_bronze_boc_corra(data_lake)]:
+        assert os.path.isdir(folder)
