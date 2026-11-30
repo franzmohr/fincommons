@@ -174,3 +174,29 @@ def test_the_five_central_bank_rates_give_curves(spark, currency, identifier):
     pillars = curves.read_pillars(spark, prices, REFDT, [currency])
 
     assert pillars == {currency: {curves.tenor_in_years("ON"): pytest.approx(0.015)}}
+
+
+def test_a_currency_without_a_risk_free_rate_gets_an_interbank_curve(spark):
+    """The swaps of PLN reference WIBOR and its overnight indexed swap market
+    is thin, so its curve is read from the WIBOR fixings and the swap rates
+    against WIBOR. Fixings of a currency with a risk-free curve are not."""
+    prices = spark.createDataFrame([
+        (datetime.date(2025, 6, 30), "IBOR-PLNON", 5.0),
+        (datetime.date(2025, 6, 30), "IBOR-PLN6M", 5.5),
+        (datetime.date(2025, 6, 30), "IRS-WIBOR-5Y", 4.8),
+        (datetime.date(2025, 6, 30), "IBOR-EUR6M", 2.0),
+        (datetime.date(2025, 6, 30), "ON-ESTR", 1.9),
+    ], schema = PRICES)
+
+    pillars = curves.read_pillars(spark, prices, REFDT, ["PLN", "EUR"])
+
+    assert pillars["PLN"] == {curves.tenor_in_years("ON"): pytest.approx(0.05),
+                              curves.tenor_in_years("6M"): pytest.approx(0.055),
+                              curves.tenor_in_years("5Y"): pytest.approx(0.048)}
+    assert pillars["EUR"] == {curves.tenor_in_years("ON"): pytest.approx(0.019)}
+
+
+def test_the_short_rate_of_an_interbank_curve_is_its_overnight_fixing():
+    assert curves.short_rate_instrument("PLN") == "IBOR-PLNON"
+    assert curves.short_rate_instrument("EUR") == "ON-ESTR"
+    assert curves.short_rate_instrument("AUD") is None

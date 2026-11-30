@@ -90,6 +90,17 @@ def test_the_ois_quotes_are_pillars_the_curves_read(codes):
         assert curves.tenor_in_years(tenor) > 0
 
 
+def test_the_interbank_swap_quotes_are_pillars_the_curves_read(codes):
+    """The swaps of PLN, CZK and HUF reference WIBOR, PRIBOR and BUBOR, and
+    their curves are read from these quotes beyond a year."""
+    pillars = codes.loc[codes["sheet"] == "irs", "instr_id"]
+    assert len(pillars) > 0
+    for pillar in pillars:
+        _, index, tenor = pillar.split("-")
+        assert index in curves.INTERBANK_INDEX.values()
+        assert curves.tenor_in_years(tenor) > 0
+
+
 def test_the_metals_keep_the_identifiers_of_the_lbma_source(codes):
     assert {"CO-GOLD", "CO-SILVER"} <= set(codes["instr_id"])
 
