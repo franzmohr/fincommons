@@ -10,7 +10,7 @@ It is the GLEIF counterpart of the FIRDS history of [`fincommons.firds`](../fird
 - **Tables written:** `entities` (Level 1, key `lei`), `relationships` (Level 2, key `start_lei`, `end_lei`, `relationship_type`) and `mic_lei` (key `mic`), each with one row per version.
 - **Update:** `update_gleif` daily for the two levels, `update_gleif_mic_lei` for the mapping; both carry on from where the last run stopped.
 - **Needs:** network access to GLEIF (no credentials), and Spark with Delta Lake -- all three tables are Delta tables.
-- **Used by:** [`fincommons.entitymasterdata`](../entitymasterdata/README.md), which takes names, countries, parents and MICs from here where this history has been built; see [Use in the entity master data](#use-in-the-entity-master-data).
+- **Used by:** [`fincommons.entitymasterdata`](../entitymasterdata/README.md), which takes its names, countries, parents and MICs from here and from nowhere else; see [Use in the entity master data](#use-in-the-entity-master-data).
 
 ## Quick start
 
@@ -265,9 +265,9 @@ The first run therefore begins the history with the oldest file GLEIF still hold
 
 ### Use in the entity master data
 
-**Where the configuration file has a `gleif` section and the history has been built, [`fincommons.entitymasterdata`](../entitymasterdata/README.md) takes its names, countries and parents from here, rather than from golden copies of its own.** It reads them as they stand for its public table, and as they stood on a day for its `entities_as_of` and the sector counts.
+**[`fincommons.entitymasterdata`](../entitymasterdata/README.md) takes its names, countries and parents from here, and keeps no copy of GLEIF of its own.** It reads them as they stand for its public table, and as they stood on a day for its `entities_as_of` and the sector counts, and it takes the MICs an entity operates from the `mic_lei` table.
 
-It takes the MICs an entity operates from the `mic_lei` table where that has been built, and downloads nothing for them itself. Without the `mic_lei` table its column `mic` is left empty, with a warning.
+**It receives; it does not carry forward.** Where a history has not been built, its `update_entitymasterdata` has this module begin it, with `update_gleif` from yesterday (or its `gleif_start_date`) and `update_gleif_mic_lei`. Where it has been built, it is read as it stands, so run this module's updates before the entity master data's. Without the `mic_lei` table its column `mic` is left empty, with a warning.
 
 ## Reference
 

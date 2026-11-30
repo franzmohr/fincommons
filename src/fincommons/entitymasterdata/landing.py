@@ -1,8 +1,8 @@
 """Entity master data: the downloads into the landing zone.
 
-Every source can be fetched over the network. GLEIF publishes its golden copy
-files behind a link that changes with every publication, which its Golden
-Copy API names, or which the caller hands over; ESMA's lists of CCPs are pdf
+Every register can be fetched over the network. GLEIF is not among them: it
+is downloaded and kept by :mod:`fincommons.gleif`, whose history this module
+reads. ESMA's lists of CCPs are pdf
 files at fixed addresses, which are read for the CCPs they name; the ECB's
 lists of MFIs, investment funds, FVCs and PSRIs are linked from its pages
 under names that change with each list, which are read off the pages; and
@@ -44,9 +44,9 @@ logger = logging.getLogger(__name__)
 
 #: How long a request may wait, in seconds: to connect, and between two chunks
 #: of an answer. Without a limit a stalled connection holds the run
-#: indefinitely. The second figure is generous because the GLEIF golden copies
-#: are large, and it is the wait between chunks rather than the time the whole
-#: download may take.
+#: indefinitely. The second figure is generous because the archives of the
+#: ECB are large, and it is the wait between chunks rather than the time the
+#: whole download may take.
 TIMEOUT = (30, 300)
 
 #: ESMA's lists of CCPs, which it publishes under Article 88(1) of EMIR as pdf
@@ -77,10 +77,9 @@ def download_file(url, target_path, chunk_size = 1024 * 1024):
     nothing behind under the name the Bronze import reads.
 
     Three things are refused rather than written. An error answer from the
-    server is raised, which is the case that matters most here: GLEIF changes
-    the address of the golden copy with every release, so a link that has gone
-    stale is the failure to expect, and its answer is an error page that would
-    otherwise be stored under the name of the register. An archive that does not
+    server is raised, which is the case that matters most here: a link that
+    has gone stale answers with an error page that would otherwise be stored
+    under the name of the register. An archive that does not
     open is refused as well, for the same answer served with a success status.
     And a request that stalls is given up on rather than waited on forever, see
     :data:`TIMEOUT`.
@@ -105,8 +104,8 @@ def download_file(url, target_path, chunk_size = 1024 * 1024):
         if target_path.lower().endswith(".zip") and not zipfile.is_zipfile(partial):
             raise zipfile.BadZipFile(
                 f"{url} did not answer with a readable archive. Where the link "
-                "was taken from the GLEIF download page some time ago, it has "
-                "most likely been superseded; take the current one."
+                "was taken from a page some time ago, it has most likely been "
+                "superseded; take the current one."
             )
         os.replace(partial, target_path)
     finally:
@@ -116,169 +115,6 @@ def download_file(url, target_path, chunk_size = 1024 * 1024):
         # succeeded, and was never created where the folder does not exist.
         if os.path.exists(partial):
             os.remove(partial)
-
-
-def download_gleif_level_1(config_path, url):
-    """Download GLEIF Level 1 data into the landing zone.
-
-    The link of a golden copy changes with every publication; the latest is
-    found by :func:`download_latest_gleif`, and an earlier one can be taken
-    from the download page and passed in. The file is stored under the name
-    GLEIF gave it, which begins with the reference date; the Bronze import
-    reads that date off the name.
-
-    Parameters
-    ----------
-    config_path: str
-        Path to the configuration file, where paths are specified. This must be a yaml-file.
-    url: str
-        URL of the csv link on the GLEIF website.
-    """
-    file_name = gleif_file_name(url)
-    logger.info(
-        "Downloading register into the landing zone",
-        extra=context(module="entitymasterdata", layer="landing",
-                      source="GLEIF_L1", file=file_name),
-    )
-    download_file(
-        url, os.path.join(common.path_landing_gleif_level_1(config_path), file_name)
-    )
-
-
-def download_gleif_level_2(config_path, url):
-    """Download GLEIF Level 2 data into the landing zone.
-
-    The second GLEIF data set covers the ownership relationships between legal
-    entities. As with the Level 1 data, the address of the RR-CDF csv file is
-    found by :func:`download_latest_gleif` or passed in.
-
-    Parameters
-    ----------
-    config_path: str
-        Path to the configuration file, where paths are specified. This must be a yaml-file.
-    url: str
-        URL of the csv link on the GLEIF website.
-    """
-    file_name = gleif_file_name(url)
-    logger.info(
-        "Downloading register into the landing zone",
-        extra=context(module="entitymasterdata", layer="landing",
-                      source="GLEIF_L2", file=file_name),
-    )
-    download_file(
-        url, os.path.join(common.path_landing_gleif_level_2(config_path), file_name)
-    )
-
-
-def gleif_file_name(url):
-    """Return the name a GLEIF golden copy file is stored under.
-
-    The published files are named
-    ``20260724-0000-gleif-goldencopy-lei2-golden-copy.csv.zip``, and the Bronze
-    import reads the reference date off the first eight characters of that
-    name. The name is taken from the address rather than from a fixed offset
-    into it, so that a link which carries a query string, a fragment or a
-    different number of path segments still yields the file name GLEIF gave it.
-
-    Parameters
-    ----------
-    url: str
-        URL of the csv link on the GLEIF website.
-    """
-    name = url.split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
-    if not name.lower().endswith(".zip"):
-        raise ValueError(
-            f"The GLEIF link {url!r} does not end in the name of a zip file. "
-            "Use the link of the csv file, which GLEIF serves as a zip archive."
-        )
-    return name
-
-
-#: GLEIF's Golden Copy API: the files of the latest publication of the golden
-#: copy, with a link to each data set in each format. GLEIF publishes three
-#: times a day, and the link of a file changes with every publication, which
-#: is why it used to be copied from the download page by hand.
-GLEIF_LATEST_URL = "https://goldencopy.gleif.org/api/v2/golden-copies/publishes/latest"
-
-#: The data sets of the golden copy the module reads, by the name the API
-#: gives them: Level 1, who an entity is, and Level 2, its relationships.
-GLEIF_DATA_SETS = {"lei2": "GLEIF_L1", "rr": "GLEIF_L2"}
-
-
-def latest_gleif_urls():
-    """The links of the latest golden copy, by data set.
-
-    Returns
-    -------
-    dict
-        The link of the zipped csv file of the full golden copy of Level 1,
-        ``"lei2"``, and of Level 2, ``"rr"``, as GLEIF's Golden Copy API names
-        them; see :data:`GLEIF_LATEST_URL`.
-
-    Raises
-    ------
-    ValueError
-        If the answer does not name both files, which is what an API that
-        has changed its shape answers.
-    """
-    with requests.get(GLEIF_LATEST_URL, headers={"User-Agent": USER_AGENT},
-                      timeout=TIMEOUT) as answer:
-        answer.raise_for_status()
-        latest = answer.json()
-    urls = {}
-    for data_set in GLEIF_DATA_SETS:
-        try:
-            urls[data_set] = latest["data"][data_set]["full_file"]["csv"]["url"]
-        except (KeyError, TypeError) as err:
-            raise ValueError(
-                f"GLEIF's Golden Copy API at {GLEIF_LATEST_URL} names no csv "
-                f"file of {data_set!r}. GLEIF may have changed the API; the link "
-                "can still be given to the download, as the module README "
-                "describes."
-            ) from err
-    return urls
-
-
-def download_latest_gleif(config_path, data_sets=tuple(GLEIF_DATA_SETS)):
-    """Download the latest golden copy the Bronze layer lacks into the landing zone.
-
-    The links are asked of GLEIF's Golden Copy API, see
-    :func:`latest_gleif_urls`, and a file is downloaded only where the Bronze
-    layer holds no golden copy of its day: Level 1 is about half a gigabyte
-    zipped, and GLEIF publishes three times a day, so a run on the same day
-    as the last would otherwise fetch it again for a difference of hours.
-
-    Parameters
-    ----------
-    config_path: str
-        Path to the configuration file, where paths are specified. This must be a yaml-file.
-    data_sets: tuple of str
-        The data sets to download, ``"lei2"`` for Level 1 and ``"rr"`` for
-        Level 2; both where left out.
-
-    Returns
-    -------
-    list of str
-        The names of the files put into the landing zone.
-    """
-    if not data_sets:
-        return []
-    urls = latest_gleif_urls()
-    downloads = {
-        "lei2": (download_gleif_level_1, common.path_bronze_gleif_level_1(config_path)),
-        "rr": (download_gleif_level_2, common.path_bronze_gleif_level_2(config_path)),
-    }
-    stored = []
-    for data_set in data_sets:
-        download, bronze = downloads[data_set]
-        name = gleif_file_name(urls[data_set])
-        # The Bronze import files a golden copy under its day, the first eight
-        # characters of the name.
-        if os.path.exists(os.path.join(bronze, name[:8] + ".parquet")):
-            continue
-        download(config_path, urls[data_set])
-        stored.append(name)
-    return stored
 
 
 def lei_is_valid(lei):
@@ -986,8 +822,6 @@ __all__ = [
     "ESMA_CCP_MINIMUM",
     "ESMA_EU_CCP_URL",
     "ESMA_TC_CCP_URL",
-    "GLEIF_DATA_SETS",
-    "GLEIF_LATEST_URL",
     "PARTIAL_SUFFIX",
     "TIMEOUT",
     "ccps_from_pdf",
@@ -1001,12 +835,7 @@ __all__ = [
     "download_eiopa_register",
     "download_esma_ccp",
     "download_file",
-    "download_gleif_level_1",
-    "download_gleif_level_2",
-    "download_latest_gleif",
     "esma_ccp_list",
     "export_form",
-    "gleif_file_name",
-    "latest_gleif_urls",
     "lei_is_valid",
 ]

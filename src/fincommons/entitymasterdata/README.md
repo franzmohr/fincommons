@@ -4,20 +4,25 @@ Module `entitymasterdata` builds one table that says who the counterparties of a
 
 **At a glance**
 
-- **Sources:** GLEIF Level 1 and Level 2 (or the history of [`fincommons.gleif`](../gleif/README.md), where it has been built), GLEIF's MIC-to-LEI mapping via [`fincommons.gleif`](../gleif/README.md#the-mic-to-lei-mapping), the ECB's lists of MFIs and investment funds, EIOPA's registers of insurance undertakings and IORPs, ESMA's lists of CCPs, and optionally a proprietary list of your own.
-- **Update:** `update_entitymasterdata` downloads every register on each run; run it daily or whenever the registers change.
+- **Sources:** GLEIF Level 1 and Level 2 and GLEIF's MIC-to-LEI mapping, read from the histories of [`fincommons.gleif`](../gleif/README.md); the ECB's lists of MFIs and investment funds, EIOPA's registers of insurance undertakings and IORPs, ESMA's lists of CCPs, and optionally a proprietary list of your own.
+- **GLEIF is received, not downloaded:** this module keeps no copy of GLEIF. It reads the histories of `fincommons.gleif`, and where one has not been built, `update_entitymasterdata` has that module build it; once it exists, carrying it forward is `fincommons.gleif`'s job.
+- **Update:** `update_entitymasterdata` downloads every register but GLEIF on each run; run it daily or whenever the registers change.
 - **Tables written:** in the Silver layer (the cleaned tables analyses read), `compact` (the entity master data set as it stands, one row per entity), and two histories of one row per version of an entity: `main` (the entity master data set) and `public` (the public sources alone).
 - **Needs:** network access to GLEIF, the ECB, EIOPA and ESMA (no credentials), and a Spark session with Delta. The two histories are Delta tables; `compact` is parquet by default, Delta on request or where the Silver layer is in a catalogue.
 
 ## Quick start
 
-1. Add an `entitymasterdata` section to `paths.yaml`:
+1. Add an `entitymasterdata` section to `paths.yaml`, and a `gleif` section for the GLEIF history this module reads:
 
 ```yaml
 entitymasterdata:
   landing: /data/entitymasterdata/landing
   bronze: /data/entitymasterdata/bronze
   silver: /data/entitymasterdata/silver
+gleif:
+  landing: /data/gleif/landing
+  bronze: /data/gleif/bronze
+  silver: /data/gleif/silver
 ```
 
 2. Create the folders and start Spark:
@@ -52,15 +57,15 @@ em.connect_to_entitymasterdata(spark, config_path) \
     .select("lei", "name", "country", "sector", "ultimate_parent_lei", "mic").show(5)
 ```
 
-The first run downloads the GLEIF Level 1 golden copy (about half a gigabyte zipped, 4.7 GB as csv), Level 2, every ECB list of PSRIs since 2014, and the current lists and registers of the ECB, EIOPA and ESMA.
+The first run downloads every ECB list of PSRIs since 2014 and the current lists and registers of the ECB, EIOPA and ESMA. Where the GLEIF histories have not been built yet, it has [`fincommons.gleif`](../gleif/README.md#quick-start) begin them from yesterday's publication, which means one full golden copy of each level (Level 1 is about half a gigabyte zipped) and the MIC-to-LEI file. Pass `gleif_start_date` to begin the history further back; GLEIF's publications are then read back to that day, which takes longer.
 
 **About the session.**
 
 - The two histories are Delta tables, so the session has to be built with the Delta extensions off-cluster, which needs the `delta-spark` package that comes with the `local` extra; on Databricks Delta is built in and the extra configuration is unnecessary. `compact` is written as parquet unless `file_format = 'delta'` asks for Delta or the configuration file addresses the Silver layer by catalogue name (see [Storage format and catalogue](#storage-format-and-catalogue)); a session built this way reads it either way.
 - The cores are stated as `local[20]` rather than through `spark.cores.max`, which only a standalone or Mesos master reads: a session built without a master comes up as `local[*]` and runs a task on every core the machine has, dividing the driver heap -- which in local mode is the memory of the whole run, since the executors live in that JVM -- among all of them. The FIRDS [README](../firds/README.md) says what that costs on a machine with many cores.
-- Sizing the cores, the heap and the scratch directory for your machine, and checking that the session got them, is in [Setting up a Spark session](../../../docs/spark-session.md). It also says why the import has to be given a session at all: without one, the GLEIF golden copy is read into a single pandas frame, which a machine of 8 GB does not survive.
+- Sizing the cores, the heap and the scratch directory for your machine, and checking that the session got them, is in [Setting up a Spark session](../../../docs/spark-session.md).
 
-**Optional, but recommended: build the GLEIF history first.** Where `paths.yaml` also has a `gleif` section and [`fincommons.gleif`](../gleif/README.md#quick-start) has built its history, this module reads names, countries and parents from that history and the MICs from its MIC-to-LEI table. Without the MIC-to-LEI table the column `mic` stays empty, with a warning.
+**Keeping GLEIF current is `fincommons.gleif`'s job.** Once its histories exist, this module reads them as they stand and does not carry them forward. Run [`gleif.update_gleif` and `gleif.update_gleif_mic_lei`](../gleif/README.md#running-it-on-a-schedule) before this module on each scheduled run, so that it reads GLEIF's newest state:
 
 ```python
 from fincommons import gleif
@@ -118,7 +123,7 @@ Two catch-all entities that no register carries are always in it:
 | `latest_record` | Whether it is the newest version of its entity, one that has ended included. |
 
 - **`main`** is keyed by `entity_key`: the LEI, or `internal:` and the `INTERNALID_1` of an entity the proprietary list holds without one. It has no `id`, since that number belongs to one build of `compact`.
-- **`public`** is keyed by `lei`. It has no `internal_id_*` columns, which the entity master data set itself adds, and it has `ref_date`: the reference date of the GLEIF data the build that began the version was made from -- the day of the golden copy of the Bronze layer, or of the latest publication of the history of [`fincommons.gleif`](../gleif/README.md). The reference date is kept with a version but is not part of what it states, so a newer copy of GLEIF that changed nothing about an entity begins no version of it. The columns stand in the order of `PUBLIC_HISTORY_COLUMNS` whichever way GLEIF was read.
+- **`public`** is keyed by `lei`. It has no `internal_id_*` columns, which the entity master data set itself adds, and it has `ref_date`: the reference date of the GLEIF data the build that began the version was made from -- the day of the latest publication the history of [`fincommons.gleif`](../gleif/README.md) had applied. The reference date is kept with a version but is not part of what it states, so a newer publication of GLEIF that changed nothing about an entity begins no version of it. The columns stand in the order of `PUBLIC_HISTORY_COLUMNS`.
 
 How a build is set against a history, and what that makes of an entity that changed, ended or came back, is under [The histories](#the-histories).
 
@@ -224,49 +229,45 @@ em.update_silver_entitymasterdata(spark, config_path)
 em.update_entitymasterdata(spark, config_path, file_format = "delta")
 ```
 
-**Download an earlier GLEIF golden copy by hand.** Take the link of the **csv** file in the *LEI-CDF* (Level 1) or *RR-CDF* (Level 2) column of [the golden copy download page](https://www.gleif.org/en/lei-data/gleif-golden-copy/download-the-golden-copy#/):
+**Begin the GLEIF history further back.** Where the histories of [`fincommons.gleif`](../gleif/README.md) have not been built, the update begins them from yesterday's publication; give an earlier day to have GLEIF's publications read back to it. Once the history exists, the day decides nothing.
 
 ```python
-em.download_gleif_level_1(config_path, "https://leidata-preview.gleif.org/storage/golden-copy-files/2026/07/24/1255025/20260724-0000-gleif-goldencopy-lei2-golden-copy.csv.zip")
-em.download_gleif_level_2(config_path, "https://leidata-preview.gleif.org/storage/golden-copy-files/2026/07/24/1255070/20260724-0000-gleif-goldencopy-rr-golden-copy.csv.zip")
+em.update_entitymasterdata(spark, config_path, gleif_start_date = "2025-01-01")
 ```
 
 ## Running it on a schedule
 
 `update_entitymasterdata` runs the whole pipeline:
 
-1. the downloads that can be automated ([Sources](#1-sources-and-the-landing-zone));
-2. the import of everything the landing zone holds into the Bronze layer ([The Bronze layer](#2-the-bronze-layer));
-3. the public history, then the history of the entity master data set and `compact` ([The public table](#3-the-public-table), [The final table](#4-the-final-table)), each carried forward to the day of the run.
+1. GLEIF, from [`fincommons.gleif`](#11-gleif-from-fincommonsgleif): its histories are read as they stand, and begun by that module where they have not been built;
+2. the downloads that can be automated ([Sources](#1-sources-and-the-landing-zone));
+3. the import of everything the landing zone holds into the Bronze layer ([The Bronze layer](#2-the-bronze-layer));
+4. the public history, then the history of the entity master data set and `compact` ([The public table](#3-the-public-table), [The final table](#4-the-final-table)), each carried forward to the day of the run.
 
 ```python
-em.update_entitymasterdata(
-    spark,
-    config_path,
-    url_gleif_level_1 = "https://leidata-preview.gleif.org/storage/...lei2-golden-copy.csv.zip",
-    url_gleif_level_2 = "https://leidata-preview.gleif.org/storage/...rr-golden-copy.csv.zip",
-)
+from fincommons import gleif
+
+gleif.update_gleif(spark, config_path, start_date="2025-01-01")
+gleif.update_gleif_mic_lei(spark, config_path)
+em.update_entitymasterdata(spark, config_path)
 ```
 
-- **Every register is downloaded on each run:** the GLEIF golden copies from the links given, or else the latest publication the Bronze layer lacks, and the list of CCPs and the registers of the ECB and EIOPA.
-- **The GLEIF links are optional.** Where they are not given, the latest golden copy is downloaded unless the Bronze layer holds one of its day. A link that is given is downloaded, and its failure stops the update, since it was asked for.
-- **Other download failures do not stop it.** A register whose download fails is logged as an error and the update carries on with the register the Bronze layer already holds -- so a cluster without internet access, a host that is down or a page that has changed does not stop the update.
+- **GLEIF is received, not downloaded.** A GLEIF history that is held is read as it stands and not carried forward, so run [`gleif.update_gleif` and `gleif.update_gleif_mic_lei`](../gleif/README.md#running-it-on-a-schedule) first, as above, so that this module reads their newest state. A history that has not been built is begun by `fincommons.gleif` from `gleif_start_date`, yesterday by default; its failure stops the update, since the table cannot be built without GLEIF. A MIC-to-LEI history that cannot be built is logged and leaves `mic` empty.
+- **Every other register is downloaded on each run:** the list of CCPs and the registers of the ECB and EIOPA.
+- **Their download failures do not stop it.** A register whose download fails is logged as an error and the update carries on with the register the Bronze layer already holds -- so a cluster without internet access, a host that is down or a page that has changed does not stop the update.
 - **`file_format`** is passed on to `compact`, so its storage format is chosen here as well; the histories are Delta tables. The tables are checked before anything is downloaded, so that a format `compact` refuses, or a table written before the histories, does not surface only after the downloads.
 - **A run carries each history forward to the day it runs on.** A second run on the same day replaces what the first recorded rather than adding to it, so a run can simply be repeated. Run it once a day at most where a version should mean a day; a register downloaded on a Friday that changed on the Tuesday is a version of the Friday.
-- **With the GLEIF history**, run [`gleif.update_gleif` and `gleif.update_gleif_mic_lei`](../gleif/README.md#running-it-on-a-schedule) first, so that this module reads their newest state.
 
 ## How it works
 
 ### 1 Sources and the landing zone
 
-**Every source can be fetched over the network, and `update_entitymasterdata` does so on every run; a register can still be placed in the landing zone by hand.** A register whose download fails is logged as an error and the update carries on with the register the Bronze layer already holds. A register placed by hand goes under the names given below: the Bronze import reads the reference date off the name of the file, so the name is what dates the register.
+**Every register but GLEIF can be fetched over the network, and `update_entitymasterdata` does so on every run; a register can still be placed in the landing zone by hand.** A register whose download fails is logged as an error and the update carries on with the register the Bronze layer already holds. A register placed by hand goes under the names given below: the Bronze import reads the reference date off the name of the file, so the name is what dates the register.
 
 The registers stored by hand as workbooks have to be saved as `.xlsx`. The legacy `.xls` format is not read -- doing so needs a package `fincommons` does not depend on -- and neither is anything else. A file the import leaves alone is named in a warning rather than passed over in silence, because in a folder filled by hand the likeliest reason for a file of the wrong kind is the register having been saved in the wrong format.
 
 | Register | Download | Landing folder | File name |
 | --- | --- | --- | --- |
-| GLEIF Level 1 | `download_latest_gleif`, `download_gleif_level_1` | `gleif/level_1` | as GLEIF published it, beginning with the reference date |
-| GLEIF Level 2 | `download_latest_gleif`, `download_gleif_level_2` | `gleif/level_2` | as GLEIF published it |
 | ECB investment funds | `download_ecb_investment_fund` | `ecb/investment_fund` | `IF_<year>_<month>.xlsx`, `IF_<year>_Q<quarter>.xlsx` |
 | ECB MFIs | `download_ecb_mfi` | `ecb/mfi` | `<YYYYMMDD>.csv` (or `YYYYMMDD.xlsx` by hand) |
 | ECB FVCs | `download_ecb_fvc` | `ecb/fvc` | `FVC_<year>_Q<quarter>.xlsx` |
@@ -277,49 +278,21 @@ The registers stored by hand as workbooks have to be saved as `.xlsx`. The legac
 
 The folders are below the `landing` path of the `entitymasterdata` section.
 
-#### 1.1 GLEIF data
-
-##### 1.1.1 Level 1 data
-
-GLEIF Level 1 data links an LEI to the name and the country of the entity it identifies. GLEIF publishes the golden copy three times a day, and the link of a file changes with every publication. Its [Golden Copy API](https://goldencopy.gleif.org/api/v2/golden-copies/publishes/latest) names the files of the latest one, and `download_latest_gleif` downloads Level 1 and Level 2 from there -- each only where the Bronze layer holds no golden copy of that day, since Level 1 is about half a gigabyte zipped and a second publication of the same day differs by hours. `update_entitymasterdata` does this on every run.
-
-```python
-em.download_latest_gleif(config_path)
-```
-
-An earlier golden copy, or one the API cannot be reached for, is downloaded from its link instead. The links are on [the golden copy download page](https://www.gleif.org/en/lei-data/gleif-golden-copy/download-the-golden-copy#/): take the link of the **csv** file in the *LEI-CDF* column and pass it as `url`.
-
-```python
-em.download_gleif_level_1(config_path, "https://leidata-preview.gleif.org/storage/golden-copy-files/2026/07/24/1255025/20260724-0000-gleif-goldencopy-lei2-golden-copy.csv.zip")
-```
-
-The file is stored under the name GLEIF published it with, which begins with the reference date. A link that is not the link of a file is refused before anything is fetched.
-
 **A download either leaves the file it was asked for or leaves nothing at all.** The landing zone is not a scratch directory -- the Bronze import reads the reference date off the name of a file, so a file under the name of a register is a claim that the register is there.
 
 - An error answer from the server is therefore raised rather than stored, and so is an answer that does not open as an archive, which is what a stale link, a proxy or a login wall returns with a success status.
 - The bytes are written under a name ending in `.part` and given the name the Bronze import looks for only once they are all there, so an interrupted download leaves nothing behind either.
 - Requests carry a timeout, so a stalled connection does not hold the run indefinitely.
 
-This matters most for GLEIF, because the address of the golden copy changes with every release: a link taken from the download page some time ago is the failure to expect, not an exotic one. Its error page, stored under the name of the register, would break the Bronze import, and -- since a file that cannot be read stays in the landing zone by design -- every later run as well, including the import of the other six registers, until it is removed by hand.
+An error page stored under the name of a register would break the Bronze import, and -- since a file that cannot be read stays in the landing zone by design -- every later run as well, including the import of the other registers, until it is removed by hand.
 
-##### 1.1.2 Level 2 data
+#### 1.1 GLEIF, from fincommons.gleif
 
-The second GLEIF data set covers the ownership relationships between legal entities, from which the module takes the ultimate parent of an entity and, for a fund, the company that manages it. `download_latest_gleif` downloads it with Level 1; by hand, take the link of the **csv** file in the *RR-CDF* column of the same page.
+**This module keeps no copy of GLEIF: the names, countries and parents of the entities are read from the history of [`fincommons.gleif`](../gleif/README.md), and the MICs from its MIC-to-LEI history.** The configuration file therefore needs a `gleif` section. GLEIF Level 1 links an LEI to the name and the country of the entity it identifies; Level 2 holds the relationships between legal entities, from which the module takes the ultimate parent of an entity and, for a fund, the company that manages it. They are read as they stand for the public table, and as they stood on a day for `entities_as_of` and the sector counts; for a day before the history was begun, the state it was begun with is read.
 
-```python
-em.download_gleif_level_2(config_path, "https://leidata-preview.gleif.org/storage/golden-copy-files/2026/07/24/1255070/20260724-0000-gleif-goldencopy-rr-golden-copy.csv.zip")
-```
+**Where a history has not been built, `update_entitymasterdata` has `fincommons.gleif` build it** -- `take_gleif` calls `gleif.update_gleif` from `gleif_start_date`, yesterday by default, and `gleif.update_gleif_mic_lei`. Where it has been built, nothing is downloaded: carrying it forward is that module's business. `gleif_history_held` says whether the history is there; a build that is asked for without it raises `FileNotFoundError` naming the functions that build it.
 
-##### 1.1.3 GLEIF from its history
-
-**Where the configuration file has a `gleif` section and the history of [`fincommons.gleif`](../gleif/README.md) has been built, the names, countries and parents of the entities are read from that history rather than from the golden copies this module's own Bronze layer holds.** They are read as they stand for the public table, and as they stood on a day for `entities_as_of` and the sector counts. For a day before the history was begun, the state it was begun with is read.
-
-Without it, this module reads its own golden copies, as it always has. `gleif_history_held` says which applies. The golden copies are still downloaded and imported by `update_entitymasterdata` either way.
-
-##### 1.1.4 MICs from the gleif module
-
-The market identifier codes (MIC) an entity operates come from the MIC-to-LEI history of [`fincommons.gleif`](../gleif/README.md#the-mic-to-lei-mapping), which `gleif.update_gleif_mic_lei` keeps; this module reads it and downloads nothing for it. Where the configuration file has no `gleif` section or the history has not been built, `mic` is left empty and a warning says so; the update is not stopped, since the MICs add an identifier to entities the table describes already.
+The market identifier codes (MIC) an entity operates are not needed to build the table, so a MIC-to-LEI history that cannot be built does not stop the update: `mic` is left empty and a warning says so.
 
 #### 1.2 ECB data
 
@@ -415,16 +388,10 @@ The list used to be taken from a reviewed copy kept by hand on GitHub. Reading E
 **`update_from_landing_to_bronze` brings every register the landing zone holds into parquet, one entry per register and reference date, and removes a file from the landing zone only once it has been written.**
 
 ```python
-em.update_from_landing_to_bronze(config_path, spark)
+em.update_from_landing_to_bronze(config_path)
 ```
 
-A file that cannot be read stops the run and stays where it is, rather than leaving a gap in the Bronze layer that nothing points at.
-
-**Pass the Spark session: it is what lets the GLEIF golden copies be imported on a small machine.** The Level 1 copy is about half a gigabyte zipped and 4.7 GB as csv over some two hundred columns; read into one pandas frame it needs more memory than a machine of 8 GB has, where the kernel kills the import. Given a session, the copy is read in splits and written without ever being held, and the import stays near 1.3 GB. The other registers are small enough that the session does not matter, and the stage runs without one as it always has -- the two GLEIF functions then read with pandas, which is still the right thing on a machine with the memory for it.
-
-The session is asked for rather than taken from whichever one happens to be active. No module of this package opens a session, and a stage whose reader depended on one another stage had left behind would read the same file in two ways for reasons its caller cannot see.
-
-A GLEIF entry in the Bronze layer is therefore a parquet *directory* where a session was given and a parquet *file* where it was not. Both are read the same way, by `spark.read.parquet`, and the Silver layer picks up whichever is there.
+A file that cannot be read stops the run and stays where it is, rather than leaving a gap in the Bronze layer that nothing points at. Every register is small enough to be read without a Spark session; GLEIF, the one that is not, does not pass through this module's Bronze layer at all.
 
 ### 3 The public table
 
@@ -533,7 +500,7 @@ An entity of the list without an LEI that is given one later begins anew under i
 - **A day is applied in one Delta commit,** which rewrites the history whole and names the day in its `userMetadata` -- `entitymasterdata-silver-public:2026-11-28` -- so that the last day applied is read off the table even where nothing changed on it.
 - **A table of one row per entity is refused.** A `public` or `main` table stored as parquet, or as Delta without `valid_from`, is what the module wrote before it kept a history. The update refuses it rather than beginning a history over it that would say nothing of the snapshots the Bronze layer still holds: move it aside and run `rebuild_entitymasterdata_history`, then `update_silver_entitymasterdata`.
 
-**`rebuild_entitymasterdata_history` builds the public history from every snapshot the Bronze layer holds,** one commit per day: each reference date of a snapshot of any register, GLEIF's golden copies included, combined by `entities_as_of`. It replaces the history there is, so it is the way to begin a history over snapshots collected before it, or to take in a day before the last one applied; the versions replaced stay readable by Delta's time travel until they are vacuumed. `main` is not rebuilt -- the proprietary list keeps no past of its own -- and is carried forward from where it stands by the next update. Where GLEIF is read from the history of `fincommons.gleif`, which changes on more days than the Bronze layer holds snapshots of, `days` can add the days in between.
+**`rebuild_entitymasterdata_history` builds the public history from every snapshot the Bronze layer holds,** one commit per day: each reference date of a snapshot of any register, combined by `entities_as_of` with GLEIF as its history stood on that day. It replaces the history there is, so it is the way to begin a history over snapshots collected before it, or to take in a day before the last one applied; the versions replaced stay readable by Delta's time travel until they are vacuumed. `main` is not rebuilt -- the proprietary list keeps no past of its own -- and is carried forward from where it stands by the next update. GLEIF's history changes on more days than the Bronze layer holds snapshots of, so `days` can add the days in between.
 
 ```python
 em.rebuild_entitymasterdata_history(spark, config_path)
@@ -575,7 +542,7 @@ FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render entitymasterdata-sector-repo
 
 - Each date combines the latest snapshot of every register on or before it by the rules the public table is built by (`entities_as_of`), so the report is the history of the registers in miniature.
 - A register with no snapshot by a date is shown as not yet collected rather than as zero.
-- GLEIF is the exception among the snapshots: where no golden copy of the date or before is held the earliest one is used, since it is the frame the registers are joined onto rather than a statement about a sector.
+- GLEIF is read from its history as it stood on each date; for a date before the history was begun, the state it was begun with is used, since GLEIF is the frame the registers are joined onto rather than a statement about a sector.
 - The counts are written to `sector_counts.parquet` and the snapshots behind them to `sector_snapshots.parquet`, in the Silver folder of the module, which is where the template reads them. `sector_counts_over_time` returns the same two frames without writing them.
 
 ## Reference
@@ -584,11 +551,11 @@ FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render entitymasterdata-sector-repo
 
 | Key in the `entitymasterdata` section | Holds | Catalogue name allowed? |
 | --- | --- | --- |
-| `landing` | the downloaded registers, in `gleif/level_1`, `gleif/level_2`, `ecb/investment_fund`, `ecb/mfi`, `ecb/fvc`, `ecb/psri`, `eiopa/insurance_undertaking`, `eiopa/iorp`, `esma/ccp` | no, a directory |
+| `landing` | the downloaded registers, in `ecb/investment_fund`, `ecb/mfi`, `ecb/fvc`, `ecb/psri`, `eiopa/insurance_undertaking`, `eiopa/iorp`, `esma/ccp` | no, a directory |
 | `bronze` | the imported registers as parquet, in the same folders, plus `internal/entitymasterdata_internal.csv`, the proprietary list | no, a directory |
 | `silver` | the tables `public`, `main` and `compact`, and the sector counts | yes, as `table: <catalogue>.<schema>` (see [Storage format and catalogue](#storage-format-and-catalogue)) |
 
-A `gleif` section, read by [`fincommons.gleif`](../gleif/README.md#configuration), switches on reading GLEIF from its history and the MICs.
+A `gleif` section, read by [`fincommons.gleif`](../gleif/README.md#configuration), is required: it is where the GLEIF history and the MIC-to-LEI history this module reads are kept.
 
 ### Functions
 
@@ -598,7 +565,7 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 
 | Function | What it does |
 | --- | --- |
-| `update_entitymasterdata(spark, config_path, url_gleif_level_1=None, url_gleif_level_2=None, file_format=None)` | The whole pipeline: downloads, Bronze import, the two histories carried forward to today, `compact`. |
+| `update_entitymasterdata(spark, config_path, gleif_start_date=None, file_format=None)` | The whole pipeline: GLEIF from `fincommons.gleif`, downloads, Bronze import, the two histories carried forward to today, `compact`. |
 | `connect_to_entitymasterdata(spark, config_path, table="compact")` | Open `"compact"`, `"main"` or `"public"`. |
 | `entities_on(spark, config_path, day, table="main")` | The version of every entity that held on `day`, from the history `"main"` or `"public"`. |
 | `rebuild_entitymasterdata_history(spark, config_path, days=None)` | Build the public history afresh from every snapshot of the Bronze layer, or from `days`; returns what each day did. |
@@ -611,12 +578,11 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 
 | Function | What it does |
 | --- | --- |
-| `download_latest_gleif(config_path)` | GLEIF Level 1 and Level 2 of the latest publication, unless the Bronze layer holds one of its day. |
-| `download_gleif_level_1(config_path, url)`, `download_gleif_level_2(config_path, url)` | A GLEIF golden copy from its link. |
+| `take_gleif(spark, config_path, start_date=None)` | Have `fincommons.gleif` build the GLEIF and MIC-to-LEI histories where they have not been built; nothing is downloaded where they have. |
 | `download_ecb_investment_fund`, `download_ecb_mfi`, `download_ecb_fvc`, `download_ecb_psri` | The ECB's lists (each takes `config_path`). |
 | `download_eiopa_insurance_undertaking`, `download_eiopa_iorp` | EIOPA's registers (each takes `config_path`). |
 | `download_esma_ccp(config_path)` | ESMA's lists of CCPs. |
-| `update_from_landing_to_bronze(config_path, spark=None)` | Import everything the landing zone holds into the Bronze layer. |
+| `update_from_landing_to_bronze(config_path)` | Import everything the landing zone holds into the Bronze layer. |
 | `update_silver_entitymasterdata_public(spark, config_path, day=None)` | Carry the public history forward to `day`, today where left out. |
 | `update_silver_entitymasterdata(spark, config_path, file_format=None, day=None)` | Carry the history of the entity master data set forward to `day`, and write `compact`. |
 
@@ -624,7 +590,8 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 
 | Function | What it does |
 | --- | --- |
-| `gleif_history_held(spark, config_path)` | Whether GLEIF is read from the history of `fincommons.gleif`. |
+| `gleif_history_held(spark, config_path)` | Whether the GLEIF history of `fincommons.gleif` has been built. |
+| `require_gleif_history(spark, config_path)` | Raise `FileNotFoundError` where it has not. |
 | `gleif_from_history(spark, config_path, day=None)` | GLEIF's entities and relationships from that history, in this module's names. |
 | `gleif_mic_lei(spark, config_path)` | The MICs GLEIF links to each LEI now, or `None` where the history has not been built. |
 | `combine_registers(...)` | The rules the public table is built by, applied to one snapshot of each register. |
@@ -635,13 +602,13 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 | `ref_silver_public`, `ref_silver_main`, `ref_silver_compact`, `path_silver_public`, `path_silver_main`, `path_silver_compact`, `path_landing_*`, `path_bronze_*` | Where the files and tables live. |
 | `migrate_folder_names(config_path)` | Rename the hyphenated folders and files of an older lake to the snake_case names the module reads. |
 
-**Constants:** `LEI_OTHER`, `LEI_UNKNOWN`, `ESMA_EU_CCP_URL`, `ESMA_TC_CCP_URL`, `ESMA_CCP_MINIMUM`, `GLEIF_LATEST_URL`, `COLUMNS` (the columns of `compact`, in order), `PUBLIC_HISTORY_COLUMNS` and `MAIN_HISTORY_COLUMNS` (those of the two histories).
+**Constants:** `LEI_OTHER`, `LEI_UNKNOWN`, `ESMA_EU_CCP_URL`, `ESMA_TC_CCP_URL`, `ESMA_CCP_MINIMUM`, `COLUMNS` (the columns of `compact`, in order), `PUBLIC_HISTORY_COLUMNS` and `MAIN_HISTORY_COLUMNS` (those of the two histories).
 
 ### Further reading
 
 - [Lenoci and Letizia (2021)](https://link.springer.com/chapter/10.1007/978-3-030-66891-4_6), the approach the table follows.
 - The handbook chapter, [`docs/handbook/01-entitymasterdata.tex`](../../../docs/handbook/01-entitymasterdata.tex).
-- [`fincommons.gleif`](../gleif/README.md), the GLEIF history and MIC-to-LEI mapping this module reads where they have been built.
+- [`fincommons.gleif`](../gleif/README.md), the GLEIF history and MIC-to-LEI mapping this module reads.
 
 ### Tests
 
@@ -650,12 +617,12 @@ The module is covered by the tests in `tests/test_entitymasterdata.py` and, for 
 | Group | Covers |
 | --- | --- |
 | the data lake | creating the directory tree, including below a directory that does not exist yet, repeating the call, refusing an unknown table name, reporting a table that has never been built, and the package not re-exporting the modules its submodules import |
-| the downloads | that a GLEIF file keeps the name it was published under, that a link carrying a query string or a fragment still yields that name, that a link which is not a file is refused, that every request carries a timeout, that the connection is closed when the download fails, and that an error answer, an answer that is not an archive and an interrupted download all leave the landing zone as it was; that the ECB's lists are found on its pages, only the lists the Bronze layer lacks are unpacked and an answer that is not the list of MFIs is refused; and that EIOPA's form is read off the page and sent for the CSV export, asked for again when it is turned away, and refused where the answer is not the register; and that ESMA's lists of CCPs are read for Table 1 alone, a wrapped LEI is joined, a struck-through row counts as withdrawn and a CCP recognised again as current, a list read as naming too few CCPs is refused and an answer that is not a pdf does not replace the list held |
-| the Bronze layer | the reference date read off the name, the file leaving the landing zone only once it has been written -- the list of CCPs included, one per day of download, with an undated list of an earlier version dated by the day it was written -- a file that cannot be read staying where it is, files of another kind being left alone and named in a warning, the monthly and the quarterly list of investment funds, a missing LEI staying missing, MFI postcodes kept as text, and the import carrying on where the list of CCPs was never downloaded; the MFI list and EIOPA's registers read from their CSV as text, both spellings of EIOPA's dates, a workbook with mixed cells, and the lists of FVCs and PSRIs dated at the end of their period |
-| the public table | the name and country from GLEIF, the sector each register contributes, which register wins where two describe the same entity, the fund characteristics surviving a register that outranks the fund register, a register that carries an LEI twice answering the same way whichever order the file holds the rows in, telling the two Level 2 relationships apart, reading only the relationships that are still active, the fallback sector for an unrecognised MFI category, using the most recent register, and reporting a register the Bronze layer never received |
+| the downloads | that every request carries a timeout, that the connection is closed when the download fails, and that an error answer, an answer that is not an archive and an interrupted download all leave the landing zone as it was; that the ECB's lists are found on its pages, only the lists the Bronze layer lacks are unpacked and an answer that is not the list of MFIs is refused; and that EIOPA's form is read off the page and sent for the CSV export, asked for again when it is turned away, and refused where the answer is not the register; and that ESMA's lists of CCPs are read for Table 1 alone, a wrapped LEI is joined, a struck-through row counts as withdrawn and a CCP recognised again as current, a list read as naming too few CCPs is refused and an answer that is not a pdf does not replace the list held |
+| the Bronze layer | the reference date read off the name, a value pandas would take for missing kept as written, a file that dies while being written leaving nothing behind, the file leaving the landing zone only once it has been written -- the list of CCPs included, one per day of download, with an undated list of an earlier version dated by the day it was written -- a file that cannot be read staying where it is, files of another kind being left alone and named in a warning, the monthly and the quarterly list of investment funds, a missing LEI staying missing, MFI postcodes kept as text, and the import carrying on where the list of CCPs was never downloaded; the MFI list and EIOPA's registers read from their CSV as text, both spellings of EIOPA's dates, a workbook with mixed cells, and the lists of FVCs and PSRIs dated at the end of their period |
+| the public table | the name and country from GLEIF, the sector each register contributes, which register wins where two describe the same entity, the fund characteristics surviving a register that outranks the fund register, a register that carries an LEI twice answering the same way whichever order the file holds the rows in, telling the two Level 2 relationships apart, reading only the relationships that are still active, the fallback sector for an unrecognised MFI category, GLEIF read as its history stands now, and reporting a register the Bronze layer never received |
 | how an LEI is written | a trailing space, lower case and a non-breaking space in a register, a parent written differently in the Level 2 data, and an LEI still malformed being named with its register |
 | the entity master data set | the public data passing through, the catch-all entities and the form of their LEIs, the numbering, the promised columns, what a proprietary list displaces -- written differently included --, entities without an LEI, leading zeros, a list describing an LEI twice, carrying a column the table does not have or no LEI column being refused, and the storage format of `compact` |
-| GLEIF and MICs from `fincommons.gleif` | names, countries and parents read from the GLEIF history as they stand and as they stood; every MIC an entity operates, as a sorted list; the MICs of now and of a day; the table built without the MIC-to-LEI history; an entity the proprietary list describes keeping its MICs; a `MIC` column in the proprietary list being refused |
+| GLEIF and MICs from `fincommons.gleif` | a history that is held read and not downloaded, one that is missing begun by `fincommons.gleif` from yesterday or from the day given, its failure stopping the update and a failed MIC-to-LEI history not, nothing built without the history; names, countries and parents read from the GLEIF history as they stand and as they stood; every MIC an entity operates, as a sorted list; the MICs of now and of a day; the table built without the MIC-to-LEI history; an entity the proprietary list describes keeping its MICs; a `MIC` column in the proprietary list being refused |
 | the histories and `compact` | a key that is new, unchanged, changed, emptied, gone or back; a newer reference date alone beginning no version; what held on a day; the last day undone and applied again; the key of an entity without an LEI; the public history carried from one day to the next, rebuilt from every snapshot, replaced by a rebuild and agreeing with `entities_as_of`; a day before the last one refused; the list corrected on the day, changed on a later one, an entity taken off it; `compact` as the versions in force; an entity without an LEI and an `INTERNALID_1`, or two sharing one, refused; a table written before the history refused in either format; the histories being Delta whatever `compact` is; and each day named by its commit |
 
 Some of these are worth naming, because they are pinned to rules that are easy to undo by accident rather than to behaviour that would obviously break:
@@ -678,9 +645,10 @@ pytest tests/test_entitymasterdata.py
 
 ## Troubleshooting
 
-- **The Bronze import stops on a file it cannot read, on every run.** A file that cannot be read stays in the landing zone by design -- often a GLEIF error page stored from a stale link by hand. Remove it from the landing zone; then download from a fresh link.
+- **The Bronze import stops on a file it cannot read, on every run.** A file that cannot be read stays in the landing zone by design -- often an error page stored from a stale link by hand. Remove it from the landing zone; then download from a fresh link.
 - **A register saved by hand is ignored, with a warning.** Only `.xlsx` workbooks (and `.csv` where the register comes as one) are read, not `.xls`. Save it again as `.xlsx`.
-- **The import of the GLEIF golden copy is killed on a machine with 8 GB.** It was read with pandas. Pass the session: `update_from_landing_to_bronze(config_path, spark)`.
+- **The build raises `FileNotFoundError` naming `fincommons.gleif`.** The GLEIF history has not been built, or `paths.yaml` has no `gleif` section. Add the section and run `update_entitymasterdata`, which begins the history, or `gleif.update_gleif`.
+- **The names are not GLEIF's latest.** This module reads the GLEIF history as it stands and does not carry it forward; run `gleif.update_gleif` before it.
 - **An update is refused because of the format.** `compact` keeps the format it is stored in, and parquet is refused for a table in a catalogue. Delete the directory before the first update in the new format.
 - **An update is refused with "Move it aside".** The `public` or `main` table was written before the module kept a history, as one row per entity. Move the directory aside, run `rebuild_entitymasterdata_history`, then `update_silver_entitymasterdata`.
 - **An update is refused because the day is before the last one applied.** A history is carried forward one day at a time. Run `rebuild_entitymasterdata_history` to take in an earlier day of the public history.
