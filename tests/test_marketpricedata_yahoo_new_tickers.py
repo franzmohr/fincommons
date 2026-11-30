@@ -227,3 +227,45 @@ def test_an_empty_dividend_layer_beside_a_history_of_closes_is_filled_once(
     fake.calls.clear()
     run(date(2026, 9, 9))
     assert [c["start"] for c in fake.calls] == ["2026-08-25"]
+
+
+class SilentFor(FakeYahoo):
+    """Answers like :class:`FakeYahoo`, but with nothing for the delisted tickers."""
+
+    def __init__(self, delisted):
+        super().__init__()
+        self.delisted = set(delisted)
+
+    def download(self, tickers, start, end, auto_adjust, actions, progress):
+        answer = super().download(tickers, start, end, auto_adjust, actions, progress)
+        return answer.drop(columns=[c for c in answer.columns if c[1] in self.delisted])
+
+
+def test_a_delisted_ticker_kept_in_the_mapping_does_not_fail_a_current_layer(
+        spark, data_lake, monkeypatch, caplog):
+    """The mapping keeps delisted tickers for historic reasons. On a day the
+    others are current they are all a run asks for, and their silence is a
+    warning, not a failed download."""
+    fake = SilentFor({"DEAD.VI"})
+    monkeypatch.setattr(bronze_yahoo, "_yfinance", lambda: fake)
+    monkeypatch.setattr(bronze_yahoo, "YAHOO_BATCH_PAUSE", 0)
+    table = mapping(("AT0000743059", "OMV.VI"), ("AT0000000001", "DEAD.VI"))
+
+    run_on(monkeypatch, date(2026, 9, 8), spark, table, data_lake)
+    with caplog.at_level("WARNING", logger="fincommons.marketpricedata.bronze_yahoo"):
+        run_on(monkeypatch, date(2026, 9, 8), spark, table, data_lake)
+
+    assert fake.calls[-1]["tickers"] == ["DEAD.VI"]
+    assert "no price for any of the 1 tickers new to the layer: DEAD.VI" in caplog.text
+
+
+def test_an_answer_with_nothing_for_any_held_ticker_still_fails(spark, data_lake, monkeypatch):
+    fake = SilentFor(set())
+    monkeypatch.setattr(bronze_yahoo, "_yfinance", lambda: fake)
+    monkeypatch.setattr(bronze_yahoo, "YAHOO_BATCH_PAUSE", 0)
+    table = mapping(("AT0000743059", "OMV.VI"))
+    run_on(monkeypatch, date(2026, 9, 8), spark, table, data_lake)
+
+    fake.delisted = {"OMV.VI"}
+    with pytest.raises(RuntimeError, match="no price for any"):
+        run_on(monkeypatch, date(2026, 9, 15), spark, table, data_lake)

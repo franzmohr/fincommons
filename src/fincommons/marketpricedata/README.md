@@ -644,6 +644,8 @@ Extending the coverage is a matter of adding rows to that file rather than of ch
 
 **A ticker added to a lake that already holds a history is asked for its own.** A run carries on from the partitions of its Bronze layer, which every ticker shares, so a row added after the first run would otherwise only ever be asked for the last fortnight. A ticker the layer holds no price for is therefore asked for from `YAHOO_NEW_TICKER_FIRST_DATE`, the start of 2020 -- not from 2000, because the European listings above number in the thousands -- unless its row gives a `first_date` of its own, as the Vietnamese rows do (2010, the first year Yahoo has).
 
+**The tickers of delisted instruments stay in the mapping, for historic reasons.** A ticker Yahoo has never answered for is new to the layer on every run and is asked for its history each time. On a day the closes are already current, such tickers are all a run asks for, and an answer with nothing for them is named in a warning rather than raised: a run fails for an empty answer only when it asked for a ticker the layer already holds.
+
 **The tickers are asked for `YAHOO_BATCH_SIZE` at a time with a pause between batches**, because Yahoo does not refuse a client that asks too fast but answers it with no prices, which a run would read as tickers that did not trade.
 
 #### Commodities
