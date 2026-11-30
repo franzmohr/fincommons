@@ -777,7 +777,8 @@ def find_issues(spark, config_path, codes=None):
     Returns
     -------
     pyspark.sql.DataFrame
-        One row per issue, in the columns of :data:`issues_schema`.
+        One row per issue, in the columns of :data:`issues_schema`. The issues
+        are computed when the function is called, not when the frame is read.
     """
     facts = read_silver(spark, ref_silver_facts(config_path))
     filings = read_silver(spark, ref_silver_filings(config_path))
@@ -799,11 +800,19 @@ def find_issues(spark, config_path, codes=None):
         "figures": annual_figures(facts, filings).cache(),
     }
 
-    found = run_checks(state, CHECKS, KEYS, catalogue_dataset=DATASET)
-    return (found
-            .withColumn(CHECKED_COLUMN,
-                        func.lit(datetime.date.today()).cast("date"))
-            .select(*issues_schema.names))
+    # The issues are computed here, so that the frames cached for the checks
+    # can be released before they are returned: a cached frame stays in the
+    # session until it is released, and a caller has no hold on these.
+    try:
+        found = run_checks(state, CHECKS, KEYS, catalogue_dataset=DATASET)
+        return (found
+                .withColumn(CHECKED_COLUMN,
+                            func.lit(datetime.date.today()).cast("date"))
+                .select(*issues_schema.names)
+                .localCheckpoint())
+    finally:
+        state["figures"].unpersist()
+        dei.unpersist()
 
 
 def update_silver_edinet_quality(spark, config_path, codes=None,
@@ -835,7 +844,7 @@ def update_silver_edinet_quality(spark, config_path, codes=None,
         config_path=config_path,
     ) as outcome:
         ref = ref_silver_issues(config_path)
-        found = find_issues(spark, config_path, codes).cache()
+        found = find_issues(spark, config_path, codes)
 
         existing = None
         if silver_table_exists(spark, ref):
