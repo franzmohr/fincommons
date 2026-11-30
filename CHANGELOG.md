@@ -4,7 +4,17 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
-## Unreleased
+## 0.7.0
+
+The entity master data keeps a history: `public` and `main` hold one row per
+version of an entity, and `compact` the versions in force. It receives GLEIF
+from `fincommons.gleif` and keeps no copy of its own, beginning that
+module's history where it has not been built. `esef` gains a market
+comparison in the analyst factsheet and four checks that hold a report
+against the issuer's next one, and the handbook is a Quarto book. The
+removed GLEIF downloads and folders of `entitymasterdata`, the arguments of
+`update_entitymasterdata` and `update_from_landing_to_bronze`, and
+`connect_to_entitymasterdata` opening `compact` change the public API.
 
 ### Added
 
