@@ -256,7 +256,10 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date,
     :data:`YAHOO_REVISIT_DAYS` days of what is held are asked for again. A
     ticker that comes back with nothing is named in a warning and the others
     are written; an answer with nothing for any ticker is raised, because it is
-    a failed download and not a quiet day.
+    a failed download and not a quiet day. The exception is a run that asks
+    only for tickers the layer has never received a price for: the mapping
+    keeps the tickers of delisted instruments for historic reasons, and their
+    silence is named in a warning.
 
     Parameters
     ----------
@@ -344,6 +347,19 @@ def download_yahoo_prices(spark, mapping, identifier, parquet_path, min_date,
                                               "value": "VALUE"})
 
     returned = set(yahoo_data["yahoo"]) if "yahoo" in yahoo_data else set()
+    if not returned and new and set(tickers) <= new:
+        # The mapping keeps the tickers of instruments that are no longer
+        # listed, for the history they have or had at the source. Such a
+        # ticker is new to a layer that never received a price for it, and on
+        # a day the others are current it is all a run asks for. Its silence
+        # is then no failed download but the delisting, and is written down
+        # like a ticker missing from a larger answer.
+        logger.warning(
+            "Yahoo Finance returned no price for any of the %d tickers new "
+            "to the layer: %s", len(tickers), ", ".join(tickers),
+            extra=context(module="marketpricedata", layer="bronze",
+                          source=os.path.basename(parquet_path.rstrip("/\\"))))
+        return
     if not returned:
         raise RuntimeError(
             f"Yahoo Finance returned no price for any of the {len(tickers)} "

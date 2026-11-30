@@ -67,6 +67,10 @@ cache. The public API gains functions and changes none.
 
 ### Fixed
 
+- `marketpricedata`: a run of the Yahoo listed instruments on a day the
+  closes are current no longer fails because the tickers of delisted
+  instruments, kept in the mapping for historic reasons, return nothing;
+  their silence is a warning.
 - `esef.quality`, `edinet.quality` and `sec.quality`: `find_issues` releases
   the frames it caches for the checks, and `firds.history.apply_changes` the
   plan it caches. They stayed cached for the life of the session, since
