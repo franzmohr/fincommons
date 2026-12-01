@@ -146,6 +146,20 @@ def path_bronze_norgesbank_nowa(config_path):
     return os.path.join(path_bronze_norgesbank(config_path), "nowa")
 
 
+def path_bronze_nationalbanken(config_path):
+    return os.path.join(path_bronze_base(config_path), "nationalbanken")
+
+def path_bronze_nationalbanken_destr(config_path):
+    return os.path.join(path_bronze_nationalbanken(config_path), "destr")
+
+
+def path_bronze_hkma(config_path):
+    return os.path.join(path_bronze_base(config_path), "hkma")
+
+def path_bronze_hkma_hibor(config_path):
+    return os.path.join(path_bronze_hkma(config_path), "hibor")
+
+
 def path_bronze_boc(config_path):
     return os.path.join(path_bronze_base(config_path), "boc")
 
@@ -544,6 +558,10 @@ def create_directory_tree(config_path):
                    path_bronze_norgesbank_nowa(config_path),
                    path_bronze_boc(config_path),
                    path_bronze_boc_corra(config_path),
+                   path_bronze_nationalbanken(config_path),
+                   path_bronze_nationalbanken_destr(config_path),
+                   path_bronze_hkma(config_path),
+                   path_bronze_hkma_hibor(config_path),
                    path_bronze_internal_marketpricedata(config_path),
                    path_bronze_yahoo_marketpricedata(config_path),
                    path_bronze_yahoo_dividends(config_path),

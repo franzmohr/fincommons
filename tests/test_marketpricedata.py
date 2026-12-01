@@ -2307,6 +2307,15 @@ def boc_json(*rows):
         .encode("utf-8")
 
 
+def statbank_csv(*rows):
+    """An answer of the Statbank API in bulk CSV: a day written as 2026M10D30,
+    a decimal comma, ``..`` for a day without a rate, and not in date order."""
+    lines = ["INSTRUMENT;LAND;OPGOER;TID;INDHOLD"] + [
+        f"DESTR Referencerente;DK: Danmark;Daglige renter (procent);{d[:4]}M{d[5:7]}D{d[8:]};{v}"
+        for d, v in rows]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 #: Each of the five, with an answer holding one rate on 2026-10-30, the
 #: identifier it reaches the table under and that rate.
 CENTRAL_BANKS = {
@@ -2317,6 +2326,8 @@ CENTRAL_BANKS = {
     "RIKSBANK": (lambda: riksbank_json(("2026-10-30", 1.665)), "ON-SWESTR", 1.665),
     "NORGESBANK": (lambda: norgesbank_csv(("2026-10-30", "4.5", "N")), "ON-NOWA", 4.5),
     "BOC": (lambda: boc_json(("2026-10-30", "2.2500")), "ON-CORRA", 2.25),
+    "NATIONALBANKEN": (lambda: statbank_csv(("2026-10-31", ".."), ("2026-10-30", "1,7850")),
+                       "ON-DESTR", 1.785),
 }
 
 
@@ -2350,7 +2361,8 @@ def test_a_central_bank_answer_without_a_rate_leaves_the_bronze_layer_alone(
     path = {"SNB": mp.path_bronze_snb_saron, "BOJ": mp.path_bronze_boj_tona,
             "RIKSBANK": mp.path_bronze_riksbank_swestr,
             "NORGESBANK": mp.path_bronze_norgesbank_nowa,
-            "BOC": mp.path_bronze_boc_corra}[source]
+            "BOC": mp.path_bronze_boc_corra,
+            "NATIONALBANKEN": mp.path_bronze_nationalbanken_destr}[source]
 
     answer_with(monkeypatch, source, FakeResponse(answer()))
     update(spark, data_lake)
@@ -2386,3 +2398,52 @@ def test_the_central_banks_have_directories_of_their_own(data_lake):
                    mp.path_bronze_riksbank_swestr(data_lake),
                    mp.path_bronze_norgesbank_nowa(data_lake), mp.path_bronze_boc_corra(data_lake)]:
         assert os.path.isdir(folder)
+
+
+def hkma_json(*rows):
+    """A page of the HKMA's daily figures of interbank liquidity."""
+    return json.dumps({"header": {"success": True}, "result": {"datasize": len(rows), "records": [
+        {"end_of_date": d, "hibor_overnight": on, "hibor_fixing_1m": m} for d, on, m in rows]}}) \
+        .encode("utf-8")
+
+
+def test_the_hibor_fixings_reach_the_table_as_interbank_rates(monkeypatch, spark, data_lake):
+    """A day without a one-month fixing is no row of it, and the overnight
+    fixing of that day still is."""
+    answer_with(monkeypatch, "HKMA", FakeResponse(hkma_json(
+        ("2026-10-29", 3.9, 3.3), ("2026-10-30", 3.96, None))))
+    mp.update_bronze_hkma(spark, data_lake)
+    mp.update_silver_hkma(spark, data_lake)
+
+    frame = silver(spark, data_lake)
+    assert sorted(set(frame.instr_id)) == ["IBOR-HKD1M", "IBOR-HKDON"]
+    assert value_of(frame, "IBOR-HKDON", "2026-10-30") == pytest.approx(3.96)
+    assert value_of(frame, "IBOR-HKD1M", "2026-10-29") == pytest.approx(3.3)
+    assert len(frame[frame.instr_id == "IBOR-HKD1M"]) == 1
+
+
+def test_the_hkma_pages_are_asked_for_until_one_comes_back_short(monkeypatch, spark, data_lake):
+    monkeypatch.setattr(mp.bronze_hkma, "HKMA_PAGE_SIZE", 2)
+    pages = iter([hkma_json(("2026-10-27", 3.8, 3.2), ("2026-10-28", 3.85, 3.25)),
+                  hkma_json(("2026-10-29", 3.9, 3.3))])
+    offsets = []
+
+    def fake_get(url, params=None, headers=None, timeout=None, stream=None, **kwargs):
+        offsets.append(params["offset"])
+        return FakeResponse(next(pages))
+
+    monkeypatch.setattr("fincommons.marketpricedata.download.requests.get", fake_get)
+    mp.update_bronze_hkma(spark, data_lake)
+
+    assert offsets == [0, 2]
+    assert spark.read.parquet(mp.path_bronze_hkma_hibor(data_lake)).count() == 3
+
+
+def test_an_hkma_answer_without_a_rate_leaves_the_bronze_layer_alone(monkeypatch, spark, data_lake):
+    answer_with(monkeypatch, "HKMA", FakeResponse(hkma_json(("2026-10-30", 3.96, 3.3))))
+    mp.update_bronze_hkma(spark, data_lake)
+
+    answer_with(monkeypatch, "HKMA", FakeResponse(ERROR_PAGE))
+    with pytest.raises(ValueError, match="answer of HKMA"):
+        mp.update_bronze_hkma(spark, data_lake)
+    assert spark.read.parquet(mp.path_bronze_hkma_hibor(data_lake)).count() == 1

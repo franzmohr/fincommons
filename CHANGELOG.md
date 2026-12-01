@@ -8,6 +8,21 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Added
 
+- `marketpricedata`: DESTR, the overnight rate of the Danish krone, from the
+  Statbank API of Statistics Denmark (`ON-DESTR`), and the overnight and
+  one-month HIBOR from the HKMA's open API (`IBOR-HKDON`, `IBOR-HKD1M`). The
+  krone gets a curve, and the Hong Kong dollar an interbank one, as PLN, CZK
+  and HUF have.
+- `marketpricedata.curves`: `INTERNAL_OVERNIGHT_INSTRUMENT`, the overnight
+  rates of AUD, NZD, SGD, MXN, KRW, THB, TRY, IDR and COP, which no open
+  source publishes in a form a pipeline can download. The vendor sheets ask
+  for them (Bloomberg tickers, unconfirmed), and the currencies get a curve
+  once the internal file delivers them.
+- The vendor workbooks have a sheet `equity` asking for the trailing dividend
+  yield of the major indices (`DY-<ISIN>`), the carry of index options and
+  futures. The code list has a column `bloomberg_field` for a series that is
+  not asked for as `PX_LAST`.
+
 - `marketpricedata`: the cash dividends of the listed instruments. The Yahoo
   Finance answer that carries the closes carries them too; they are kept in
   their own Bronze layer (`bronze/yahoo_dividends`), adjusted for splits as

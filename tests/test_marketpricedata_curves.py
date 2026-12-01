@@ -199,4 +199,4 @@ def test_a_currency_without_a_risk_free_rate_gets_an_interbank_curve(spark):
 def test_the_short_rate_of_an_interbank_curve_is_its_overnight_fixing():
     assert curves.short_rate_instrument("PLN") == "IBOR-PLNON"
     assert curves.short_rate_instrument("EUR") == "ON-ESTR"
-    assert curves.short_rate_instrument("AUD") is None
+    assert curves.short_rate_instrument("ZAR") is None
