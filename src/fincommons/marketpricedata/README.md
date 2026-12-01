@@ -854,6 +854,41 @@ mp.update_silver_internal(spark, config_path)
 * **The precedence is by identifier and date**, so where Bloomberg skips a day Refinitiv delivers, the series takes Refinitiv's value for that day. To take a series from one vendor only, drop the Refinitiv rows of every identifier Bloomberg delivers before combining.
 * A code the code list does not know is still refused when a workbook is read, and nothing is written; the job then reports the step as failed and the file stays as it was.
 
+#### Checking that the file reached the table
+
+**Every row of the file should be in the Silver table with the same value once `update_silver_internal` (or `update_marketpricedata`) has run after it was written.** The check reads the file and the same identifiers back from the table:
+
+```python
+import os
+import pandas as pd
+from pyspark.sql import functions as F
+from fincommons import marketpricedata as mp
+
+csv_path = os.path.join(mp.path_bronze_internal_marketpricedata(config_path), mp.INTERNAL_FILE)
+internal = pd.read_csv(csv_path, parse_dates=["ref_date"])
+
+silver = (mp.connect_to_marketpricedata(spark, config_path)
+            .filter(F.col("instr_id").isin(internal["instr_id"].unique().tolist()))
+            .toPandas())
+silver["ref_date"] = pd.to_datetime(silver["ref_date"])
+
+both = internal.merge(silver, on=["ref_date", "instr_id"], how="left", suffixes=("_csv", "_silver"))
+missing = both["value_silver"].isna()
+different = ~missing & ((both["value_csv"] - both["value_silver"]).abs() > 1e-9)
+print(f"{len(both):,} rows in the file: {missing.sum():,} missing from Silver, "
+      f"{different.sum():,} with another value there")
+
+# The series whose last date in the file has not reached Silver
+last = pd.DataFrame({"file": internal.groupby("instr_id")["ref_date"].max(),
+                     "silver": both[~missing].groupby("instr_id")["ref_date"].max()})
+print(last[last["file"] != last["silver"]])
+```
+
+* **Nothing missing, no other value and an empty table** is a file that reached the table whole.
+* **Rows missing** mostly means the source was set aside: `outcome["failed_sources"]` of the run names `silver/INTERNAL`, and the log says which rows did not parse.
+* **Other values** mean the file was written again after the merge; `mp.update_silver_internal(spark, config_path)` brings the table level with it.
+* The table can hold more than the file -- earlier deliveries stay, since the merge never deletes -- which the check does not count against it.
+
 ### From Bronze to Silver layer
 
 **Each source has a Silver update function of its own, all with the same signature, and each one does nothing (and says so) if its input is not there**, so a source that has never been downloaded does not stop the others.
