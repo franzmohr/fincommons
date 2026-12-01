@@ -105,6 +105,9 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Fixed
 
+- The electricity download retries a request that timed out, as it retries
+  a `429`: when energy-charts.info throttles, it also leaves requests
+  unanswered, and one such request set the whole source aside.
 - `marketpricedata`: a run of the Yahoo listed instruments on a day the
   closes are current no longer fails because the tickers of delisted
   instruments, kept in the mapping for historic reasons, return nothing;

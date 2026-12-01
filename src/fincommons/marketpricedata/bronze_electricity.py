@@ -196,10 +196,13 @@ def electricity_start_date(spark, path, min_date=None):
 def fetch_electricity_zone(zone, start_date, end_date):
     """Ask the service for one zone's day-ahead prices, retrying a refusal.
 
-    The refusal this retries is ``429``. The service rate limits, and a run that
-    asks for twenty zones one after another is refused for most of them, so a
-    download that gave up at the first refusal would collect a different and
-    arbitrary subset of Europe on every run. Anything else is raised.
+    What this retries is a ``429`` and a request that timed out. The service
+    rate limits, and a run that asks for twenty zones one after another is
+    refused for most of them, so a download that gave up at the first refusal
+    would collect a different and arbitrary subset of Europe on every run. When
+    it is throttling it also leaves requests unanswered rather than refusing
+    them, which ends in a timeout and is retried the same way. Any other status
+    or error is raised.
 
     Parameters
     ----------
@@ -214,17 +217,22 @@ def fetch_electricity_zone(zone, start_date, end_date):
     headers = {"User-Agent": "fincommons"}
 
     for attempt in range(ELECTRICITY_RETRIES):
-        response = requests.get(ELECTRICITY_URL, params=parameters,
-                                headers=headers, timeout=HTTP_TIMEOUT)
-        if response.status_code == 200:
-            return response.json()
-        if response.status_code != 429:
-            response.raise_for_status()
+        try:
+            response = requests.get(ELECTRICITY_URL, params=parameters,
+                                    headers=headers, timeout=HTTP_TIMEOUT)
+        except requests.exceptions.Timeout:
+            outcome = f"no answer within {HTTP_TIMEOUT} seconds"
+        else:
+            if response.status_code == 200:
+                return response.json()
+            if response.status_code != 429:
+                response.raise_for_status()
+            outcome = str(response.status_code)
         time.sleep(ELECTRICITY_BACKOFF * (attempt + 1))
 
     raise RuntimeError(
-        f"The electricity service refused {zone} {ELECTRICITY_RETRIES} times "
-        f"with {response.status_code}. It rate limits, so that is a reason to "
+        f"The electricity service refused {zone} {ELECTRICITY_RETRIES} times, "
+        f"the last with {outcome}. It rate limits, so that is a reason to "
         f"run again rather than a reason to think the zone is wrong."
     )
 

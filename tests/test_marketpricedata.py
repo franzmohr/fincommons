@@ -242,6 +242,8 @@ class FakeElectricity:
         self.calls.append({"url": url, "params": params,
                            "headers": headers or {}, "timeout": timeout})
         if len(self.calls) <= self.refusals:
+            if self.status_code is None:     # a request left unanswered
+                raise requests.exceptions.ReadTimeout("Read timed out.")
             return FakeResponse(b"too many requests", status_code=self.status_code)
         return FakeResponse(self.payload)
 
@@ -1390,6 +1392,38 @@ def test_a_refused_electricity_request_is_tried_again(
     assert len(service.calls) == 4
     bronze = spark.read.parquet(mp.path_bronze_electricity_dayahead(data_lake))
     assert bronze.count() == 1
+
+
+def test_an_electricity_request_that_times_out_is_tried_again(
+        monkeypatch, spark, data_lake):
+    """When it is throttling, the service also leaves a request unanswered
+    until it times out, rather than refusing it. That is retried like a 429."""
+    midnight = 1789423200
+    monkeypatch.setattr(
+        "fincommons.marketpricedata.bronze_electricity.ELECTRICITY_ZONES",
+        {"AT": "EL-AT"})
+    service = answer_electricity_with(
+        monkeypatch,
+        FakeElectricity(electricity_json((midnight, 100.0)), refusals=2, status_code=None))
+
+    mp.update_bronze_electricity(spark, data_lake)
+
+    assert len(service.calls) == 3
+    bronze = spark.read.parquet(mp.path_bronze_electricity_dayahead(data_lake))
+    assert bronze.count() == 1
+
+
+def test_an_electricity_request_that_never_answers_is_raised(monkeypatch, spark, data_lake):
+    monkeypatch.setattr(
+        "fincommons.marketpricedata.bronze_electricity.ELECTRICITY_ZONES",
+        {"AT": "EL-AT"})
+    answer_electricity_with(
+        monkeypatch, FakeElectricity(b"", refusals=99, status_code=None))
+
+    with pytest.raises(RuntimeError) as failure:
+        mp.update_bronze_electricity(spark, data_lake)
+
+    assert "no answer within" in str(failure.value)
 
 
 def test_an_electricity_refusal_that_never_relents_is_raised(
