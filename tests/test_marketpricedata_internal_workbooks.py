@@ -120,7 +120,8 @@ def test_the_bond_futures_are_asked_for_their_settlement_price(codes):
     futures = codes[codes["sheet"] == "futures"]
     assert {"FUT-FGBL", "FUT-FGBM", "FUT-FGBS"} <= set(futures["instr_id"])
     assert set(futures["bloomberg_field"]) == {"PX_SETTLE"}
-    assert set(futures["refinitiv_field"]) == {"SETTLE"}
+    # Workspace's historical pricing serves the settlement price as CLOSE.
+    assert set(futures["refinitiv_field"]) == {"CLOSE"}
 
 
 def test_an_implied_volatility_is_named_by_the_isin_of_its_index(codes):
@@ -170,8 +171,10 @@ def test_a_bloomberg_sheet_asks_for_each_ticker_with_a_bdh_formula():
 def test_a_refinitiv_sheet_asks_for_each_ric_with_its_field():
     sheet = shipped("refinitiv")["metals"]
     assert sheet["A1"].value == "Parameter"
-    assert sheet["A4"].value == "XAUFIXPM=" and sheet["A5"].value == "TRDPRC_1"
-    assert sheet["A6"].value.startswith("=RDP.HistoricalPricing(A$4,A$5,$B$1,")
+    assert sheet["A4"].value == "XAUFIXPM=" and sheet["A5"].value == "CLOSE"
+    # The form Workspace's Formula Builder writes, with the cell as destination.
+    assert sheet["A6"].value == '=RDP.HistoricalPricing(A$4,A$5,$B$1,,"CH:Fd RH:Timestamp",A6)'
+    assert "SOURCE:RFV" in sheet["B1"].value
 
 
 def test_the_workbooks_are_copied_where_they_can_be_refreshed(tmp_path):
@@ -241,7 +244,7 @@ def test_a_refinitiv_sheet_is_read_with_its_own_dates_per_ric(tmp_path):
     sheet.title = "metals"
     sheet["A1"] = "Parameter"
     sheet["A4"], sheet["D4"] = "XAUFIXPM=", "XAGFIX="
-    sheet["A6"], sheet["B6"], sheet["D6"], sheet["E6"] = "Timestamp", "TRDPRC_1", "Timestamp", "TRDPRC_1"
+    sheet["A6"], sheet["B6"], sheet["D6"], sheet["E6"] = "Timestamp", "CLOSE", "Timestamp", "CLOSE"
     for r, (day, gold) in enumerate([(26, 2676.0), (25, 2675.0), (24, 2674.0)], start=7):
         sheet.cell(row=r, column=1, value=dt.datetime(2026, 11, day))
         sheet.cell(row=r, column=2, value=gold)

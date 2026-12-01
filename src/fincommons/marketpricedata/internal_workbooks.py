@@ -207,7 +207,7 @@ def build_internal_workbook(vendor, path, codes=None):
             sheet.freeze_panes = "B7"
         else:
             sheet["A1"] = _REFINITIV_MARK
-            sheet["B1"] = f"START:{first_date:%d-%b-%Y} INTERVAL:P1D"
+            sheet["B1"] = f"START:{first_date:%d-%b-%Y} INTERVAL:P1D SOURCE:RFV"
             sheet["B1"].fill = to_fill
             sheet["A2"] = ("RIC and field in rows 4-5; each series fills its own date "
                            "and value columns from row 6.")
@@ -217,9 +217,15 @@ def build_internal_workbook(vendor, path, codes=None):
                 sheet.cell(row=4, column=column, value=ric)
                 sheet.cell(row=5, column=column, value=field)
                 sheet.cell(row=5, column=column).fill = to_fill
+                # The form Workspace's Formula Builder writes: SOURCE:RFV in
+                # the request, the display options "CH:Fd RH:Timestamp" alone,
+                # and the formula's own cell as the destination the result is
+                # written from. The earlier "TSREPEAT:NO CH:Fd RH:Timestamp",
+                # without a destination, was answered with "RH is not a valid
+                # display parameter".
                 sheet.cell(row=6, column=column,
                            value=(f'=RDP.HistoricalPricing({letter}$4,{letter}$5,$B$1,,'
-                                  '"TSREPEAT:NO CH:Fd RH:Timestamp")'))
+                                  f'"CH:Fd RH:Timestamp",{letter}6)'))
             sheet.freeze_panes = "A7"
         for row in sheet.iter_rows(min_row=1, max_row=7):
             for cell in row:
