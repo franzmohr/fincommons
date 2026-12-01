@@ -49,7 +49,7 @@ def download_csv(spark, url, schema, parquet_path):
     parquet_path: str
         Path of the parquet data set that should be written.
     """
-    with downloaded(url, "ECB", file_name="download.csv") as file_path:
+    with downloaded(url, "ECB", file_name="download.csv", beside=parquet_path) as file_path:
         answer = spark.read.format("csv") \
             .schema(schema) \
             .option("header", "true") \

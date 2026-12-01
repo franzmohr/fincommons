@@ -23,7 +23,6 @@ Source: https://api.energy-charts.info
 
 import json
 import os
-import tempfile
 import time
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -35,6 +34,7 @@ from pyspark.sql.types import (DoubleType, StringType, StructField,
                                StructType)
 
 from .common import *
+from .download import staging_directory
 
 #: Where the service answers a request for the day-ahead price of one zone.
 ELECTRICITY_URL = "https://api.energy-charts.info/price"
@@ -286,14 +286,16 @@ def update_bronze_electricity(spark, config_path, min_date=None):
     start_date = electricity_start_date(spark, path, min_date)
     end_date = str(date.today())
 
-    with tempfile.TemporaryDirectory() as workspace:
+    # Spark reads the files written here, so they are staged beside the layer
+    # rather than on the driver's local disk; see staging_directory.
+    with staging_directory(path) as workspace:
         daily = None
 
         for zone, instrid in ELECTRICITY_ZONES.items():
             answer = fetch_electricity_zone(zone, start_date, end_date)
 
             # The answer holds two arrays of one entry per delivery period. It
-            # goes through a file on the driver's local disk rather than a data
+            # goes through a staged file rather than a data
             # frame built in the driver's memory -- a decade of quarter-hours is
             # hundreds of thousands of entries per zone -- and each period is
             # written with the market day it belongs to, one record to a line.

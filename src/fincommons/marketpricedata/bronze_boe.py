@@ -82,7 +82,7 @@ def download_boe_series(spark, series, value_column, parquet_path):
     }
 
     with downloaded(BOE_DATABASE_URL, "BOE", params=parameters,
-                    file_name="download.csv") as file_path:
+                    file_name="download.csv", beside=parquet_path) as file_path:
         answer = spark.read.format("csv") \
             .schema(schema) \
             .option("header", "true") \

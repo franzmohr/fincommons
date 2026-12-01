@@ -484,9 +484,9 @@ def test_a_silver_layer_without_a_path_has_nowhere_to_keep_the_marks(tmp_path):
 
 
 def test_a_download_leaves_no_csv_file_in_the_data_lake(monkeypatch, spark, data_lake):
-    """The answer is fetched into a temporary directory on local disk. Writing
-    it into the Bronze layer only to delete it again would put a file through a
-    Unity Catalog volume that is never meant to be kept."""
+    """The answer is staged beside the Bronze data set, because that is where
+    Spark can read it on Databricks, and removed once the data set is written:
+    the layer keeps the series, not the file it came in."""
     answer_with(monkeypatch, "bronze_ecb",
                 FakeResponse(estr_csv(estr_row("2024-01-02", 3.9))))
 
@@ -499,6 +499,32 @@ def test_a_download_leaves_no_csv_file_in_the_data_lake(monkeypatch, spark, data
         if name.endswith(".csv")
     ]
     assert left_behind == []
+
+
+def test_a_download_spark_reads_is_staged_beside_the_bronze_layer(monkeypatch, tmp_path):
+    """A file on the driver's local disk is out of Spark's reach on Databricks:
+    a bare /tmp path is read as one on DBFS, which serverless compute refuses.
+    So a download Spark reads lies beside the data set it becomes while the
+    block runs, and is gone afterwards, the staging directory with it -- also
+    when reading it fails."""
+    answer_with(monkeypatch, "download", FakeResponse(b"DATE,X\n"))
+    target = tmp_path / "bronze" / "ecb" / "estr"
+
+    with download.downloaded("https://example.org/series", "TEST",
+                             file_name="download.csv", beside=str(target)) as file_path:
+        assert os.path.dirname(os.path.dirname(file_path)) == \
+            str(tmp_path / "bronze" / "ecb" / download.STAGING_DIRECTORY)
+        assert open(file_path, "rb").read() == b"DATE,X\n"
+
+    assert not os.path.exists(file_path)
+    assert not os.path.exists(tmp_path / "bronze" / "ecb" / download.STAGING_DIRECTORY)
+
+    answer_with(monkeypatch, "download", FakeResponse(b"DATE,X\n"))
+    with pytest.raises(RuntimeError):
+        with download.downloaded("https://example.org/series", "TEST",
+                                 beside=str(target)) as file_path:
+            raise RuntimeError("the reader failed")
+    assert not os.path.exists(tmp_path / "bronze" / "ecb" / download.STAGING_DIRECTORY)
 
 
 def test_the_header_row_of_an_ecb_answer_is_not_read_as_data(

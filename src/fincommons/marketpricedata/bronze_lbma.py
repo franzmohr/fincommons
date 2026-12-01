@@ -73,7 +73,8 @@ def download_lbma_series(spark, series, value_column, parquet_path):
     """
     url = LBMA_PRICES_URL.format(series=series)
 
-    with downloaded(url, "LBMA", file_name="download.json") as file_path:
+    with downloaded(url, "LBMA", file_name="download.json",
+                    beside=parquet_path) as file_path:
         answer = spark.read.format("json") \
             .schema(LBMA_SCHEMA) \
             .option("multiLine", "true") \
