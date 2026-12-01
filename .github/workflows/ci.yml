@@ -264,7 +264,7 @@ jobs:
 
       # Kept so that a release can be inspected as it was built, and so that
       # a failure of twine check can be read against the files it checked.
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: distributions
           path: dist/
