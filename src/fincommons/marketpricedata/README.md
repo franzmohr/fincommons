@@ -286,7 +286,7 @@ and merge it:
 mp.update_silver_internal(spark, config_path)
 ```
 
-`update_marketpricedata` picks it up on every run, last, so a proprietary quote wins over a public one for the same instrument and day. The rules for the file are under [Proprietary data](#proprietary-data).
+`update_marketpricedata` picks it up on every run, last, so a proprietary quote wins over a public one for the same instrument and day. The rules for the file are under [Proprietary data](#proprietary-data); the file can be written from Bloomberg and Refinitiv workbooks the package ships, and kept up to date by a step of the scheduled job, as under [Keeping the file up to date](#keeping-the-file-up-to-date).
 
 ### Extend the Yahoo Finance coverage
 
@@ -796,7 +796,50 @@ mp.update_silver_internal(spark, config_path)
 * **A Bloomberg series is a ticker and a field.** One ticker carries several series -- `SX5E Index` is the EURO STOXX 50 under `PX_LAST`, its dividend yield under `EQY_DVD_YLD_12M` and its implied volatility under `30DAY_IMPVOL_100.0%MNY_DF` -- so the column `bloomberg_field` names the field where it is not `PX_LAST`, and a workbook is read by ticker and field together; a field the code list does not name for a ticker is refused like an unknown ticker. Every identifier of the list is described by `describe_instrument`, with its codes and whether they are confirmed.
 * **An index level is asked for only where Yahoo has none.** The internal file is merged last, so a vendor copy of a series Yahoo delivers would replace it; the levels in `equity` are those of indices with no Yahoo history. Six shares underlying EMIR options were missing from the Yahoo table and are now in it (Volkswagen and Porsche preferred shares, Airbus, Porsche SE, Stellantis, Kontron); the EURO STOXX 50 dividend points index is left out, since a dividend future is not priced off its level. The Bloomberg sheets use `BDH`, one date column for every series; the Refinitiv sheets use `RDP.HistoricalPricing`, a date and a value column per RIC, with the request's parameters in cell B1 rather than a date cell, since a date written into the request would depend on the language of Excel.
 * **Three things are corrected when a workbook is read**, because a terminal reports a series differently from its publisher: a discontinued benchmark is cut at its last fixing (`last_date`), a last Bloomberg row that repeats the day before in every column is dropped as a snapshot taken before the fixings were in, and €STR and SOFR are left out, since their publishers deliver them and the internal file, merged last, would replace their figures with a copy.
-* `write_internal_file` takes several workbooks, Bloomberg and Refinitiv alike, and refuses the same identifier and date coming from two of them. It writes the whole file, so pass every workbook that should be in it.
+* `write_internal_file` takes several workbooks, Bloomberg and Refinitiv alike, and refuses the same identifier and date coming from two of them. It writes the whole file, so pass every workbook that should be in it. Where one vendor should win instead, combine the workbooks yourself, as under [Keeping the file up to date](#keeping-the-file-up-to-date).
+
+#### Keeping the file up to date
+
+**The workbooks live in a landing area of the lake, the file in the Bronze layer, and a step of the scheduled job turns the one into the other.** The module reads nothing but `marketpricedata_internal.csv`; where the workbooks are kept and when they are read is up to the lake, which keeps the file the only link between the terminals and the package.
+
+A layout that works is one landing folder per vendor, next to the lake's modules and outside `paths.yaml`, holding the workbook under the name the package ships it with:
+
+```
+{lake}/landing/bloomberg/marketpricedata_internal_bloomberg.xlsx
+{lake}/landing/refinitiv/marketpricedata_internal_refinitiv.xlsx
+```
+
+1. **Refresh the workbook in the terminal and save it in place**, under the same name. The formulas fetch up to the day of the refresh, so the one file always holds the latest quotes; a dated name would have to change the step below every time. Keep a dated copy beside it if a refresh should be kept.
+2. **Write the file from the workbooks** where one of them was saved after the file was last written, skipping a vendor whose folder or workbook is not there.
+3. **Merge it** with `update_silver_internal`, which `update_marketpricedata` runs as well. Running it on a day the file did not change does no harm: the merge is by instrument and date.
+
+The step of the job, with Bloomberg winning over Refinitiv where both deliver the same identifier on the same date and Refinitiv filling what Bloomberg lacks:
+
+```python
+import os
+import pandas as pd
+from fincommons import marketpricedata as mp
+
+landing = os.path.join(lake, "landing")
+workbooks = [os.path.join(landing, "bloomberg", "marketpricedata_internal_bloomberg.xlsx"),
+             os.path.join(landing, "refinitiv", "marketpricedata_internal_refinitiv.xlsx")]
+workbooks = [w for w in workbooks if os.path.exists(w)]     # a vendor not there is skipped
+target = os.path.join(mp.path_bronze_internal_marketpricedata(config_path), mp.INTERNAL_FILE)
+
+if workbooks and (not os.path.exists(target) or
+                  max(os.path.getmtime(w) for w in workbooks) > os.path.getmtime(target)):
+    out = pd.concat([mp.read_internal_workbook(w) for w in workbooks], ignore_index=True)
+    out = out.drop_duplicates(["ref_date", "instr_id"], keep="first")   # the first workbook wins
+    out = out.sort_values(["instr_id", "ref_date"])
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    out.to_csv(target, index=False, float_format="%.10g")
+
+mp.update_silver_internal(spark, config_path)
+```
+
+* **Each refresh rewrites the whole file from the workbooks.** A series or a date the workbooks no longer hold drops out of the Bronze file but stays in the Silver table, since the merge never deletes; so a workbook asking only for the recent history, from `FIRST_DATE`, does not shorten what Silver already holds. Keep a copy of the file being replaced where an earlier delivery may be needed again: Bronze holds only the latest.
+* **The precedence is by identifier and date**, so where Bloomberg skips a day Refinitiv delivers, the series takes Refinitiv's value for that day. To take a series from one vendor only, drop the Refinitiv rows of every identifier Bloomberg delivers before combining.
+* A code the code list does not know is still refused when a workbook is read, and nothing is written; the job then reports the step as failed and the file stays as it was.
 
 ### From Bronze to Silver layer
 
