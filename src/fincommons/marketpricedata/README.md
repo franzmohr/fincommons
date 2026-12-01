@@ -7,7 +7,8 @@ A supervisory data set records an amount, a notional or a price in the terms tha
 **At a glance**
 
 * **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Danmarks Nationalbank, the Hong Kong Monetary Authority, Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how the LBMA (London Bullion Market Association) gold and silver benchmarks arrive now that the association licenses them.
-* **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat.
+* **Vendor data (Bloomberg, Refinitiv):** the package ships a workbook for each terminal that asks for every series the public sources lack: the OIS pillars of the zero curves, interbank rates, the LBMA metals, index levels and dividend yields, bond futures and implied volatilities. Bringing them in is **a step of its own, run before `update_marketpricedata`**: refresh the workbook in the terminal, then `write_internal_file` turns it into the proprietary file `bronze/internal/marketpricedata_internal.csv`. That file is the only thing the module reads; `update_marketpricedata` merges it but never opens a workbook. See [Filling the file from Bloomberg or Refinitiv](#filling-the-file-from-bloomberg-or-refinitiv) and, for a scheduled job, [Keeping the file up to date](#keeping-the-file-up-to-date).
+* **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat. Run the vendor import first where a workbook was refreshed.
 * **Tables written:** the combined Silver table `marketpricedata` (columns `ref_date`, `instr_id`, `value`; one row per instrument and reference date) and `dse_corporate_actions` (one row per corporate action of a Dhaka share). The Silver layer holds the cleaned tables that analyses read; the Bronze layer holds each publisher's downloads, unchanged.
 * **Needs:** network access (no credentials), Spark with **Delta** (the `local` extra off-cluster), and the `yfinance` package for the Yahoo Finance sources (the `marketprice` extra).
 
@@ -52,6 +53,13 @@ A supervisory data set records an amount, a notional or a price in the terms tha
    configure("INFO")                      # the run reports through the log, not print
 
    mp.create_directory_tree(config_path)   # optional: update_marketpricedata does it too
+
+   # Optional, where you hold a Bloomberg or Refinitiv terminal: import the
+   # refreshed vendor workbook(s) into the proprietary file first, since
+   # update_marketpricedata reads that file and never the workbooks.
+   # mp.write_internal_file(["landing/bloomberg/marketpricedata_internal_bloomberg.xlsx"],
+   #                        config_path=config_path)
+
    outcome = mp.update_marketpricedata(spark, config_path)
    print(outcome["failed"], outcome["failed_sources"])
 
@@ -63,6 +71,7 @@ What to expect from the first run:
 
 * It collects the whole history: from the 1st of January 2000 by default (`min_date`), from the start of 2020 for each Yahoo ticker (`YAHOO_NEW_TICKER_FIRST_DATE`), and two years back for the Dhaka Stock Exchange, whose first run alone sends some two thousand requests and takes about a quarter of an hour. Every later run collects only what is new.
 * The currency pairs are read from the Silver table of [`exchangerate`](../exchangerate/README.md), so bring that module up to date first if you want them.
+* Without a vendor workbook imported, the series only the terminals deliver are missing, the OIS pillars among them, so a [zero curve](#zero-curves-and-discount-factors) rests on its overnight rate alone and is flat; currencies whose overnight rate only the terminals deliver (`curves.INTERNAL_OVERNIGHT_INSTRUMENT`) get no curve. Get the empty workbooks with `mp.copy_internal_workbooks(directory)`.
 * A source that cannot be reached is set aside and the others carry on; `outcome["failed_sources"]` names it. See [Running it on a schedule](#running-it-on-a-schedule).
 * On Databricks Delta is built in, so a cluster's existing `spark` session can be used as it is and the builder above is unnecessary.
 
