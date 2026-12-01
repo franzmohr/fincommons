@@ -22,6 +22,26 @@ release may change the public API, which `tests/test_public_api.py` lists.
   yield of the major indices (`DY-<ISIN>`), the carry of index options and
   futures. The code list has a column `bloomberg_field` for a series that is
   not asked for as `PX_LAST`.
+- What the forward-looking EMIR analysis of a sample of fund portfolios found
+  missing: the Yahoo table gains six shares underlying EMIR options (VOW3,
+  AIR, P911, STLAM, PAH3, KTN); the vendor sheets ask for SHIBOR overnight
+  (`ON-SHIBOR`, giving CNY a curve), the levels and dividend yields of eight
+  indices Yahoo does not quote (STOXX sector and ESG indices, EURO STOXX,
+  Select Dividend 30, MSCI World net), and two new sheets: `futures`, the
+  settlement prices of the front Eurex and ICE bond futures (`FUT-FGBL` and
+  six more), and `volatility`, VSTOXX and the 30-day at-the-money implied
+  volatility of ten indices (`IV1M-<ISIN>`).
+- `describe_instrument` describes every series the vendor workbooks ask for,
+  with its codes and whether they are confirmed.
+
+### Changed
+
+- The vendor workbooks ask for every series from 1 January 2026
+  (`FIRST_DATE`) rather than from 1999 (1968 for the metals), to keep the
+  terminal download within its quota; cell B1 of a sheet sets a longer one.
+- A Bloomberg series of the vendor workbooks is read by ticker and field,
+  so one ticker can carry several series; a field the code list does not
+  name for a ticker is refused.
 
 - `marketpricedata`: the cash dividends of the listed instruments. The Yahoo
   Finance answer that carries the closes carries them too; they are kept in

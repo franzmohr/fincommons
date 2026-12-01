@@ -189,6 +189,23 @@ _INDEX_ISINS = frozenset({
 })
 
 
+#: What a series of each sheet of the vendor workbooks is.
+_INTERNAL_KINDS = {
+    "rates": "interest rate", "ois": "overnight indexed swap rate", "irs": "interest rate swap rate",
+    "metals": "metal price", "equity": "stock index", "futures": "bond future",
+    "volatility": "implied volatility",
+}
+
+
+def _internal_row(identifier):
+    """The row of the vendor code list naming ``identifier``, or None."""
+    from .internal_workbooks import load_internal_codes
+
+    codes = load_internal_codes()
+    rows = codes[codes["instr_id"] == identifier]
+    return None if rows.empty else rows.iloc[0].to_dict()
+
+
 def _yahoo_row(table, column, identifier):
     rows = table[table[column].str.upper() == identifier]
     return rows.iloc[0] if len(rows) else None
@@ -278,9 +295,12 @@ def describe_instrument(identifier, config_path=None):
 
     if ident.startswith(DIVIDEND_YIELD_PREFIX):
         isin = ident[len(DIVIDEND_YIELD_PREFIX):]
-        index = describe_instrument(isin, config_path)
+        try:
+            index_name = describe_instrument(isin, config_path).name
+        except KeyError:
+            index_name = None
         return InstrumentDescription(
-            ident, f"dividend yield of {index.name or isin}", "dividend yield",
+            ident, f"dividend yield of {(index_name or isin).removesuffix(', index level')}", "dividend yield",
             "internal price file", None, "per cent per annum", None,
             "daily, as the vendor delivers it", "write_internal_file",
             ["Trailing twelve months, as the vendor sheets ask for it (EQY_DVD_YLD_12M).",
@@ -430,9 +450,25 @@ def describe_instrument(identifier, config_path=None):
               "lake holds it; with config_path the name confirms it."])
             + ["VNDirect quotes thousands of dong; the table holds dong."])
 
+    internal = _internal_row(ident)
+    if internal is not None:
+        vendors = [f"Bloomberg {internal['bloomberg']} {internal['bloomberg_field'] or 'PX_LAST'}"
+                   if internal["bloomberg"] else None,
+                   f"Refinitiv {internal['refinitiv']} {internal['refinitiv_field']}"
+                   if internal["refinitiv"] else None]
+        notes = ["No open source publishes it in a form a pipeline can download; the vendor "
+                 "workbooks ask for it (see build_internal_workbook)."]
+        if "unconfirmed" in (internal["bloomberg_status"] + internal["refinitiv_status"]):
+            notes.append("A vendor code is unconfirmed: check it in the terminal before relying on the series.")
+        return InstrumentDescription(
+            ident, internal["description"], _INTERNAL_KINDS.get(internal["sheet"], internal["sheet"]),
+            "internal price file", "; ".join(v for v in vendors if v) or None, internal["unit"],
+            "USD" if internal["sheet"] == "metals" else None,
+            "daily, as the vendor delivers it", "write_internal_file", notes)
+
     raise KeyError(
         f"{ident} is not an identifier any public source of marketpricedata delivers. "
         "Known kinds: ISINs of listed instruments, EUR/XXX exchange rates, ON- and KR- "
         "rates, YLD-/SPR-/IBOR-/EQ- ECB series, EL- electricity zones, CO- commodities, "
-        "VOL- volatility indices, IX- stock indices, DSE- Dhaka shares. It may still be "
-        "a proprietary quote in a lake's internal source.")
+        "VOL- volatility indices, IX- stock indices, DSE- Dhaka shares, and the series the "
+        "vendor workbooks ask for. It may still be a proprietary quote in a lake's internal source.")
