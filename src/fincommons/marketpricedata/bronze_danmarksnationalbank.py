@@ -17,6 +17,7 @@ Source: https://www.statbank.dk/DNRENTD
 """
 
 import re
+import warnings
 
 from pyspark.sql.types import DoubleType, StringType, StructField, StructType
 
@@ -24,12 +25,12 @@ from .common import *
 from .download import downloaded, read_answer_text, write_whole_series
 
 #: Where the Statbank API answers, and what is asked for: the whole history.
-NATIONALBANKEN_DESTR_URL = "https://api.statbank.dk/v1/data/DNRENTD/BULK"
-NATIONALBANKEN_PARAMETERS = {"INSTRUMENT": "DESNAA", "LAND": "DK", "OPGOER": "E",
+DANMARKSNATIONALBANK_DESTR_URL = "https://api.statbank.dk/v1/data/DNRENTD/BULK"
+DANMARKSNATIONALBANK_PARAMETERS = {"INSTRUMENT": "DESNAA", "LAND": "DK", "OPGOER": "E",
                              "Tid": "*", "delimiter": "Semicolon"}
 
 #: The shape the Bronze layer stores DESTR in.
-NATIONALBANKEN_SCHEMA = StructType([
+DANMARKSNATIONALBANK_SCHEMA = StructType([
     StructField("date", StringType(), nullable=False),
     StructField("destr", DoubleType(), nullable=True),
 ])
@@ -52,7 +53,7 @@ def parse_statbank_number(text):
     return float(text.replace(".", "").replace(",", ".")) if "," in text else float(text)
 
 
-def update_bronze_nationalbanken(spark, config_path):
+def update_bronze_danmarksnationalbank(spark, config_path):
     """Import the Danmarks Nationalbank data sets into the Bronze layer.
 
     Parameters
@@ -64,12 +65,12 @@ def update_bronze_nationalbanken(spark, config_path):
 
     Examples
     --------
-    >>> update_bronze_nationalbanken(spark, "path/to/configuration/file")
+    >>> update_bronze_danmarksnationalbank(spark, "path/to/configuration/file")
     """
-    update_bronze_nationalbanken_destr(spark, config_path)
+    update_bronze_danmarksnationalbank_destr(spark, config_path)
 
 
-def update_bronze_nationalbanken_destr(spark, config_path):
+def update_bronze_danmarksnationalbank_destr(spark, config_path):
     """Download DESTR from Statbank into the Bronze layer.
 
     Parameters
@@ -81,9 +82,9 @@ def update_bronze_nationalbanken_destr(spark, config_path):
 
     Examples
     --------
-    >>> update_bronze_nationalbanken_destr(spark, "path/to/configuration/file")
+    >>> update_bronze_danmarksnationalbank_destr(spark, "path/to/configuration/file")
     """
-    with downloaded(NATIONALBANKEN_DESTR_URL, "NATIONALBANKEN", params=NATIONALBANKEN_PARAMETERS,
+    with downloaded(DANMARKSNATIONALBANK_DESTR_URL, "DANMARKSNATIONALBANK", params=DANMARKSNATIONALBANK_PARAMETERS,
                     file_name="download.csv") as file_path:
         lines = read_answer_text(file_path).splitlines()
         rows = []
@@ -98,5 +99,22 @@ def update_bronze_nationalbanken_destr(spark, config_path):
                     rows.append((parse_statbank_day(fields[at["TID"]]),
                                  parse_statbank_number(fields[at["INDHOLD"]])))
 
-        write_whole_series(spark, rows, NATIONALBANKEN_SCHEMA, "destr", "NATIONALBANKEN",
-                           NATIONALBANKEN_DESTR_URL, path_bronze_nationalbanken_destr(config_path))
+        write_whole_series(spark, rows, DANMARKSNATIONALBANK_SCHEMA, "destr", "DANMARKSNATIONALBANK",
+                           DANMARKSNATIONALBANK_DESTR_URL, path_bronze_danmarksnationalbank_destr(config_path))
+
+
+# The names before the source was renamed from NATIONALBANKEN after 0.8.0, kept
+# for a release so that code calling them keeps working; they warn.
+
+def update_bronze_nationalbanken(spark, config_path):
+    """Deprecated: :func:`update_bronze_danmarksnationalbank`."""
+    warnings.warn("update_bronze_nationalbanken is now update_bronze_danmarksnationalbank",
+                  DeprecationWarning, stacklevel=2)
+    update_bronze_danmarksnationalbank(spark, config_path)
+
+
+def update_bronze_nationalbanken_destr(spark, config_path):
+    """Deprecated: :func:`update_bronze_danmarksnationalbank_destr`."""
+    warnings.warn("update_bronze_nationalbanken_destr is now update_bronze_danmarksnationalbank_destr",
+                  DeprecationWarning, stacklevel=2)
+    update_bronze_danmarksnationalbank_destr(spark, config_path)

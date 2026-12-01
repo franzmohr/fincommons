@@ -34,7 +34,7 @@ from .bronze_boj import *
 from .bronze_riksbank import *
 from .bronze_norgesbank import *
 from .bronze_boc import *
-from .bronze_nationalbanken import *
+from .bronze_danmarksnationalbank import *
 from .bronze_hkma import *
 from .bronze_dse import *
 from .bronze_vndirect import *
@@ -155,7 +155,7 @@ def update_bronze_layer(spark, config_path):
             ("RIKSBANK", update_bronze_riksbank),
             ("NORGESBANK", update_bronze_norgesbank),
             ("BOC", update_bronze_boc),
-            ("NATIONALBANKEN", update_bronze_nationalbanken),
+            ("DANMARKSNATIONALBANK", update_bronze_danmarksnationalbank),
             ("HKMA", update_bronze_hkma),
             ("DSE", update_bronze_dse),
             ("VNDIRECT", update_bronze_vndirect),
@@ -362,7 +362,7 @@ def update_silver_layer(spark, config_path, full=False):
             ("RIKSBANK", update_silver_riksbank, False),
             ("NORGESBANK", update_silver_norgesbank, False),
             ("BOC", update_silver_boc, False),
-            ("NATIONALBANKEN", update_silver_nationalbanken, False),
+            ("DANMARKSNATIONALBANK", update_silver_danmarksnationalbank, False),
             ("HKMA", update_silver_hkma, False),
             ("YAHOO-COMMODITIES", update_silver_yahoo_commodities, True),
             ("YAHOO-VOLATILITY", update_silver_yahoo_volatility, True),

@@ -166,7 +166,7 @@ _OVERNIGHT = {
     "ON-CORRA": ("CORRA, the Canadian overnight repo rate average", "Bank of Canada",
                  "series AVG.INTWO", "BOC"),
     "ON-DESTR": ("DESTR, the Danish krone short-term rate", "Danmarks Nationalbank",
-                 "Statbank DNRENTD, DESNAA", "NATIONALBANKEN"),
+                 "Statbank DNRENTD, DESNAA", "DANMARKSNATIONALBANK"),
 }
 
 #: The HIBOR fixings the HKMA publishes: their name and the field they are read from.

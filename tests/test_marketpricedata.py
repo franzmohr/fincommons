@@ -2326,8 +2326,8 @@ CENTRAL_BANKS = {
     "RIKSBANK": (lambda: riksbank_json(("2026-10-30", 1.665)), "ON-SWESTR", 1.665),
     "NORGESBANK": (lambda: norgesbank_csv(("2026-10-30", "4.5", "N")), "ON-NOWA", 4.5),
     "BOC": (lambda: boc_json(("2026-10-30", "2.2500")), "ON-CORRA", 2.25),
-    "NATIONALBANKEN": (lambda: statbank_csv(("2026-10-31", ".."), ("2026-10-30", "1,7850")),
-                       "ON-DESTR", 1.785),
+    "DANMARKSNATIONALBANK": (lambda: statbank_csv(("2026-10-31", ".."), ("2026-10-30", "1,7850")),
+                             "ON-DESTR", 1.785),
 }
 
 
@@ -2362,7 +2362,7 @@ def test_a_central_bank_answer_without_a_rate_leaves_the_bronze_layer_alone(
             "RIKSBANK": mp.path_bronze_riksbank_swestr,
             "NORGESBANK": mp.path_bronze_norgesbank_nowa,
             "BOC": mp.path_bronze_boc_corra,
-            "NATIONALBANKEN": mp.path_bronze_nationalbanken_destr}[source]
+            "DANMARKSNATIONALBANK": mp.path_bronze_danmarksnationalbank_destr}[source]
 
     answer_with(monkeypatch, source, FakeResponse(answer()))
     update(spark, data_lake)
@@ -2384,6 +2384,22 @@ def test_what_swestr_is_drawn_from_stays_in_the_bronze_layer(monkeypatch, spark,
     assert row["percentile87_5"] == pytest.approx(1.715)
 
 
+def test_the_old_names_of_danmarks_nationalbank_still_work_and_warn(monkeypatch, spark, data_lake):
+    """The source was called NATIONALBANKEN up to 0.8.0; its functions keep
+    working under the old names for a release, and say what they are now."""
+    answer_with(monkeypatch, "DANMARKSNATIONALBANK",
+                FakeResponse(statbank_csv(("2026-10-30", "1,7850"))))
+
+    with pytest.warns(DeprecationWarning, match="update_bronze_danmarksnationalbank"):
+        mp.update_bronze_nationalbanken(spark, data_lake)
+    with pytest.warns(DeprecationWarning, match="update_silver_danmarksnationalbank"):
+        mp.update_silver_nationalbanken(spark, data_lake)
+
+    assert value_of(silver(spark, data_lake), "ON-DESTR", "2026-10-30") == pytest.approx(1.785)
+    assert mp.path_bronze_nationalbanken_destr(data_lake) == \
+        mp.path_bronze_danmarksnationalbank_destr(data_lake)
+
+
 def test_the_calculation_method_of_nowa_stays_in_the_bronze_layer(monkeypatch, spark, data_lake):
     answer_with(monkeypatch, "NORGESBANK",
                 FakeResponse(norgesbank_csv(("2026-10-29", "4.5", "T"), ("2026-10-30", "4.5", "E"))))
@@ -2396,7 +2412,8 @@ def test_the_calculation_method_of_nowa_stays_in_the_bronze_layer(monkeypatch, s
 def test_the_central_banks_have_directories_of_their_own(data_lake):
     for folder in [mp.path_bronze_snb_saron(data_lake), mp.path_bronze_boj_tona(data_lake),
                    mp.path_bronze_riksbank_swestr(data_lake),
-                   mp.path_bronze_norgesbank_nowa(data_lake), mp.path_bronze_boc_corra(data_lake)]:
+                   mp.path_bronze_norgesbank_nowa(data_lake), mp.path_bronze_boc_corra(data_lake),
+                   mp.path_bronze_danmarksnationalbank_destr(data_lake)]:
         assert os.path.isdir(folder)
 
 

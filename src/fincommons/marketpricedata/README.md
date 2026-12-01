@@ -955,6 +955,7 @@ All are called as `mp.<function>` after `from fincommons import marketpricedata 
 | `update_bronze_riksbank`, `update_bronze_riksbank_swestr` | SWESTR |
 | `update_bronze_norgesbank`, `update_bronze_norgesbank_nowa` | NOWA |
 | `update_bronze_boc`, `update_bronze_boc_corra` | CORRA |
+| `update_bronze_danmarksnationalbank`, `update_bronze_danmarksnationalbank_destr` | DESTR |
 | `update_bronze_lbma`, `update_bronze_lbma_gold`, `update_bronze_lbma_silver` | the LBMA Gold and Silver Prices |
 | `update_bronze_yahoo`* | listed instruments |
 | `update_bronze_yahoo_commodities`* | commodity front month futures |

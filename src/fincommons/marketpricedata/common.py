@@ -146,11 +146,15 @@ def path_bronze_norgesbank_nowa(config_path):
     return os.path.join(path_bronze_norgesbank(config_path), "nowa")
 
 
-def path_bronze_nationalbanken(config_path):
-    return os.path.join(path_bronze_base(config_path), "nationalbanken")
+def path_bronze_danmarksnationalbank(config_path):
+    return os.path.join(path_bronze_base(config_path), "danmarksnationalbank")
 
-def path_bronze_nationalbanken_destr(config_path):
-    return os.path.join(path_bronze_nationalbanken(config_path), "destr")
+def path_bronze_danmarksnationalbank_destr(config_path):
+    return os.path.join(path_bronze_danmarksnationalbank(config_path), "destr")
+
+# The names before the source was renamed from NATIONALBANKEN after 0.8.0.
+path_bronze_nationalbanken = path_bronze_danmarksnationalbank
+path_bronze_nationalbanken_destr = path_bronze_danmarksnationalbank_destr
 
 
 def path_bronze_hkma(config_path):
@@ -558,8 +562,8 @@ def create_directory_tree(config_path):
                    path_bronze_norgesbank_nowa(config_path),
                    path_bronze_boc(config_path),
                    path_bronze_boc_corra(config_path),
-                   path_bronze_nationalbanken(config_path),
-                   path_bronze_nationalbanken_destr(config_path),
+                   path_bronze_danmarksnationalbank(config_path),
+                   path_bronze_danmarksnationalbank_destr(config_path),
                    path_bronze_hkma(config_path),
                    path_bronze_hkma_hibor(config_path),
                    path_bronze_internal_marketpricedata(config_path),

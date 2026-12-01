@@ -42,6 +42,14 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- The Danmarks Nationalbank source is called `DANMARKSNATIONALBANK` rather
+  than `NATIONALBANKEN`, in `failed_sources`, the logs and its functions:
+  `update_bronze_danmarksnationalbank`, `update_silver_danmarksnationalbank`,
+  `path_bronze_danmarksnationalbank_destr` and the module
+  `bronze_danmarksnationalbank`. The old function names still work for this
+  release and warn. Its Bronze layer moves to `danmarksnationalbank/`, which
+  the next run fills, since DESTR is downloaded whole; the old `nationalbanken/`
+  directory can be deleted.
 - `write_internal_file` keeps the first workbook's value where several
   deliver the same identifier on the same date, and logs how many pairs it
   dropped, rather than refusing them. Pass the workbooks in the order of

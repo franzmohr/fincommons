@@ -11,6 +11,7 @@ rate stays there; see the Bronze module of each bank, from
 :mod:`~fincommons.marketpricedata.bronze_boc`.
 """
 
+import warnings
 import pyspark.sql.functions as func
 
 from .common import *
@@ -24,7 +25,7 @@ CENTRAL_BANK_RATES = {
     "RIKSBANK": ("ON-SWESTR", path_bronze_riksbank_swestr, "swestr", None),
     "NORGESBANK": ("ON-NOWA", path_bronze_norgesbank_nowa, "nowa", None),
     "BOC": ("ON-CORRA", path_bronze_boc_corra, "corra", None),
-    "NATIONALBANKEN": ("ON-DESTR", path_bronze_nationalbanken_destr, "destr", None),
+    "DANMARKSNATIONALBANK": ("ON-DESTR", path_bronze_danmarksnationalbank_destr, "destr", None),
 }
 
 #: The HIBOR fixings of the HKMA: the Silver identifier of each and the Bronze
@@ -77,9 +78,9 @@ def update_silver_boc(spark, config_path):
     _update_silver_central_bank(spark, config_path, "BOC")
 
 
-def update_silver_nationalbanken(spark, config_path):
+def update_silver_danmarksnationalbank(spark, config_path):
     """Import DESTR into the Silver layer as ``ON-DESTR``."""
-    _update_silver_central_bank(spark, config_path, "NATIONALBANKEN")
+    _update_silver_central_bank(spark, config_path, "DANMARKSNATIONALBANK")
 
 
 def update_silver_hkma(spark, config_path):
@@ -97,3 +98,13 @@ def update_silver_hkma(spark, config_path):
         rates = one if rates is None else rates.unionByName(one)
 
     standard_upsert(spark, config_path, rates)
+
+
+# The names before the source was renamed from NATIONALBANKEN after 0.8.0, kept
+# for a release so that code calling them keeps working; they warn.
+
+def update_silver_nationalbanken(spark, config_path):
+    """Deprecated: :func:`update_silver_danmarksnationalbank`."""
+    warnings.warn("update_silver_nationalbanken is now update_silver_danmarksnationalbank",
+                  DeprecationWarning, stacklevel=2)
+    update_silver_danmarksnationalbank(spark, config_path)
