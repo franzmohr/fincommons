@@ -42,6 +42,13 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- The Refinitiv workbook uses the form of Workspace's Formula Builder:
+  `SOURCE:RFV` in the request, the display options `CH:Fd RH:Timestamp`
+  without `TSREPEAT:NO`, and the formula's own cell as destination. Workspace
+  answered the earlier form with "RH is not a valid display parameter".
+  Every Refinitiv code asks for the field `CLOSE`, which the Formula Builder
+  offers for historical pricing, rather than `PRIMACT_1`, `BID`, `TRDPRC_1`
+  or `SETTLE`.
 - The `marketprice` extra needs yfinance 1.8 or later (was 0.2). Older
   releases call `DataFrame.set_index(inplace=True)`, which pandas 3.1
   deprecates, so a Yahoo download filled the log with `Pandas4Warning`s.
