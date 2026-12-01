@@ -348,7 +348,7 @@ def describe_instrument(identifier, config_path=None):
         code = "XAU" if metal == "gold" else "XAG"
         return InstrumentDescription(
             ident, f"{metal.title()}, spot", "precious metal spot price", "data vendor",
-            f"{code} spot ({code} Currency on Bloomberg, {code}= on Refinitiv)",
+            f"{code} spot ({code} Curncy on Bloomberg, {code}= on Refinitiv)",
             "US dollars per troy ounce", "USD",
             "daily, as the vendor delivers it", "update_silver_internal",
             ["The spot price at the vendor's close, not the LBMA benchmark set by "

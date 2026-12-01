@@ -43,7 +43,7 @@ release may change the public API, which `tests/test_public_api.py` lists.
 ### Changed
 
 - `CO-GOLD` and `CO-SILVER` are the spot prices of gold and silver from
-  the vendor workbooks (`XAU Currency`/`XAG Currency` on Bloomberg, `XAU=`/`XAG=`
+  the vendor workbooks (`XAU Curncy`/`XAG Curncy` on Bloomberg, `XAU=`/`XAG=`
   on Refinitiv) rather than the LBMA benchmarks, which neither terminal
   delivered without a licence. The two usually differ by well under one per
   cent; a history collected earlier from the LBMA stays as it was.
