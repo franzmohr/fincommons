@@ -105,6 +105,12 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Fixed
 
+- The ECB, Bank of England, New York Fed, LBMA and electricity downloads run
+  on Databricks serverless compute. They were read by Spark from a temporary
+  directory on the driver's local disk, which Spark resolves against DBFS
+  and serverless refuses (`DBFS_DISABLED`); each download is now staged in a
+  `_downloads` directory beside the Bronze data set it becomes and removed
+  once that is written.
 - The electricity download retries a request that timed out, as it retries
   a `429`: when energy-charts.info throttles, it also leaves requests
   unanswered, and one such request set the whole source aside.

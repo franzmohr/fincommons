@@ -19,7 +19,9 @@ here too: :func:`parse_rate`, :func:`read_answer_text`,
 
 import json
 import os
+import shutil
 import tempfile
+import uuid
 from contextlib import contextmanager
 
 import requests
@@ -27,17 +29,61 @@ import requests
 from .common import HTTP_TIMEOUT, USER_AGENT
 
 
+#: The directory beside a Bronze data set that a download Spark reads is staged
+#: in. Its name starts with an underscore, which Spark passes over when it reads
+#: the directory above it.
+STAGING_DIRECTORY = "_downloads"
+
+
 @contextmanager
-def downloaded(url, source, params=None, file_name="download"):
+def staging_directory(beside):
+    """A fresh directory beside a Bronze data set, removed when the block ends.
+
+    **A file Spark is to read has to lie where Spark looks.** A path on the
+    local disk of the driver is one Python sees and Spark does not: Spark
+    resolves a bare path against the default file system of the cluster, so on
+    Databricks ``/tmp/...`` is read as ``dbfs:/tmp/...``, which serverless
+    compute refuses outright (``DBFS_DISABLED``). The Bronze layer is the one
+    place both see under the same path -- a Unity Catalog volume on Databricks,
+    an ordinary directory elsewhere -- so the download is staged in a directory
+    of its own next to the data set it becomes, and removed again afterwards,
+    also when reading it fails.
+
+    Parameters
+    ----------
+    beside: str
+        Path of the Bronze data set the download is written to.
+
+    Yields
+    ------
+    str
+        Path of the directory, empty.
+    """
+    root = os.path.join(os.path.dirname(os.path.normpath(beside)), STAGING_DIRECTORY)
+    path = os.path.join(root, uuid.uuid4().hex)
+    os.makedirs(path)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+        try:
+            os.rmdir(root)   # only when no other download is staged there
+        except OSError:
+            pass
+
+
+@contextmanager
+def downloaded(url, source, params=None, file_name="download", beside=None):
     """Download one answer into a temporary file and yield its path.
 
-    The file is fetched into a temporary directory on the local disk of the
-    driver rather than into the data lake itself, as in
-    :mod:`fincommons.exchangerate`: it is deleted as soon as the block that
-    reads it has finished, and on Databricks the Bronze layer is a Unity
-    Catalog volume that should not be used as scratch space. Whatever reads the
-    file has to have written its result before the block ends, because Spark
-    reads lazily and the file is gone afterwards.
+    Where Spark is going to read the file, ``beside`` names the Bronze data set
+    it becomes, and the file is staged next to it (see
+    :func:`staging_directory`); without it the file goes into a temporary
+    directory on the local disk of the driver, which is enough for an answer
+    read in Python. Either way it is deleted as soon as the block that reads it
+    has finished, so whatever reads the file has to have written its result
+    before the block ends, because Spark reads lazily and the file is gone
+    afterwards.
 
     The request carries a user agent and a timeout. Several of the publishers
     serve their files through a content delivery network that refuses a request
@@ -62,13 +108,17 @@ def downloaded(url, source, params=None, file_name="download"):
         Query parameters of the request.
     file_name: str
         Name the answer is written under in the temporary directory.
+    beside: str, optional
+        Path of the Bronze data set the answer is written to, where Spark reads
+        the file.
 
     Yields
     ------
     str
         Path of the downloaded file.
     """
-    with tempfile.TemporaryDirectory() as workspace:
+    staged = staging_directory(beside) if beside else tempfile.TemporaryDirectory()
+    with staged as workspace:
         file_path = os.path.join(workspace, file_name)
 
         resp = requests.get(

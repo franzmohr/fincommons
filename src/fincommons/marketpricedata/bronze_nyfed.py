@@ -89,7 +89,7 @@ def download_nyfed_rate(spark, rate, value_column, parquet_path):
     parameters = {"startDate": NYFED_FIRST_DATE, "endDate": NYFED_LAST_DATE}
 
     with downloaded(url, "NYFED", params=parameters,
-                    file_name="download.json") as file_path:
+                    file_name="download.json", beside=parquet_path) as file_path:
         answer = spark.read.format("json") \
             .schema(NYFED_SCHEMA) \
             .option("multiLine", "true") \
