@@ -58,7 +58,13 @@ PUBLIC_API = {
     ],
     "fincommons.marketpricedata": [
         "ELECTRICITY_ZONES", "connect_to_marketpricedata", "curves",
-        "load_list_of_yahoo_commodities",
+        "load_list_of_yahoo_commodities", "reverse_stress",
+    ],
+    # The joint reverse stress test of finsupverse's EMIR forward-looking
+    # analysis and of its contagion monitoring.
+    "fincommons.marketpricedata.reverse_stress": [
+        "Row", "carriers", "correlation_of", "most_plausible_scenario", "natural_movement",
+        "reverse_stress", "row_kind", "standardised_moves",
     ],
     "fincommons.marketpricedata.curves": [
         "OVERNIGHT_INSTRUMENT", "INTERBANK_INDEX", "short_rate_instrument", "add_discount_factor", "build_curves",

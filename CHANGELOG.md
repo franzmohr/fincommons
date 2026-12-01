@@ -8,6 +8,12 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Added
 
+- `marketpricedata.reverse_stress`: the most plausible joint movement of
+  market prices that costs a portfolio a given loss, and the prices that carry
+  it -- the reverse stress test that the forward-looking EMIR analysis of
+  finsupverse introduced, moved here so that its contagion monitoring can use
+  it too. It needs scipy, the new extra `stress`.
+
 - `marketpricedata`: DESTR, the overnight rate of the Danish krone, from the
   Statbank API of Statistics Denmark (`ON-DESTR`), and the overnight and
   one-month HIBOR from the HKMA's open API (`IBOR-HKDON`, `IBOR-HKD1M`). The

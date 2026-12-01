@@ -58,6 +58,7 @@ from .silver_yahoo import *
 from .dse_events import *
 from .pipeline import *
 from .describe import *
+from . import reverse_stress
 # By name rather than starred: its names, forward_rate among them, are only
 # unambiguous as curves.forward_rate.
 from . import curves
