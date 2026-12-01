@@ -71,11 +71,15 @@ local = ["pyspark>=4.0", "delta-spark>=4.0"]
 # yfinance; the ECB, the New York Fed and the internal sources of
 # fincommons.marketpricedata run without it. See its README.
 marketprice = ["yfinance>=0.2"]
+# The joint reverse stress test of fincommons.marketpricedata.reverse_stress
+# searches the most plausible scenario with scipy's SLSQP; nothing else in
+# the package needs it.
+stress = ["scipy>=1.10"]
 # jsonschema validates the shipped data contracts against the JSON schemas of
 # their standards; 4.18 is the first release resolving references through
 # the referencing library the 2019-09 schemas rely on.
 dev = ["pytest>=7", "pytest-cov>=4", "pyspark>=4.0", "delta-spark>=4.0",
-       "jsonschema>=4.18"]
+       "jsonschema>=4.18", "scipy>=1.10"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fincommons"]

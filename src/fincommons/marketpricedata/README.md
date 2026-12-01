@@ -246,6 +246,21 @@ discounted = curves.add_discount_factor(payments, segments, "currency", "years",
 * `curves.forward_rate(df, start_df_col, end_df_col, accrual_col, out_col)` gives the simple forward rate of an accrual period from its two discount factors.
 * **No tenor pillar is delivered into the table yet, so a curve built today is flat at the overnight rate.** How the curve is built is under [Zero curves](#zero-curves-and-discount-factors).
 
+### Find the movement that costs a portfolio a given loss
+
+`reverse_stress` is a reverse stress test on the prices of the table: given a portfolio and a loss, it finds the most plausible joint movement of the prices that costs the portfolio that loss, and the prices -- the determinants -- that carry it. A portfolio is described by its matrix, one row per price, one column per movement of that price in standard deviations of its daily movement, a cell the change of the portfolio's value; the forward-looking EMIR analysis and the contagion monitoring of finsupverse both build such matrices and search them with this module.
+
+```python
+from fincommons.marketpricedata import reverse_stress as rs
+
+moves = rs.standardised_moves(prices_pd, ["EUR/USD", "eur", "AT0000743059"], "2026-10-29")
+correlation = rs.correlation_of(moves)
+portfolios, determinants = rs.reverse_stress(matrix, losses, correlation)
+```
+
+* `standardised_moves` reads the daily movements of the rows from a pandas copy of the table (`ref_date`, `instr_id`, `value`): a pair `AAA/BBB` by the log return of the cross through the euro rates, a currency's curve (three letters) by the change of its overnight rate, anything else by the log return of its quote. Each is divided by its standard deviation over the last 250 days, which `attrs["sigma"]` keeps.
+* The prices are taken as jointly normal with that correlation, so the plausibility of a movement is its Mahalanobis distance, and the scenario is the movement of smallest distance whose loss, read off the matrix linearly between its cells, reaches the given one: the design point of the first-order reliability method. A row is never extended beyond its cells, so a loss the matrix cannot produce is reported as not reachable rather than given a scenario. It needs scipy, the extra `stress`.
+
 ### Collect or re-collect one publisher
 
 When a single source needs to be collected, inspected or collected again on its own, call its Bronze and Silver stages:
@@ -1020,7 +1035,7 @@ Check the inferred types by hand afterwards. Inference reads the types off which
 
 ### Tests
 
-The module is covered by the tests in `tests/test_marketpricedata.py`, which run against the local Spark session built by `tests/conftest.py`, and by `tests/test_marketpricedata_pipeline.py`, `test_marketpricedata_curves.py`, `test_marketpricedata_describe.py`, `test_marketpricedata_dse.py`, `test_marketpricedata_vndirect.py` and `test_marketpricedata_yahoo_new_tickers.py`. Nothing in them reaches the ECB, the New York Fed, the Bank of England, the LBMA or Yahoo: the answers of the APIs are written inline and handed to the download in place of a response, so what is asserted is what the module does with an answer rather than what those sources happen to be publishing today.
+The module is covered by the tests in `tests/test_marketpricedata.py`, which run against the local Spark session built by `tests/conftest.py`, and by `tests/test_marketpricedata_pipeline.py`, `test_marketpricedata_curves.py`, `test_marketpricedata_describe.py`, `test_marketpricedata_reverse_stress.py` (the joint reverse stress test: the closed-form scenario of a linear portfolio under correlation, a written straddle, a loss beyond the grid, a row without history, and the standardised movements), `test_marketpricedata_dse.py`, `test_marketpricedata_vndirect.py` and `test_marketpricedata_yahoo_new_tickers.py`. Nothing in them reaches the ECB, the New York Fed, the Bank of England, the LBMA or Yahoo: the answers of the APIs are written inline and handed to the download in place of a response, so what is asserted is what the module does with an answer rather than what those sources happen to be publishing today.
 
 | Group | Covers |
 | --- | --- |
