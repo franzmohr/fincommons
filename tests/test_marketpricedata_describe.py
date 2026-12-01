@@ -25,7 +25,7 @@ import fincommons.marketpricedata as mp
     ("EQ-ESTOXX-M", "equity index", "ECB Statistical Data Warehouse, FM flow", "index points", None),
     ("EL-DELU", "electricity price",
      "Fraunhofer ISE energy-charts (origin Bundesnetzagentur | SMARD.de)", "EUR per MWh", "EUR"),
-    ("CO-GOLD", "precious metal benchmark", "LBMA", "US dollars per troy ounce", "USD"),
+    ("CO-GOLD", "precious metal spot price", "data vendor", "US dollars per troy ounce", "USD"),
     ("CO-BRENT", "commodity future", "Yahoo Finance", "US dollars per contract unit", "USD"),
     ("VOL-VIX", "volatility index", "Yahoo Finance",
      "index points (annualised implied volatility, per cent)", None),
@@ -103,9 +103,12 @@ def test_every_series_the_vendor_sheets_ask_for_is_described():
 
 
 def test_a_vendor_series_names_its_codes_and_whether_they_are_confirmed():
+    # Confirmed in December 2026: both terminals deliver the same settlements.
     described = mp.describe_instrument("FUT-FGBL")
-    assert described.source_id == "Bloomberg RX1 Comdty PX_SETTLE; Refinitiv FGBLc1 SETTLE"
-    assert any("unconfirmed" in note for note in described.notes)
+    assert described.source_id == "Bloomberg RX1 Comdty PX_SETTLE; Refinitiv FGBLc1 CLOSE"
+    assert not any("unconfirmed" in note for note in described.notes)
+    # A code no terminal has delivered yet carries the warning.
+    assert any("unconfirmed" in note for note in mp.describe_instrument("ON-SORA").notes)
 
 
 def test_the_dividend_yield_of_an_index_only_the_vendors_quote_is_named_after_it():
