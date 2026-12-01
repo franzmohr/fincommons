@@ -290,13 +290,18 @@ def test_a_code_the_list_does_not_know_is_refused(tmp_path):
         mp.read_internal_workbook(path)
 
 
-def test_the_same_series_from_two_workbooks_is_refused(tmp_path):
-    first = refreshed_bloomberg(tmp_path, {"EUR003M Index": [2.0]}, [dt.datetime(2026, 1, 2)])
-    second = tmp_path / "copy.xlsx"
-    second.write_bytes(first.read_bytes())
+def test_the_first_workbook_wins_where_two_deliver_the_same_series(tmp_path):
+    first_dir, second_dir = tmp_path / "first", tmp_path / "second"
+    first_dir.mkdir(); second_dir.mkdir()
+    first = refreshed_bloomberg(first_dir, {"EUR003M Index": [2.0]}, [dt.datetime(2026, 1, 2)])
+    # The second delivers the same day with another value, and a day the first lacks.
+    second = refreshed_bloomberg(second_dir, {"EUR003M Index": [9.0, 1.9]},
+                                 [dt.datetime(2026, 1, 2), dt.datetime(2026, 1, 5)])
 
-    with pytest.raises(ValueError, match="more than one workbook"):
-        mp.write_internal_file([first, second], path=tmp_path / "internal.csv")
+    out = mp.write_internal_file([first, second], path=tmp_path / "internal.csv")
+
+    values = dict(zip(out["ref_date"].astype(str), out["value"]))
+    assert values == {"2026-01-02": 2.0, "2026-01-05": 1.9}
 
 
 def test_the_file_is_written_where_the_silver_stage_picks_it_up(tmp_path, data_lake):

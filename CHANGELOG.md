@@ -42,6 +42,10 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- `write_internal_file` keeps the first workbook's value where several
+  deliver the same identifier on the same date, and logs how many pairs it
+  dropped, rather than refusing them. Pass the workbooks in the order of
+  preference, Bloomberg before Refinitiv for instance.
 - `CO-GOLD` and `CO-SILVER` are the spot prices of gold and silver from
   the vendor workbooks (`XAU Curncy`/`XAG Curncy` on Bloomberg, `XAU=`/`XAG=`
   on Refinitiv) rather than the LBMA benchmarks, which neither terminal
