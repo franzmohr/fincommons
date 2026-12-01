@@ -304,7 +304,7 @@ def describe_instrument(identifier, config_path=None):
             "internal price file", None, "per cent per annum", None,
             "daily, as the vendor delivers it", "write_internal_file",
             ["Trailing twelve months, as the vendor sheets ask for it (EQY_DVD_YLD_12M).",
-             "The carry of index options and futures; see finsupverse.emir.forwardlooking."])
+             "No public source collected by the module publishes it."])
 
     if ident in _ECB_SERIES:
         monthly = ident.endswith("-M")

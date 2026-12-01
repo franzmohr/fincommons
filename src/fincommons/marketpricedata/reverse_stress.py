@@ -14,10 +14,8 @@ vulnerability.
 A portfolio is described by its **matrix**: one row per risk factor, one column
 per movement of that factor in standard deviations of its daily movement, and
 in each cell the change of the portfolio's value when that factor alone moves
-so far. The forward-looking analysis of EMIR in finsupverse writes such
-matrices for derivative portfolios by revaluing every contract in full, and
-the contagion monitoring of finsupverse builds them for the securities an
-entity holds; the search below needs nothing else.
+so far. How the matrix is built is up to the caller; the search below needs
+nothing else.
 
 **The problem.** The movements are measured as the matrix measures them, in
 standard deviations ``x_u`` of the daily movement of each row ``u``. They are

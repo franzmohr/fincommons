@@ -1,9 +1,8 @@
 """Market price data: download and combination of price and rate data.
 
-A supervisory data set records an amount, a notional or a price in the terms
-that were agreed, and comparing those figures or revaluing a position means
-holding the market data they are to be measured against. This module collects
-that market data from the public sources in three stages:
+Market data used in analysis has to come from somewhere that is dated,
+traceable and the same for everyone who uses it. This module collects it from
+the public sources in three stages:
 
 ``common``
     the layout of the data lake and the upsert the Silver table is kept by,
