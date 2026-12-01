@@ -345,14 +345,18 @@ def describe_instrument(identifier, config_path=None):
 
     if ident in ("CO-GOLD", "CO-SILVER"):
         metal = ident[3:].lower()
+        code = "XAU" if metal == "gold" else "XAG"
         return InstrumentDescription(
-            ident, f"LBMA {metal} price", "precious metal benchmark", "LBMA",
-            f"LBMA {metal.title()} Price", "US dollars per troy ounce", "USD",
-            "daily, London business days", "update_silver_internal",
-            ["A benchmark set by auction, not a traded close.",
+            ident, f"{metal.title()}, spot", "precious metal spot price", "data vendor",
+            f"{code} spot ({code} Currency on Bloomberg, {code}= on Refinitiv)",
+            "US dollars per troy ounce", "USD",
+            "daily, as the vendor delivers it", "update_silver_internal",
+            ["The spot price at the vendor's close, not the LBMA benchmark set by "
+             "auction: the two usually differ by well under one per cent.",
              "The LBMA has served its prices only under an IBA licence since "
-             "autumn 2026, so they reach the table through the internal file "
-             "(from a data vendor) rather than through update_bronze_lbma."])
+             "autumn 2026, and the vendors deliver them under one too, so the "
+             "identifiers carry the spot price, through the internal file. A history "
+             "collected earlier by update_bronze_lbma is the LBMA price."])
     if ident.startswith("CO-"):
         row = _yahoo_row(load_list_of_yahoo_commodities(), "INSTRID", ident)
         if row is not None:

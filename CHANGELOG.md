@@ -42,6 +42,13 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- `CO-GOLD` and `CO-SILVER` are the spot prices of gold and silver from
+  the vendor workbooks (`XAU Currency`/`XAG Currency` on Bloomberg, `XAU=`/`XAG=`
+  on Refinitiv) rather than the LBMA benchmarks, which neither terminal
+  delivered without a licence. The two usually differ by well under one per
+  cent; a history collected earlier from the LBMA stays as it was.
+- The Bloomberg tickers of SORA, KOFR, THOR and INDONIA are those entered in
+  the terminal: `SORAINDX`, `KRFRRATE`, `TTHORON` and `JIINONT Index`.
 - The code list of the vendor workbooks records what the first refresh of
   both terminals showed (2026-12-01): 25 series identical from Bloomberg and
   Refinitiv and 108 swap quotes within 1-3 bp of each other are confirmed;
