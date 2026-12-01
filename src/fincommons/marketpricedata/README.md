@@ -646,6 +646,15 @@ pip install 'fincommons[marketprice]'
 
 It is an extra and not a dependency because it is the only thing in the package that needs it, and the module imports and runs without it: the import is deferred to the one function that downloads from Yahoo, so the ECB, the New York Fed and the internal sources are unaffected. The Silver stage needs none of it and runs with the rest of the layer.
 
+**Keep yfinance's cache on a local disk.** yfinance keeps a small SQLite database of each ticker's time zone in the user's cache directory (`~/.cache/py-yfinance` on Linux), and downloads a batch with several threads that all write to it. Where the home directory is on a network drive, SQLite's locking often fails there, and the tickers whose thread found the database locked come back without prices, reported as `OperationalError('database is locked')`. Point the cache at a local directory before the first download of the session -- in a notebook, before `update_marketpricedata`, and after restarting the kernel if a run has already happened:
+
+```python
+import yfinance as yf
+yf.set_tz_cache_location("/tmp/py-yfinance-cache")   # any local, writable directory
+```
+
+The tickers that missed a run are asked for their history again on the next, so nothing has to be repaired by hand.
+
 **The prices are the closes that were traded.** Yahoo Finance adjusts its history by default, for dividends and for splits, and neither adjustment gives a price anyone dealt at:
 
 * With the dividend adjustment an Allianz share that closed at 156.00 euro on the 4th of January 2016 is shown at 91.93.
@@ -1124,6 +1133,7 @@ pytest tests/test_marketpricedata.py
 * **A daily join with an `-M` series finds a value on one day a month** → the `-M` series are monthly, dated to the last day of the month → carry the last quote forward.
 * **The proprietary source is set aside** → a row of `marketpricedata_internal.csv` did not parse (the stage names the first ones) and the file is refused whole → fix the file; the quotes collected before stay in the table.
 * **Old rows remain after a source changed its identifiers** → the upsert replaces a row but never removes one → delete the rows under the old identifiers separately, then rebuild with `full = True`.
+* **Yahoo tickers fail with `OperationalError('database is locked')`** → yfinance's time zone cache is a SQLite file in the home directory, and its threads cannot lock it there, typically on a network drive → `yf.set_tz_cache_location("/tmp/py-yfinance-cache")` before the first download; see [Public data from Yahoo Finance](#public-data-from-yahoo-finance).
 * **A Yahoo ticker added to `isin_yahoo.csv` has only a short history** → it is asked for from `YAHOO_NEW_TICKER_FIRST_DATE` (2020) unless its row gives a `first_date` → add a `first_date` to the row.
 * **A Dhaka share falls by a sixth overnight** → a bonus issue went ex; the closes are traded, not adjusted → multiply by the factors in `dse_corporate_actions`.
 * **A gap of more than two years in the DSE history** → the archive reaches back two years and no further → keep the lake updated at least that often; the days in between cannot be recovered.
