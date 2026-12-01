@@ -69,8 +69,10 @@ Changelog = "https://github.com/franzmohr/fincommons/blob/main/CHANGELOG.md"
 local = ["pyspark>=4.0", "delta-spark>=4.0"]
 # Downloading from Yahoo Finance is the only thing in the package that needs
 # yfinance; the ECB, the New York Fed and the internal sources of
-# fincommons.marketpricedata run without it. See its README.
-marketprice = ["yfinance>=0.2"]
+# fincommons.marketpricedata run without it. See its README. 1.8 is the oldest
+# release the lake runs on; older ones call DataFrame.set_index(inplace=True),
+# which pandas 3.1 deprecates with a Pandas4Warning on every ticker batch.
+marketprice = ["yfinance>=1.8"]
 # The joint reverse stress test of fincommons.marketpricedata.reverse_stress
 # searches the most plausible scenario with scipy's SLSQP; nothing else in
 # the package needs it.

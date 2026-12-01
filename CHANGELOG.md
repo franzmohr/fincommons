@@ -42,6 +42,9 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- The `marketprice` extra needs yfinance 1.8 or later (was 0.2). Older
+  releases call `DataFrame.set_index(inplace=True)`, which pandas 3.1
+  deprecates, so a Yahoo download filled the log with `Pandas4Warning`s.
 - The vendor workbooks ask for every series from 1 January 2026
   (`FIRST_DATE`) rather than from 1999 (1968 for the metals), to keep the
   terminal download within its quota; cell B1 of a sheet sets a longer one.
