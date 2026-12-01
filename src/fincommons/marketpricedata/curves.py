@@ -95,7 +95,27 @@ OVERNIGHT_INSTRUMENT = {
     "SEK": "ON-SWESTR",
     "NOK": "ON-NOWA",
     "CAD": "ON-CORRA",
+    "DKK": "ON-DESTR",
 }
+
+#: The overnight rates that no open source publishes in a form a pipeline can
+#: download -- the Reserve Banks of Australia and New Zealand refuse automated
+#: requests, and the Monetary Authority of Singapore and the others offer no
+#: data API -- and that reach the table through the internal price file only,
+#: from the vendor sheets that ask for them. A currency here has a curve once
+#: the file delivers its rate, and none before.
+INTERNAL_OVERNIGHT_INSTRUMENT = {
+    "AUD": "ON-AONIA",
+    "NZD": "ON-NZOCR",
+    "SGD": "ON-SORA",
+    "MXN": "ON-TIIEF",
+    "KRW": "ON-KOFR",
+    "THB": "ON-THOR",
+    "TRY": "ON-TLREF",
+    "IDR": "ON-INDONIA",
+    "COP": "ON-IBR",
+}
+OVERNIGHT_INSTRUMENT.update(INTERNAL_OVERNIGHT_INSTRUMENT)
 
 #: The currencies whose curve is an interbank curve rather than a risk-free
 #: one, with the interbank rate their swaps reference. Their swap markets
@@ -112,6 +132,7 @@ INTERBANK_INDEX = {
     "PLN": "WIBOR",
     "CZK": "PRIBOR",
     "HUF": "BUBOR",
+    "HKD": "HIBOR",
 }
 
 
@@ -363,7 +384,8 @@ def read_pillars(spark, prices, refdt, currencies = None):
     prefixes = {}
     for ccy in currencies:
         if ccy in OVERNIGHT_INSTRUMENT:
-            prefixes[f"OIS-{SWAP_INDEX[ccy]}-"] = ccy
+            if ccy in SWAP_INDEX:
+                prefixes[f"OIS-{SWAP_INDEX[ccy]}-"] = ccy
         else:
             prefixes[f"IBOR-{ccy}"] = ccy
             prefixes[f"IRS-{INTERBANK_INDEX[ccy]}-"] = ccy

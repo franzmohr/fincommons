@@ -6,7 +6,7 @@ A supervisory data set records an amount, a notional or a price in the terms tha
 
 **At a glance**
 
-* **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how the LBMA (London Bullion Market Association) gold and silver benchmarks arrive now that the association licenses them.
+* **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Danmarks Nationalbank, the Hong Kong Monetary Authority, Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how the LBMA (London Bullion Market Association) gold and silver benchmarks arrive now that the association licenses them.
 * **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat.
 * **Tables written:** the combined Silver table `marketpricedata` (columns `ref_date`, `instr_id`, `value`; one row per instrument and reference date) and `dse_corporate_actions` (one row per corporate action of a Dhaka share). The Silver layer holds the cleaned tables that analyses read; the Bronze layer holds each publisher's downloads, unchanged.
 * **Needs:** network access (no credentials), Spark with **Delta** (the `local` extra off-cluster), and the `yfinance` package for the Yahoo Finance sources (the `marketprice` extra).
@@ -106,6 +106,9 @@ The instrument identifier is not a single code system but a convention per sourc
 | Sveriges Riksbank, SWESTR | a name for the overnight rate | `ON-SWESTR` |
 | Norges Bank, NOWA | a name for the overnight rate | `ON-NOWA` |
 | Bank of Canada, CORRA | a name for the overnight rate | `ON-CORRA` |
+| Danmarks Nationalbank, DESTR (Statbank table DNRENTD) | a name for the overnight rate | `ON-DESTR` |
+| Hong Kong Monetary Authority, HIBOR overnight and one month | `IBOR-`, the currency and the tenor | `IBOR-HKDON`, `IBOR-HKD1M` |
+| Internal file, dividend yield of an index (vendor sheet `equity`) | `DY-` and the ISIN of the index | `DY-EU0009658145` |
 | `exchangerate` | the currency pair as `BASE/QUOTE` | `EUR/USD` |
 | LBMA, through the internal file | a name for the metal | `CO-GOLD`, `CO-SILVER` |
 | Yahoo Finance, commodities | a name for the commodity | `CO-BRENT`, `CO-WTI`, `CO-NATGAS`, `CO-COPPER` |

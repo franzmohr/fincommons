@@ -165,7 +165,18 @@ _OVERNIGHT = {
                 "SHORT_RATES B.NOWA.ON.R", "NORGESBANK"),
     "ON-CORRA": ("CORRA, the Canadian overnight repo rate average", "Bank of Canada",
                  "series AVG.INTWO", "BOC"),
+    "ON-DESTR": ("DESTR, the Danish krone short-term rate", "Danmarks Nationalbank",
+                 "Statbank DNRENTD, DESNAA", "NATIONALBANKEN"),
 }
+
+#: The HIBOR fixings the HKMA publishes: their name and the field they are read from.
+_HIBOR = {
+    "IBOR-HKDON": ("HIBOR overnight", "hibor_overnight"),
+    "IBOR-HKD1M": ("HIBOR one month", "hibor_fixing_1m"),
+}
+
+#: The prefix of the dividend yield of an index, which the vendor sheets ask for.
+DIVIDEND_YIELD_PREFIX = "DY-"
 
 
 #: The benchmark indices among the hand-chosen rows of isin_yahoo.csv. They
@@ -256,6 +267,24 @@ def describe_instrument(identifier, config_path=None):
             ident, name, "overnight rate", publisher, series, "per cent per annum", None,
             "daily, the publisher's business days", f"update_bronze_{stage.lower()}",
             ["A rate, not a price: it does not compound as a series of levels."])
+
+    if ident in _HIBOR:
+        name, field = _HIBOR[ident]
+        return InstrumentDescription(
+            ident, name, "interbank rate", "Hong Kong Monetary Authority",
+            f"daily figures of interbank liquidity, {field}", "per cent per annum", None,
+            "daily, Hong Kong business days", "update_bronze_hkma",
+            ["An interbank rate: the HKD curve is an interbank curve, HONIA not being offered."])
+
+    if ident.startswith(DIVIDEND_YIELD_PREFIX):
+        isin = ident[len(DIVIDEND_YIELD_PREFIX):]
+        index = describe_instrument(isin, config_path)
+        return InstrumentDescription(
+            ident, f"dividend yield of {index.name or isin}", "dividend yield",
+            "internal price file", None, "per cent per annum", None,
+            "daily, as the vendor delivers it", "write_internal_file",
+            ["Trailing twelve months, as the vendor sheets ask for it (EQY_DVD_YLD_12M).",
+             "The carry of index options and futures; see finsupverse.emir.forwardlooking."])
 
     if ident in _ECB_SERIES:
         monthly = ident.endswith("-M")

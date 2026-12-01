@@ -79,7 +79,15 @@ def test_a_rate_a_publisher_delivers_is_not_asked_for(codes):
     """The internal file is merged last, so a vendor's copy of €STR or SOFR
     would replace the publisher's figure."""
     used = set(codes.loc[codes["use"] == "yes", "instr_id"])
-    assert not used & set(curves.OVERNIGHT_INSTRUMENT.values())
+    published = set(curves.OVERNIGHT_INSTRUMENT.values()) - set(curves.INTERNAL_OVERNIGHT_INSTRUMENT.values())
+    assert not used & published
+
+
+def test_every_overnight_rate_without_a_publisher_is_asked_for(codes):
+    """A currency whose rate only the vendors deliver has a curve only once
+    they are asked for it."""
+    used = set(codes.loc[codes["use"] == "yes", "instr_id"])
+    assert set(curves.INTERNAL_OVERNIGHT_INSTRUMENT.values()) <= used
 
 
 def test_the_ois_quotes_are_pillars_the_curves_read(codes):
@@ -248,3 +256,11 @@ def test_the_file_is_written_where_the_silver_stage_picks_it_up(tmp_path, data_l
         f"{mp.path_bronze_internal_marketpricedata(data_lake)}/{mp.INTERNAL_FILE}")
     assert list(written.columns) == ["ref_date", "instr_id", "value"]
     assert written.iloc[0].tolist() == ["2026-01-02", "IBOR-EUR3M", 2.0]
+
+
+def test_a_series_that_is_no_price_is_asked_for_under_its_own_field():
+    """The dividend yield of an index is a field of the index, not its price."""
+    sheet = shipped("bloomberg")["equity"]
+    assert sheet["B4"].value == "SX5E Index"
+    assert sheet["B6"].value == "EQY_DVD_YLD_12M"
+    assert shipped("bloomberg")["rates"]["B6"].value == "PX_LAST"

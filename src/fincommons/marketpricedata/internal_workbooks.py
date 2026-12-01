@@ -20,7 +20,7 @@ Workbook                  Refreshed with
 ``..._refinitiv.xlsx``    LSEG Workspace, ``RDP.HistoricalPricing`` formulas
 ========================  ================================================
 
-Each workbook has one sheet per group of series (``rates``, ``ois``,
+Each workbook has one sheet per group of series (``rates``, ``ois``, ``equity``,
 ``irs``, ``metals``) and a sheet ``Codes`` listing what is asked for and how sure the
 code is. Not every code could be checked against the vendors' own reference:
 the column ``bloomberg_status`` or ``refinitiv_status`` says which. A wrong
@@ -78,6 +78,7 @@ INTERNAL_SHEETS = {
     "ois": dt.date(1999, 1, 1),
     "irs": dt.date(1999, 1, 1),
     "metals": dt.date(1968, 4, 1),
+    "equity": dt.date(1999, 1, 1),
 }
 
 #: What cell A1 of a sheet reads, which is how a sheet is recognised.
@@ -100,7 +101,10 @@ def load_internal_codes():
         One row per series, with the columns ``sheet``, ``instr_id``,
         ``description``, ``unit``, ``bloomberg``, ``refinitiv``,
         ``refinitiv_field``, ``last_date``, ``bloomberg_status``,
-        ``refinitiv_status`` and ``use``. Empty fields are empty strings.
+        ``refinitiv_status``, ``use`` and ``bloomberg_field``. Empty fields are
+        empty strings; an empty ``bloomberg_field`` asks for ``PX_LAST``, and
+        a series that is no price -- the dividend yield of an index -- names
+        the field it is asked for under.
     """
     with resources.as_file(_data_file(INTERNAL_CODES_FILE)) as path:
         return pd.read_csv(path, dtype=str, keep_default_na=False)
@@ -180,11 +184,12 @@ def build_internal_workbook(vendor, path, codes=None):
                 sheet[cell].number_format = "dd.mm.yyyy"
                 sheet[cell].fill = to_fill
             sheet["B2"].comment = Comment("Leave empty for today.", "fincommons")
-            for i, ticker in enumerate(rows["bloomberg"], start=2):
+            fields = rows["bloomberg_field"] if "bloomberg_field" in rows else [""] * len(rows)
+            for i, (ticker, field) in enumerate(zip(rows["bloomberg"], fields), start=2):
                 letter = sheet.cell(row=4, column=i).column_letter
                 sheet.cell(row=4, column=i, value=ticker)
                 sheet.cell(row=5, column=i, value=f"=_xll.BFieldInfo({letter}$6)")
-                sheet.cell(row=6, column=i, value="PX_LAST")
+                sheet.cell(row=6, column=i, value=field or "PX_LAST")
                 # The first series also writes the date column.
                 target, dates = ("A7", "S") if i == 2 else (f"{letter}7", "H")
                 sheet[target] = (f'=_xll.BDH({letter}$4,{letter}$6,$B1,$B2,'
