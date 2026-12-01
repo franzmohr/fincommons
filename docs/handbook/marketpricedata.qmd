@@ -51,6 +51,8 @@ bronze
 │   └── nowa
 ├── boc
 │   └── corra
+├── danmarksnationalbank
+│   └── destr
 ├── lbma
 │   ├── gold
 │   └── silver
@@ -155,6 +157,7 @@ fincommons
 │   ├── bronze_boc.py
 │   ├── bronze_boe.py
 │   ├── bronze_boj.py
+│   ├── bronze_danmarksnationalbank.py
 │   ├── bronze_dse.py
 │   ├── bronze_ecb.py
 │   ├── bronze_electricity.py

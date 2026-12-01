@@ -34,7 +34,7 @@ from .bronze_boj import *
 from .bronze_riksbank import *
 from .bronze_norgesbank import *
 from .bronze_boc import *
-from .bronze_nationalbanken import *
+from .bronze_danmarksnationalbank import *
 from .bronze_hkma import *
 from .bronze_dse import *
 from .bronze_vndirect import *
