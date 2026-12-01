@@ -35,6 +35,11 @@ import fincommons.marketpricedata as mp
     ("VN000000VNM8", "listed instrument", "Yahoo Finance", "VND per share", "VND"),
     ("SE0000106270", "listed instrument", "Yahoo Finance", "SEK per share", "SEK"),
     ("IT0003465736", "stock index", "Yahoo Finance", "index points", None),
+    ("ON-SHIBOR", "interest rate", "internal price file", "per cent per annum", None),
+    ("EU0009658681", "stock index", "internal price file", "index points", None),
+    ("FUT-FGBL", "bond future", "internal price file", "per cent of par", None),
+    ("IV1M-EU0009658145", "implied volatility", "internal price file", "per cent per annum", None),
+    ("DY-EU0009658681", "dividend yield", "internal price file", "per cent per annum", None),
 ])
 def test_every_kind_of_identifier_is_described(identifier, kind, source, unit, currency):
     described = mp.describe_instrument(identifier)
@@ -87,6 +92,25 @@ def test_a_hanoi_share_is_named_from_the_lake_when_one_is_given(tmp_path):
     assert "pass config_path" in unnamed.name
     assert named.name == "Saigon - Hanoi Securities JSC"
     assert named.unit == "dong per share"
+
+
+def test_every_series_the_vendor_sheets_ask_for_is_described():
+    """A series only the vendors deliver is described from the code list,
+    with the codes it is asked for under, so that the table explains it too."""
+    for identifier in mp.load_internal_codes()["instr_id"]:
+        described = mp.describe_instrument(identifier)
+        assert described.unit and described.kind
+
+
+def test_a_vendor_series_names_its_codes_and_whether_they_are_confirmed():
+    described = mp.describe_instrument("FUT-FGBL")
+    assert described.source_id == "Bloomberg RX1 Comdty PX_SETTLE; Refinitiv FGBLc1 SETTLE"
+    assert any("unconfirmed" in note for note in described.notes)
+
+
+def test_the_dividend_yield_of_an_index_only_the_vendors_quote_is_named_after_it():
+    assert mp.describe_instrument("DY-EU0009658681").name == \
+        "dividend yield of STOXX Europe 600 Automobiles & Parts (price, EUR)"
 
 
 def test_an_identifier_no_source_delivers_is_an_error():

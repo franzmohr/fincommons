@@ -61,10 +61,17 @@ def test_every_identifier_is_listed_once(codes):
     assert not codes["instr_id"].duplicated().any()
 
 
-@pytest.mark.parametrize("column", ["bloomberg", "refinitiv"])
-def test_a_vendor_code_names_one_series(codes, column):
-    filled = codes.loc[codes[column] != "", column]
+def test_a_ric_names_one_series(codes):
+    filled = codes.loc[codes["refinitiv"] != "", "refinitiv"]
     assert not filled.duplicated().any()
+
+
+def test_a_bloomberg_ticker_and_field_name_one_series(codes):
+    """One ticker carries several series -- the level of an index, its dividend
+    yield, its implied volatility -- told apart by the field."""
+    filled = codes[codes["bloomberg"] != ""]
+    keys = list(zip(filled["bloomberg"], filled["bloomberg_field"].replace("", "PX_LAST")))
+    assert len(keys) == len(set(keys))
 
 
 def test_every_row_belongs_to_a_sheet_and_says_whether_it_is_used(codes):
@@ -107,6 +114,29 @@ def test_the_interbank_swap_quotes_are_pillars_the_curves_read(codes):
         _, index, tenor = pillar.split("-")
         assert index in curves.INTERBANK_INDEX.values()
         assert curves.tenor_in_years(tenor) > 0
+
+
+def test_the_bond_futures_are_asked_for_their_settlement_price(codes):
+    futures = codes[codes["sheet"] == "futures"]
+    assert {"FUT-FGBL", "FUT-FGBM", "FUT-FGBS"} <= set(futures["instr_id"])
+    assert set(futures["bloomberg_field"]) == {"PX_SETTLE"}
+    assert set(futures["refinitiv_field"]) == {"SETTLE"}
+
+
+def test_an_implied_volatility_is_named_by_the_isin_of_its_index(codes):
+    vols = codes[codes["instr_id"].str.startswith("IV1M-")]
+    assert len(vols) > 0
+    assert vols["instr_id"].str.fullmatch(r"IV1M-[A-Z]{2}[A-Z0-9]{9}[0-9]").all()
+
+
+def test_an_index_level_from_the_vendors_is_named_by_its_isin_and_has_no_yahoo_ticker(codes):
+    """The vendors deliver an index level only where Yahoo does not, since the
+    internal file is merged last and would replace the public series."""
+    levels = codes[(codes["sheet"] == "equity") & ~codes["instr_id"].str.contains("-")]
+    assert len(levels) > 0
+    assert levels["instr_id"].str.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]").all()
+    yahoo = set(mp.load_list_of_yahoo_tickers()["isin"])
+    assert not set(levels["instr_id"]) & yahoo
 
 
 def test_the_metals_keep_the_identifiers_of_the_lbma_source(codes):
@@ -152,15 +182,16 @@ def test_the_workbooks_are_copied_where_they_can_be_refreshed(tmp_path):
 # Reading a refreshed workbook
 
 def refreshed_bloomberg(tmp_path, values_by_ticker, days):
-    """A one-sheet Bloomberg workbook as the add-in leaves it."""
+    """A one-sheet Bloomberg workbook as the add-in leaves it; a key is a ticker or a (ticker, field) pair."""
     workbook = openpyxl.Workbook()
     sheet = workbook.active
     sheet.title = "rates"
     sheet["A1"], sheet["B1"] = "Startdatum", dt.datetime(2023, 6, 1)
     sheet["A6"] = "Dates"
-    for i, ticker in enumerate(values_by_ticker, start=2):
+    for i, key in enumerate(values_by_ticker, start=2):
+        ticker, field = key if isinstance(key, tuple) else (key, "PX_LAST")
         sheet.cell(row=4, column=i, value=ticker)
-        sheet.cell(row=6, column=i, value="PX_LAST")
+        sheet.cell(row=6, column=i, value=field)
     for r, day in enumerate(days, start=7):
         sheet.cell(row=r, column=1, value=day)
         for i, values in enumerate(values_by_ticker.values(), start=2):
@@ -229,6 +260,24 @@ def test_a_refinitiv_sheet_is_read_with_its_own_dates_per_ric(tmp_path):
         {"ref_date": "2026-11-24", "instr_id": "CO-SILVER", "value": 31.24},
         {"ref_date": "2026-11-26", "instr_id": "CO-SILVER", "value": 31.26},
     ]
+
+
+def test_one_ticker_under_two_fields_is_read_into_two_series(tmp_path):
+    days = [dt.datetime(2026, 11, 27), dt.datetime(2026, 11, 30), dt.datetime(2026, 12, 1)]
+    path = refreshed_bloomberg(tmp_path, {"SXAP Index": [420.0, 421.0, 422.0],
+                                          ("SXAP Index", "EQY_DVD_YLD_12M"): [4.1, 4.1, 4.2]}, days)
+
+    out = mp.read_internal_workbook(path)
+
+    by_id = out.groupby("instr_id")["value"].last().to_dict()
+    assert by_id == {"EU0009658681": 422.0, "DY-EU0009658681": 4.2}
+
+
+def test_a_field_the_list_does_not_name_for_a_ticker_is_refused(tmp_path):
+    path = refreshed_bloomberg(tmp_path, {("SXAP Index", "PX_VOLUME"): [1.0]}, [dt.datetime(2026, 1, 2)])
+
+    with pytest.raises(ValueError, match="SXAP Index PX_VOLUME"):
+        mp.read_internal_workbook(path)
 
 
 def test_a_code_the_list_does_not_know_is_refused(tmp_path):

@@ -70,16 +70,26 @@ INTERNAL_WORKBOOKS = {
     "refinitiv": "marketpricedata_internal_refinitiv.xlsx",
 }
 
-#: The sheets of a workbook, in order, with the first date asked for. The
-#: metals go back to the start of the LBMA's dollar history; the rates to the
-#: introduction of the euro.
+#: The sheets of a workbook, in order, with the first date asked for. Every
+#: sheet starts in 2026: a terminal's download is counted against a quota,
+#: and the history before is not what the analyses read. ``equity`` holds the
+#: levels of indices no public source quotes and the dividend yields of
+#: indices, ``futures`` the settlement prices of the front bond futures,
+#: ``volatility`` implied volatilities. A longer history is asked for by
+#: changing the date in cell B1 of a sheet before it is refreshed.
+FIRST_DATE = dt.date(2026, 1, 1)
 INTERNAL_SHEETS = {
-    "rates": dt.date(1999, 1, 1),
-    "ois": dt.date(1999, 1, 1),
-    "irs": dt.date(1999, 1, 1),
-    "metals": dt.date(1968, 4, 1),
-    "equity": dt.date(1999, 1, 1),
+    "rates": FIRST_DATE,
+    "ois": FIRST_DATE,
+    "irs": FIRST_DATE,
+    "metals": FIRST_DATE,
+    "equity": FIRST_DATE,
+    "futures": FIRST_DATE,
+    "volatility": FIRST_DATE,
 }
+
+#: The field a Bloomberg series is asked for under where the code list names none.
+DEFAULT_BLOOMBERG_FIELD = "PX_LAST"
 
 #: What cell A1 of a sheet reads, which is how a sheet is recognised.
 _BLOOMBERG_MARK = "Startdatum"
@@ -189,7 +199,7 @@ def build_internal_workbook(vendor, path, codes=None):
                 letter = sheet.cell(row=4, column=i).column_letter
                 sheet.cell(row=4, column=i, value=ticker)
                 sheet.cell(row=5, column=i, value=f"=_xll.BFieldInfo({letter}$6)")
-                sheet.cell(row=6, column=i, value=field or "PX_LAST")
+                sheet.cell(row=6, column=i, value=field or DEFAULT_BLOOMBERG_FIELD)
                 # The first series also writes the date column.
                 target, dates = ("A7", "S") if i == 2 else (f"{letter}7", "H")
                 sheet[target] = (f'=_xll.BDH({letter}$4,{letter}$6,$B1,$B2,'
@@ -248,29 +258,44 @@ def build_internal_workbook(vendor, path, codes=None):
     workbook.save(os.path.expanduser(path))
 
 
+def _bloomberg_key(ticker, field):
+    return (ticker, field or DEFAULT_BLOOMBERG_FIELD)
+
+
 def _codes_by_vendor_code(codes):
+    """The rows of the code list by what a sheet names them with.
+
+    A Bloomberg series is a ticker and a field, since one ticker carries
+    several series -- the level of an index, its dividend yield, its implied
+    volatility -- so its key is the pair. A RIC names one series.
+    """
     lookup = {}
-    for row in codes.itertuples(index=False):
-        for code in (row.bloomberg, row.refinitiv):
-            if code:
-                lookup[code] = row
+    fields = codes["bloomberg_field"] if "bloomberg_field" in codes else [""] * len(codes)
+    for row, field in zip(codes.itertuples(index=False), fields):
+        if row.bloomberg:
+            lookup[_bloomberg_key(row.bloomberg, field)] = row
+        if row.refinitiv:
+            lookup[row.refinitiv] = row
     return lookup
 
 
 def _read_bloomberg_sheet(raw, lookup):
-    """A BDH sheet: one date column in A, tickers in row 4, values from row 7."""
+    """A BDH sheet: one date column in A, tickers in row 4, fields in row 6, values from row 7."""
     tickers = [t for t in raw.iloc[3, 1:].tolist()]
-    unknown = sorted({str(t) for t in tickers if t not in lookup})
+    fields = raw.iloc[5, 1:len(tickers) + 1].tolist() if raw.shape[0] > 5 else [None] * len(tickers)
+    keys = [_bloomberg_key(t, f if isinstance(f, str) and f.strip() else None)
+            for t, f in zip(tickers, fields)]
+    unknown = sorted({f"{t} {f}" for t, f in keys if (t, f) not in lookup})
     if unknown:
-        raise ValueError(f"tickers the code list does not know: {unknown}")
+        raise ValueError(f"tickers and fields the code list does not know: {unknown}")
     wide = raw.iloc[6:, :len(tickers) + 1].copy()
-    wide.columns = ["ref_date"] + tickers
+    wide.columns = ["ref_date"] + list(range(len(keys)))
     wide["ref_date"] = pd.to_datetime(wide["ref_date"], errors="coerce")
     wide = wide.set_index("ref_date").apply(pd.to_numeric, errors="coerce").sort_index()
     wide = wide.loc[wide.index.notna()]
     if len(wide) > 1 and wide.iloc[-1].equals(wide.iloc[-2]):
         wide = wide.iloc[:-1]
-    return {ticker: wide[ticker] for ticker in tickers}
+    return {key: wide[i] for i, key in enumerate(keys)}
 
 
 def _read_refinitiv_sheet(raw, lookup):

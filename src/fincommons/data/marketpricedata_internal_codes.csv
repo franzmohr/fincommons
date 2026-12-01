@@ -165,3 +165,37 @@ equity,DY-ES0SI0000005,"IBEX 35, trailing twelve-month dividend yield",per cent 
 equity,DY-CH0009980894,"SMI, trailing twelve-month dividend yield",per cent per annum,SMI Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
 equity,DY-GB0001383545,"FTSE 100, trailing twelve-month dividend yield",per cent per annum,UKX Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
 equity,DY-US78378X1072,"S&P 500, trailing twelve-month dividend yield",per cent per annum,SPX Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+rates,ON-SHIBOR,"SHIBOR overnight, the Shanghai interbank offered rate",per cent per annum,SHIFON Index,,,,unconfirmed,no RIC known,yes,
+equity,EU0009658681,"STOXX Europe 600 Automobiles & Parts (price, EUR), index level",index points,SXAP Index,.SXAP,TRDPRC_1,,ticker from OpenFIGI,unconfirmed: by STOXX's pattern .<symbol>,yes,
+equity,EU0009658749,"STOXX Europe 600 Food & Beverage (price, EUR), index level",index points,SX3P Index,.SX3P,TRDPRC_1,,ticker from OpenFIGI,unconfirmed: by STOXX's pattern .<symbol>,yes,
+equity,EU0009658624,"STOXX Europe 600 Basic Resources (price, EUR), index level",index points,SXPP Index,.SXPP,TRDPRC_1,,ticker from OpenFIGI,unconfirmed: by STOXX's pattern .<symbol>,yes,
+equity,EU0009658186,"EURO STOXX (price, EUR), index level",index points,SXXE Index,.STOXXE,TRDPRC_1,,ticker from OpenFIGI,RIC in a STOXX factsheet,yes,
+equity,CH0445431064,"STOXX Europe 600 ESG-X (price, EUR), index level",index points,SXXPESGX Index,,,,ticker from OpenFIGI,no RIC known,yes,
+equity,CH0469557521,"EURO STOXX 50 ESG (price, EUR), index level",index points,SX5EESG Index,,,,ticker from OpenFIGI,no RIC known,yes,
+equity,CH0020751589,"EURO STOXX Select Dividend 30 (price, EUR), index level",index points,SD3E Index,.SD3E,TRDPRC_1,,ticker from OpenFIGI,unconfirmed: by STOXX's pattern .<symbol>,yes,
+equity,GB00BP5FTC99,"MSCI World (net return, EUR), index level",index points,MBWO Index,,,,ticker from OpenFIGI,no RIC known,yes,
+equity,DY-EU0009658681,"STOXX Europe 600 Automobiles & Parts, trailing twelve-month dividend yield",per cent per annum,SXAP Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+equity,DY-EU0009658749,"STOXX Europe 600 Food & Beverage, trailing twelve-month dividend yield",per cent per annum,SX3P Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+equity,DY-EU0009658624,"STOXX Europe 600 Basic Resources, trailing twelve-month dividend yield",per cent per annum,SXPP Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+equity,DY-EU0009658186,"EURO STOXX, trailing twelve-month dividend yield",per cent per annum,SXXE Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+equity,DY-CH0445431064,"STOXX Europe 600 ESG-X, trailing twelve-month dividend yield",per cent per annum,SXXPESGX Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+equity,DY-CH0469557521,"EURO STOXX 50 ESG, trailing twelve-month dividend yield",per cent per annum,SX5EESG Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+equity,DY-CH0020751589,"EURO STOXX Select Dividend 30, trailing twelve-month dividend yield",per cent per annum,SD3E Index,,,,unconfirmed,no field known,yes,EQY_DVD_YLD_12M
+futures,FUT-FGBS,"Euro-Schatz future, front month, daily settlement price",per cent of par,DU1 Comdty,FGBSc1,SETTLE,,"unconfirmed: generic ticker, field PX_SETTLE","unconfirmed: continuation RIC, field SETTLE",yes,PX_SETTLE
+futures,FUT-FGBM,"Euro-Bobl future, front month, daily settlement price",per cent of par,OE1 Comdty,FGBMc1,SETTLE,,"unconfirmed: generic ticker, field PX_SETTLE","unconfirmed: continuation RIC, field SETTLE",yes,PX_SETTLE
+futures,FUT-FGBL,"Euro-Bund future, front month, daily settlement price",per cent of par,RX1 Comdty,FGBLc1,SETTLE,,"unconfirmed: generic ticker, field PX_SETTLE","unconfirmed: continuation RIC, field SETTLE",yes,PX_SETTLE
+futures,FUT-FGBX,"Euro-Buxl future, front month, daily settlement price",per cent of par,UB1 Comdty,FGBXc1,SETTLE,,"unconfirmed: generic ticker, field PX_SETTLE","unconfirmed: continuation RIC, field SETTLE",yes,PX_SETTLE
+futures,FUT-FBTP,"Euro-BTP future, front month, daily settlement price",per cent of par,IK1 Comdty,FBTPc1,SETTLE,,"unconfirmed: generic ticker, field PX_SETTLE","unconfirmed: continuation RIC, field SETTLE",yes,PX_SETTLE
+futures,FUT-FOAT,"Euro-OAT future, front month, daily settlement price",per cent of par,OAT1 Comdty,FOATc1,SETTLE,,"unconfirmed: generic ticker, field PX_SETTLE","unconfirmed: continuation RIC, field SETTLE",yes,PX_SETTLE
+futures,FUT-FLG,"Long Gilt future, front month, daily settlement price",per cent of par,G 1 Comdty,FLGc1,SETTLE,,"unconfirmed: generic ticker, field PX_SETTLE","unconfirmed: continuation RIC, field SETTLE",yes,PX_SETTLE
+volatility,VOL-V2X,"VSTOXX, the implied volatility index of the EURO STOXX 50","index points (annualised implied volatility, per cent)",V2X Index,.V2TX,TRDPRC_1,,unconfirmed,unconfirmed,yes,
+volatility,IV1M-EU0009658145,"EURO STOXX 50, 30-day at-the-money implied volatility",per cent per annum,SX5E Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-EU0009658202,"STOXX Europe 600, 30-day at-the-money implied volatility",per cent per annum,SXXP Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-DE0008469008,"DAX, 30-day at-the-money implied volatility",per cent per annum,DAX Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-FR0003500008,"CAC 40, 30-day at-the-money implied volatility",per cent per annum,CAC Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-NL0000000107,"AEX, 30-day at-the-money implied volatility",per cent per annum,AEX Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-IT0003465736,"FTSE MIB, 30-day at-the-money implied volatility",per cent per annum,FTSEMIB Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-ES0SI0000005,"IBEX 35, 30-day at-the-money implied volatility",per cent per annum,IBEX Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-CH0009980894,"SMI, 30-day at-the-money implied volatility",per cent per annum,SMI Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-GB0001383545,"FTSE 100, 30-day at-the-money implied volatility",per cent per annum,UKX Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
+volatility,IV1M-US78378X1072,"S&P 500, 30-day at-the-money implied volatility",per cent per annum,SPX Index,,,,unconfirmed,no field known,yes,30DAY_IMPVOL_100.0%MNY_DF
