@@ -30,8 +30,9 @@ so the prices are asked for one security at a time, a year of it per request,
 and an answer that reports more rows than it carries is raised rather than
 written, so that a history is never held in part. The news are asked for one
 day at a time for the same reason, and the market summary a season at a time.
-A first run therefore sends some two thousand requests and takes a quarter of
-an hour; a daily run sends one per security.
+A first run therefore sends some 2,100 requests -- two per security for the
+prices, and one for each of the 730 days of news -- and takes about 25 minutes;
+a daily run still sends one per security and takes about eight.
 
 The layers are partitioned by the date of the download and appended to, as the
 Yahoo Finance ones are, and a run carries on from the last partition less
@@ -64,7 +65,7 @@ DSE_HISTORY_DAYS = 730
 DSE_REVISIT_DAYS = 7
 
 #: How long a run waits between two requests, in seconds. The archive is a
-#: public website, and a first run asks it for two thousand answers.
+#: public website, and a first run asks it for some 2,100 answers.
 DSE_PAUSE = 0.3
 
 #: The most calendar days of one security's prices one request is trusted
