@@ -42,6 +42,12 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- The code list of the vendor workbooks records what the first refresh of
+  both terminals showed (2026-12-01): 25 series identical from Bloomberg and
+  Refinitiv and 108 swap quotes within 1-3 bp of each other are confirmed;
+  16 codes returned no data and stay unconfirmed. Refinitiv's
+  `WIPLN<tenor>D=` turned out to be WIBID, 0.20 below WIBOR every day, and
+  is no longer asked for.
 - The Refinitiv workbook uses the form of Workspace's Formula Builder:
   `SOURCE:RFV` in the request, the display options `CH:Fd RH:Timestamp`
   without `TSREPEAT:NO`, and the formula's own cell as destination. Workspace
