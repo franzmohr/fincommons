@@ -805,7 +805,7 @@ mp.update_silver_internal(spark, config_path)
 * **A Bloomberg series is a ticker and a field.** One ticker carries several series -- `SX5E Index` is the EURO STOXX 50 under `PX_LAST`, its dividend yield under `EQY_DVD_YLD_12M` and its implied volatility under `30DAY_IMPVOL_100.0%MNY_DF` -- so the column `bloomberg_field` names the field where it is not `PX_LAST`, and a workbook is read by ticker and field together; a field the code list does not name for a ticker is refused like an unknown ticker. Every identifier of the list is described by `describe_instrument`, with its codes and whether they are confirmed.
 * **An index level is asked for only where Yahoo has none.** The internal file is merged last, so a vendor copy of a series Yahoo delivers would replace it; the levels in `equity` are those of indices with no Yahoo history. Six shares underlying EMIR options were missing from the Yahoo table and are now in it (Volkswagen and Porsche preferred shares, Airbus, Porsche SE, Stellantis, Kontron); the EURO STOXX 50 dividend points index is left out, since a dividend future is not priced off its level. The Bloomberg sheets use `BDH`, one date column for every series; the Refinitiv sheets use `RDP.HistoricalPricing`, a date and a value column per RIC, with the request's parameters in cell B1 rather than a date cell, since a date written into the request would depend on the language of Excel.
 * **Three things are corrected when a workbook is read**, because a terminal reports a series differently from its publisher: a discontinued benchmark is cut at its last fixing (`last_date`), a last Bloomberg row that repeats the day before in every column is dropped as a snapshot taken before the fixings were in, and €STR and SOFR are left out, since their publishers deliver them and the internal file, merged last, would replace their figures with a copy.
-* `write_internal_file` takes several workbooks, Bloomberg and Refinitiv alike, and refuses the same identifier and date coming from two of them. It writes the whole file, so pass every workbook that should be in it. Where one vendor should win instead, combine the workbooks yourself, as under [Keeping the file up to date](#keeping-the-file-up-to-date).
+* `write_internal_file` takes several workbooks, Bloomberg and Refinitiv alike, in the order of preference: where two deliver the same identifier on the same date, the value of the one named first is kept, so a later workbook only fills what the earlier ones lack, and the log says how many pairs were dropped. It writes the whole file, so pass every workbook that should be in it.
 
 #### Keeping the file up to date
 
@@ -826,7 +826,6 @@ The step of the job, with Bloomberg winning over Refinitiv where both deliver th
 
 ```python
 import os
-import pandas as pd
 from fincommons import marketpricedata as mp
 
 landing = os.path.join(lake, "landing")
@@ -837,11 +836,7 @@ target = os.path.join(mp.path_bronze_internal_marketpricedata(config_path), mp.I
 
 if workbooks and (not os.path.exists(target) or
                   max(os.path.getmtime(w) for w in workbooks) > os.path.getmtime(target)):
-    out = pd.concat([mp.read_internal_workbook(w) for w in workbooks], ignore_index=True)
-    out = out.drop_duplicates(["ref_date", "instr_id"], keep="first")   # the first workbook wins
-    out = out.sort_values(["instr_id", "ref_date"])
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    out.to_csv(target, index=False, float_format="%.10g")
+    mp.write_internal_file(workbooks, config_path=config_path)   # the first workbook wins
 
 mp.update_silver_internal(spark, config_path)
 ```

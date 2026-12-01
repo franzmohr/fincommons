@@ -46,6 +46,7 @@ Examples
 """
 
 import datetime as dt
+import logging
 import os
 import shutil
 import warnings
@@ -54,6 +55,9 @@ from importlib import resources
 import pandas as pd
 
 from .common import path_bronze_internal_marketpricedata
+from ..log import context
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "INTERNAL_CODES_FILE", "INTERNAL_SHEETS", "INTERNAL_WORKBOOKS",
@@ -387,9 +391,11 @@ def write_internal_file(workbooks, config_path=None, path=None):
     Parameters
     ----------
     workbooks: list of str
-        The workbooks, Bloomberg and Refinitiv alike. A series may come from
-        one of them only: the same identifier and date in two workbooks is
-        refused rather than one of them silently winning.
+        The workbooks, Bloomberg and Refinitiv alike, in the order of
+        preference: where two deliver the same identifier on the same date,
+        the value of the one named first is kept and the others are dropped,
+        so a later workbook only fills the identifiers and dates the earlier
+        ones lack. How many pairs were dropped is logged.
     config_path: str, optional
         The configuration file; the file is written where
         :func:`~fincommons.marketpricedata.update_silver_internal` picks it up.
@@ -408,9 +414,13 @@ def write_internal_file(workbooks, config_path=None, path=None):
     if path is None:
         path = os.path.join(path_bronze_internal_marketpricedata(config_path), INTERNAL_FILE)
     out = pd.concat([read_internal_workbook(w) for w in workbooks], ignore_index=True)
-    twice = out.duplicated(["ref_date", "instr_id"]).sum()
-    if twice:
-        raise ValueError(f"{twice} identifier and date pairs come from more than one workbook")
+    twice = out.duplicated(["ref_date", "instr_id"], keep="first")
+    if twice.any():
+        logger.info(
+            "Identifier and date pairs delivered by more than one workbook, the first kept",
+            extra=context(module="marketpricedata", source="INTERNAL", rows=int(twice.sum()),
+                          kept=str(workbooks[0])))
+        out = out[~twice]
     out = out.sort_values(["instr_id", "ref_date"]).reset_index(drop=True)
     os.makedirs(os.path.dirname(os.path.abspath(os.path.expanduser(path))), exist_ok=True)
     out.to_csv(os.path.expanduser(path), index=False, float_format="%.10g")
