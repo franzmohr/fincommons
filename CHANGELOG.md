@@ -6,6 +6,11 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+## 0.9.3
+
+The entity master data builds from GLEIF alone where the other registers
+cannot be reached: every register but GLEIF is optional.
+
 ### Changed
 
 - `entitymasterdata`: every register but GLEIF is optional. A register the
