@@ -6,6 +6,20 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+## 0.9.2
+
+The package installs from GitHub on Databricks again.
+
+### Fixed
+
+- `pip install "fincommons @ git+https://github.com/franzmohr/fincommons@..."`
+  failed on Databricks serverless with `No module named 'packaging.licenses'`.
+  The licence was declared as a PEP 639 expression, which hatchling reads with
+  `packaging.licenses` (packaging 24.2 and later), and Databricks builds the
+  package against the older packaging its environments pin. It is declared as
+  text now; the wheel's metadata still names `EUPL-1.2 AND Apache-2.0` and
+  carries both licence files.
+
 ## 0.9.1
 
 Setting up a data lake on Databricks creates the Unity Catalog schemas and
