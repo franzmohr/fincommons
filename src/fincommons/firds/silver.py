@@ -18,6 +18,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql.types import StructType
 import functools
 
+from ..compute import cache, uncache
 from . import common
 from . import history
 from .landing import (
@@ -2154,13 +2155,13 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
     # The records of each date are flattened on their own and carry the date
     # of their file, which is what orders the records of several files that
     # begin on the same day; see history.prepare_incoming.
-    daily = bronze.filter(func.col("DATADT").isin(dates)).cache()
-    incoming = functools.reduce(DataFrame.unionByName, [
+    daily = cache(bronze.filter(func.col("DATADT").isin(dates)))
+    incoming = cache(functools.reduce(DataFrame.unionByName, [
         read_daily_changes(daily.filter(func.col("DATADT") == day)).withColumn(
             history.FILE_DATE, func.to_date(func.lit(day))
         )
         for day in dates
-    ]).cache()
+    ]))
     incoming = check_incoming_records(incoming, source)
     if len(dates) > 1:
         history.check_file_order(incoming, source)
@@ -2175,8 +2176,8 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
                 module="firds", layer="silver", table="MAIN", datadt=datadt
             ),
         )
-        incoming.unpersist()
-        daily.unpersist()
+        uncache(incoming)
+        uncache(daily)
         common.update_metadata_maxdate(spark, config_path, table="MAIN", maxdate=datadt)
         return
 
@@ -2197,7 +2198,7 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
     main = common.read_delta_version(spark, ref, base_version)
     columns = main.columns
 
-    planned = history.plan_changes(main, incoming).cache()
+    planned = cache(history.plan_changes(main, incoming))
     history.check_supersession(planned, source)
     table = common.delta_table(spark, ref)
     # The condition is built from the key the history identifies an
@@ -2254,9 +2255,9 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
             options={"userMetadata": commit_tag(label, "append")},
         )
 
-    planned.unpersist()
-    incoming.unpersist()
-    daily.unpersist()
+    uncache(planned)
+    uncache(incoming)
+    uncache(daily)
     common.update_metadata_maxdate(spark, config_path, table="MAIN", maxdate=datadt)
 
 

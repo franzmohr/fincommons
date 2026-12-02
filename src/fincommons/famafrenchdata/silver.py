@@ -40,6 +40,7 @@ import pyspark.sql.functions as func
 from pyspark import StorageLevel
 from pyspark.sql.types import StringType, StructField, StructType
 
+from ..compute import cache, uncache
 from ..log import context, pipeline_run
 from ..storage import replace_silver_partitions, silver_format
 from .common import *
@@ -257,8 +258,8 @@ def _update_batch(spark, config_path, batch, pending, file_format, outcome):
     # The chunk size is bound here, on the driver, because the executors
     # import this module afresh and would not see it changed.
     parse = functools.partial(_parse_files, chunk_rows=CHUNK_ROWS)
-    parsed = files.mapInPandas(parse, schema=_PARSED_SCHEMA) \
-        .persist(StorageLevel.MEMORY_AND_DISK)
+    parsed = cache(files.mapInPandas(parse, schema=_PARSED_SCHEMA),
+                   StorageLevel.MEMORY_AND_DISK)
     try:
         summary = {
             row["dataset"]: row for row in parsed.groupBy("dataset").agg(
@@ -316,7 +317,7 @@ def _update_batch(spark, config_path, batch, pending, file_format, outcome):
                           files=len(good), rows=rows),
         )
     finally:
-        parsed.unpersist()
+        uncache(parsed)
 
 
 def _report_unknown_tables(result):

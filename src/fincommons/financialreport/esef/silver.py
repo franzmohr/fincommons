@@ -38,6 +38,7 @@ import pyspark.sql.functions as func
 from pyspark import StorageLevel
 from pyspark.sql.types import StringType, StructField, StructType
 
+from ...compute import cache, uncache
 from ...log import context, pipeline_run
 from ...storage import replace_silver_partitions, silver_format, write_silver
 from .bronze import read_filings
@@ -244,8 +245,8 @@ def _update_country(spark, config_path, country, records, periods, file_format,
     # The chunk size is bound here, on the driver, because the executors
     # import this module afresh and would not see it changed.
     read = functools.partial(_read_reports, chunk_rows=CHUNK_ROWS)
-    parsed = frame.mapInPandas(read, schema=_PARSED_SCHEMA) \
-        .persist(StorageLevel.MEMORY_AND_DISK)
+    parsed = cache(frame.mapInPandas(read, schema=_PARSED_SCHEMA),
+                   StorageLevel.MEMORY_AND_DISK)
     try:
         errors = parsed.filter(func.col("_ERROR").isNotNull()) \
             .select("filing", "_ERROR").collect()
@@ -281,7 +282,7 @@ def _update_country(spark, config_path, country, records, periods, file_format,
                           reports=len(reports), rows=rows),
         )
     finally:
-        parsed.unpersist()
+        uncache(parsed)
 
 
 __all__ = [

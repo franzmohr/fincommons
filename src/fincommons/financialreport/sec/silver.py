@@ -30,6 +30,7 @@ import traceback
 import pandas
 from pyspark.sql.types import StringType, StructField, StructType
 
+from ...compute import cache, uncache
 from ...layout import rebalanced
 from ...log import context, pipeline_run
 from ...storage import write_silver
@@ -192,7 +193,7 @@ def update_silver_sec(spark, config_path, ciks=None, forms=PERIODIC_FORMS,
         source=SOURCE,
         config_path=config_path,
     ) as outcome:
-        parsed = build(spark, config_path, "filings", ciks, forms, chunk_rows).cache()
+        parsed = cache(build(spark, config_path, "filings", ciks, forms, chunk_rows))
         try:
             outcome["failed"] = _report_errors(parsed, "filings")
             filings = parsed.where("_ERROR IS NULL").select(*filings_schema.names)
@@ -200,9 +201,9 @@ def update_silver_sec(spark, config_path, ciks=None, forms=PERIODIC_FORMS,
                          file_format=file_format)
             outcome["filings"] = filings.count()
         finally:
-            parsed.unpersist()
+            uncache(parsed)
 
-        parsed = build(spark, config_path, "facts", ciks, forms, chunk_rows).cache()
+        parsed = cache(build(spark, config_path, "facts", ciks, forms, chunk_rows))
         try:
             _report_errors(parsed, "facts")
             facts = parsed.where("_ERROR IS NULL").select(*facts_schema.names)
@@ -211,7 +212,7 @@ def update_silver_sec(spark, config_path, ciks=None, forms=PERIODIC_FORMS,
                          file_format=file_format, partition_by=("filed_year",))
             outcome["facts"] = facts.count()
         finally:
-            parsed.unpersist()
+            uncache(parsed)
 
 
 #: What this module offers. Building the tables from the company files.

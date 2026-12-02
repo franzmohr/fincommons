@@ -46,6 +46,7 @@ from datetime import date, datetime, timedelta
 
 import pandas
 
+from ..compute import cache, uncache
 from . import common, history
 from ..log import context, pipeline_run
 
@@ -393,12 +394,12 @@ def write_mic_lei_history(spark, config_path):
             f"The Bronze layer holds no MIC-to-LEI file in "
             f"{common.path_bronze_mic_lei(config_path)!r}."
         )
-    versions = mic_lei_history(spark, config_path).cache()
+    versions = cache(mic_lei_history(spark, config_path))
     try:
         write_delta(versions, common.ref_silver_mic_lei(config_path), mode="overwrite")
         return versions.count()
     finally:
-        versions.unpersist()
+        uncache(versions)
 
 
 def update_gleif_mic_lei(spark, config_path, session=None):
