@@ -78,13 +78,15 @@ INTERNAL_WORKBOOKS = {
 }
 
 #: The sheets of a workbook, in order, with the first date asked for. Every
-#: sheet starts in 2026: a terminal's download is counted against a quota,
-#: and the history before is not what the analyses read. ``equity`` holds the
+#: sheet starts in 2025: a terminal's download is counted against a quota,
+#: and two years of history are what the analyses read -- a year of daily
+#: changes for the volatilities and the reverse stress test, and the year
+#: before for comparison. ``equity`` holds the
 #: levels of indices no public source quotes and the dividend yields of
 #: indices, ``futures`` the settlement prices of the front bond futures,
 #: ``volatility`` implied volatilities. A longer history is asked for by
 #: changing the date in cell B1 of a sheet before it is refreshed.
-FIRST_DATE = dt.date(2026, 1, 1)
+FIRST_DATE = dt.date(2025, 1, 1)
 INTERNAL_SHEETS = {
     "rates": FIRST_DATE,
     "ois": FIRST_DATE,
