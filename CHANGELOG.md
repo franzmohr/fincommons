@@ -6,6 +6,18 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+## 0.9.0
+
+The pipelines run on Databricks serverless compute: GLEIF and FIRDS tag their
+merges with commits of their own, the downloads Spark reads are staged beside
+the Bronze layer, a DataFrame is cached only where the compute allows it
+(`compute.cache`), and a parquet overwrite states its mode on the write. The
+market price data gains the EURIBOR projection curve and the EUR swap rates
+it is built from, the interbank curves of PLN, CZK and HUF, DESTR and HIBOR,
+the overnight rates the vendor workbooks deliver, cash dividends and the
+reverse stress test moved from finsupverse. The public API gains functions;
+the Danmarks Nationalbank source is renamed, its old names kept.
+
 ### Added
 
 - `compute.cache` and `compute.uncache`: cache a DataFrame where the compute
