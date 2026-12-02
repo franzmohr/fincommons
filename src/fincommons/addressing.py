@@ -346,6 +346,58 @@ def write_delta(
     return ref
 
 
+#: The ``txnAppId`` of the commits :func:`label_commit` makes.
+LABEL_TRANSACTION = "fincommons.label_commit"
+
+
+def label_commit(spark, ref: TableRef, label: str) -> TableRef:
+    """Commit a label to a Delta table, and nothing else.
+
+    A pipeline that has to know how far it carried a table reads the labels
+    off the table's own log, in the ``userMetadata`` of its commits. A write
+    takes its label as a writer option, but a MERGE has none: Delta takes the
+    label of a merge from the session setting
+    ``spark.databricks.delta.commitInfo.userMetadata``, which Databricks
+    serverless compute neither lets a session read nor set. A merge is
+    therefore committed unlabelled, and its label is committed beside it by
+    this function: an append of no rows, carrying the label.
+
+    An append of no rows alone is not committed by every Delta: the open
+    source one (4.x) skips a write that adds no file, where Databricks
+    commits it. The append is therefore made as a transaction of Delta's
+    idempotent writes (``txnAppId`` and ``txnVersion``), whose record of the
+    transaction is something to commit on either. The version of the
+    transaction is the version of the table it is written to, which only
+    grows, so every label is committed once. The open source Delta then
+    writes the append as one data file holding no rows, which changes no
+    row the table holds and is folded away by the next compaction.
+
+    The two commits are not one transaction, so a pipeline that labels a
+    merge this way has to be able to run the step again where the run died
+    between them; see the update of :mod:`fincommons.gleif.silver` and of
+    :mod:`fincommons.firds.silver` for how each of them does.
+
+    Parameters
+    ----------
+    spark:
+        An open Spark session.
+    ref:
+        The table to label, from :func:`resolve`. It has to exist.
+    label:
+        What the commit's ``userMetadata`` is to say.
+
+    Returns
+    -------
+    TableRef
+        The table that was labelled.
+    """
+    version = delta_table(spark, ref).history(1).select("version").first()[0]
+    return write_delta(read_delta(spark, ref).limit(0), ref, mode="append",
+                       options={"userMetadata": label,
+                                "txnAppId": LABEL_TRANSACTION,
+                                "txnVersion": str(version)})
+
+
 def rename_folders_to_snake_case(*roots: str) -> list[tuple[str, str]]:
     """Rename the hyphenated folders below ``roots`` to snake_case.
 
@@ -449,10 +501,12 @@ def rename_files(pairs) -> list[tuple[str, str]]:
 
 
 __all__ = [
+    "LABEL_TRANSACTION",
     "TableRef",
     "delta_table",
     "delta_table_exists",
     "identifier",
+    "label_commit",
     "load_paths",
     "read_delta",
     "read_delta_version",

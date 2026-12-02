@@ -332,3 +332,28 @@ def test_a_partition_of_a_table_in_the_catalogue_is_replaced_in_one_transaction(
     assert "PART" in latest.operationParameters["predicate"]
     detail = spark.sql(f"DESCRIBE DETAIL {ref.name}").first()
     assert detail["properties"][storage.OPTIMIZE_WRITE] == "true"
+
+
+# Labelling a commit
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_label_is_a_commit_of_its_own_that_adds_no_rows(spark, schema, tmp_path, named):
+    """What a pipeline tags a merge with where the merge cannot carry the tag
+    itself. The open source Delta skips an append that adds no file, so the
+    label has to be committed as something it does not skip."""
+    from fincommons.addressing import delta_table, label_commit, write_delta
+
+    ref = (TableRef(name=f"{schema}.labelled") if named
+           else TableRef(path=str(tmp_path / "labelled")))
+    write_delta(spark.createDataFrame([("a", 1)], "key string, value int"), ref)
+
+    label_commit(spark, ref, "first")
+    label_commit(spark, ref, "second")
+
+    log = sorted(delta_table(spark, ref).history().collect(), key=lambda r: r.version)
+    assert [r.userMetadata for r in log] == [None, "first", "second"]
+    assert [r.operation for r in log[1:]] == ["WRITE", "WRITE"]
+    assert [r.operationMetrics["numOutputRows"] for r in log[1:]] == ["0", "0"]
+    assert [tuple(r) for r in storage.read_silver(spark, ref).collect()] == [("a", 1)]

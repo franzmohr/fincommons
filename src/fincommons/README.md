@@ -156,6 +156,7 @@ The modules wrap them for their own layers (for example
 | `delta_table_exists(spark, ref)` | whether a Delta table stands there -- asked, not inferred from a failed read |
 | `delta_table(spark, ref)` | the `delta.tables.DeltaTable`, for merges and updates |
 | `write_delta(df, ref, mode="overwrite", partition_by=(), options=None)` | write a frame as Delta; partition columns the frame lacks are ignored; returns `ref` |
+| `label_commit(spark, ref, label)` | commit a label to a table's log and nothing else -- an append of no rows whose `userMetadata` is `label`, made as a Delta idempotent-write transaction so that open-source Delta commits it too; how a pipeline tags a merge, which on Databricks serverless cannot carry a tag itself |
 | `rename_folders_to_snake_case(*roots)` | rename hyphenated folders below the roots; returns `(old, new)` pairs |
 | `rename_files(pairs)` | rename files from old to new path, skipping missing ones; returns the pairs renamed |
 

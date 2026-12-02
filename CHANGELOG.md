@@ -105,6 +105,21 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Fixed
 
+- `gleif` and `firds` update their histories on Databricks serverless
+  compute. They tagged each merge through the session setting
+  `spark.databricks.delta.commitInfo.userMetadata`, which serverless neither
+  lets a session read nor set (`CONFIG_NOT_AVAILABLE`), so `update_gleif`
+  failed on its first publication. A merge is now committed untagged and its
+  tag is a commit of its own, an append of no rows made with the new
+  `addressing.label_commit` (as an idempotent-write transaction, since
+  open-source Delta skips an empty append): after the merge in `gleif`, before it in
+  `firds`. Each pipeline resumes a run that died between the two by running
+  the step again, which leaves the table as one run would have -- `gleif`
+  because a publication applied twice plans no change, `firds` because the
+  repeated merge is planned from the table before its tag and meets only
+  versions still in force. Histories whose merges carry their tag
+  themselves are resumed as before. `firds.silver.USER_METADATA_CONF` is
+  gone.
 - The ECB, Bank of England, New York Fed, LBMA and electricity downloads run
   on Databricks serverless compute. They were read by Spark from a temporary
   directory on the driver's local disk, which Spark resolves against DBFS

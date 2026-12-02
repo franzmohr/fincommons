@@ -46,9 +46,6 @@ COMMIT_TAG_PREFIX = "firds-silver-main"
 #: What separates the first and the last date of a batch in a commit tag.
 SPAN_SEPARATOR = ".."
 
-#: The session setting Delta takes the ``userMetadata`` of a MERGE from.
-USER_METADATA_CONF = "spark.databricks.delta.commitInfo.userMetadata"
-
 #: The operations after which the history of the table starts afresh.
 REWRITING_OPERATIONS = ("CREATE TABLE", "REPLACE TABLE", "CREATE OR REPLACE TABLE")
 
@@ -284,13 +281,13 @@ def watermark_from_commits(spark, ref):
     watermark can be recovered from them rather than the database having to be
     built again.
 
-    A date whose append was committed has been applied in full. A date of
-    which only the merge was committed has not, so the watermark is the day
+    A date whose append was committed has been applied in full. A date whose
+    merge was only begun or committed has not, so the watermark is the day
     before it and the date is applied again, which
     :func:`upsert_from_bronze_daily` resumes rather than starts afresh. A batch
     of dates is one merge and one append, so a batch whose append was
-    committed has been applied up to its last date, and one of which only the
-    merge was committed has not been applied from its first date on.
+    committed has been applied up to its last date, and one whose merge was
+    only begun or committed has not been applied from its first date on.
 
     Returns ``None`` where no commit names a reference date, as for a database
     that was not built by this code.
@@ -314,8 +311,9 @@ def watermark_from_commits(spark, ref):
 #: The tags it looks for are those of a date that a previous run left applied
 #: in part, and such a date is the one the table was written by last: the
 #: update applies one date at a time and writes nothing else to the table
-#: between them, so a date contributes a merge, an append and, on the day of
-#: the week the compaction falls on, an ``OPTIMIZE``. A handful of commits is
+#: between them, so a date contributes the tag of its merge, the merge, an
+#: append and, on the day of the week the compaction falls on, an
+#: ``OPTIMIZE``. A handful of commits is
 #: therefore enough, and the window is set well above that handful rather
 #: than at it.
 #:
@@ -332,13 +330,14 @@ RESUME_COMMITS = 50
 def committed_steps(spark, ref, datadt):
     """Return the versions at which the steps of ``datadt`` were committed.
 
-    The update of one reference date is two commits, a merge and an append,
-    followed by the watermark in a table of its own. A run that dies between
-    them leaves the watermark behind, and the next run starts the same date
-    again. What it must then do depends on what was committed, which the tags
-    of the commits tell. Only the commits since the table was last written
-    from scratch count, so a history built again does not inherit the tags of
-    the one it replaced.
+    The update of one reference date is three commits -- the tag that begins
+    its merge, the merge, and an append -- followed by the watermark in a
+    table of its own. A run that dies between them leaves the watermark
+    behind, and the next run starts the same date again. What it must then do
+    depends on what was committed, which the tags of the commits tell; see
+    :func:`upsert_from_bronze_daily`. Only the commits since the table was
+    last written from scratch count, so a history built again does not inherit
+    the tags of the one it replaced.
 
     Only the most recent commits are looked at, as many as
     :data:`RESUME_COMMITS` names, because a date applied in part is the one
@@ -347,9 +346,11 @@ def committed_steps(spark, ref, datadt):
     Returns
     -------
     dict
-        Maps ``'merge'`` and ``'append'`` to the version they were committed
-        at, for each of them that was, and ``'current'`` to the version the
-        table is at.
+        Maps ``'merge'`` to the version of the commit tagged ``merge`` -- the
+        tag that begins the merge, or the merge itself in a history written
+        before the two were separate commits -- and ``'append'`` to the
+        version of the append, for each of them that was committed, and
+        ``'current'`` to the version the table is at.
     """
     wanted = {commit_tag(datadt, step): step for step in ("merge", "append")}
     commits = tagged_commits(spark, ref, limit=RESUME_COMMITS)
@@ -364,9 +365,9 @@ def committed_steps(spark, ref, datadt):
 def span_in_flight(spark, ref, after):
     """The dates the table was last written by, where the watermark is behind them.
 
-    A run that dies after the merge of a batch, or after its append but before
-    the watermark, leaves the watermark at ``after`` and the table written by
-    the dates past it. The next run has to apply exactly those dates as one
+    A run that dies once the merge of a batch has begun, or after its append
+    but before the watermark, leaves the watermark at ``after`` and the table
+    written by the dates past it. The next run has to apply exactly those dates as one
     batch again, whatever batch size it was asked for, because only a batch
     with the same label finds the commits it is resumed by; see
     :func:`committed_steps`. Planned under another label, a batch would read
@@ -2066,13 +2067,28 @@ def upsert_from_bronze_daily(spark, bronze, config_path: str, datadt: str):
     The first two steps are one commit and the third another, and the
     watermark follows in a table of its own, so a run can die with the date
     applied in part. Applying it again from the table as it then stands would
-    close the versions the date has just inserted. Each commit is therefore
-    tagged with the date, and a date is resumed rather than started again:
+    close the versions the date has just inserted. A date is therefore
+    resumed rather than started again, by what the log of the table says:
 
-    * if its append was committed, it is not applied again, and only the
-      watermark is recorded;
-    * if only its merge was committed, the plan is made from the table as it
-      stood before the merge, and only the append is made.
+    * a commit tagged ``merge`` comes before the merge and records that the
+      merge of the date has begun; it holds no rows, because Delta takes the
+      tag of a merge from a session setting Databricks serverless compute
+      does not let a session set (see
+      :func:`fincommons.addressing.label_commit`);
+    * the append carries the tag ``append`` itself, as a write can.
+
+    * If its append was committed, the date is not applied again, and only
+      the watermark is recorded.
+    * If its merge was begun, the plan is made from the table as it stood
+      before the ``merge`` tag, and the merge is run again before the append.
+      Whether or not the merge of the run that died went through, the second
+      leaves the table as one merge would have. It meets only versions still
+      in force, and each version the plan names is in one of three states:
+      untouched, and changed now; closed by the first merge, and so no
+      longer in force for the second to meet; or replaced by the first merge
+      with the very record the second writes over it again. A history whose merges
+      carried their tag themselves, as they did before the tag became a
+      commit of its own, is resumed the same way.
     """
     upsert_from_bronze(spark, bronze, config_path, [datadt])
 
@@ -2170,6 +2186,10 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
     # pinned would then see the table as the merge left it. A version the
     # merge has replaced is no longer in force there, and the record that
     # replaced it would be planned as an insert and added a second time.
+    #
+    # Where the merge was begun by a run that died, the version before its
+    # tag is the table before the merge: the tag is committed first. A history
+    # whose merge carried the tag itself reads the same off the log.
     if "merge" in committed:
         base_version = committed["merge"] - 1
     else:
@@ -2194,31 +2214,33 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
     # are told apart by the tag records_to_change attaches; should a file ever
     # produce two rows for one instrument the merge fails rather than picking
     # one of them.
+    #
+    # The tag that records the merge as begun is committed before it, and a
+    # date whose merge was begun runs it again: see the docstring of
+    # upsert_from_bronze_daily for why the second merge changes nothing the
+    # first one did.
     if "merge" in committed:
         logger.warning(
-            "Resuming a delta file whose merge had already been committed",
+            "Resuming a delta file whose merge had already begun",
             extra=context(
                 module="firds", layer="silver", table="MAIN", datadt=datadt,
                 version=committed["merge"],
             ),
         )
     else:
-        changing = history.records_to_change(planned, columns)
-        tag = func.col(f"src.{history.OPERATION}")
-        spark.conf.set(USER_METADATA_CONF, commit_tag(label, "merge"))
-        try:
-            with row_group_size(spark):
-                table.alias("tgt").merge(
-                    changing.alias("src"), condition
-                ).whenMatchedUpdate(
-                    condition=tag == func.lit(history.CLOSE_AND_INSERT),
-                    set={"valid_to": "src.valid_to", "latest_record": func.lit(False)},
-                ).whenMatchedUpdate(
-                    condition=tag == func.lit(history.REPLACE),
-                    set={name: func.col(f"src.`{name}`") for name in columns},
-                ).execute()
-        finally:
-            spark.conf.unset(USER_METADATA_CONF)
+        common.label_commit(spark, ref, commit_tag(label, "merge"))
+    changing = history.records_to_change(planned, columns)
+    tag = func.col(f"src.{history.OPERATION}")
+    with row_group_size(spark):
+        table.alias("tgt").merge(
+            changing.alias("src"), condition
+        ).whenMatchedUpdate(
+            condition=tag == func.lit(history.CLOSE_AND_INSERT),
+            set={"valid_to": "src.valid_to", "latest_record": func.lit(False)},
+        ).whenMatchedUpdate(
+            condition=tag == func.lit(history.REPLACE),
+            set={name: func.col(f"src.`{name}`") for name in columns},
+        ).execute()
 
     # The file sizing of the append is left to optimizeWrite, which
     # declare_silver_main_layout turns on. The plan carries as many tasks as
@@ -2527,7 +2549,6 @@ __all__ = [
     "ROW_GROUP_SIZE_CONF",
     "SOURCE_FIELDS",
     "SPAN_SEPARATOR",
-    "USER_METADATA_CONF",
     "VACUUM_RETENTION_HOURS",
     "check_incoming_records",
     "check_instrument_key",

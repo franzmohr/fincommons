@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The pipelines of the framework take a Spark session as an argument and never create one. No module of the package opens a session, and the entry points that once did were removed for that reason: a library that builds its own session decides the cores, the memory, the extensions and the scratch space of whoever imports it, and does so invisibly. The consequence is that the session is the caller's to build, and that a run can fail for reasons that lie entirely outside the code this handbook otherwise documents. This chapter sets out what those reasons are, in the environment in which the framework is most often operated off-cluster: one machine, Spark in local mode, PySpark driving it.
+The pipelines of the framework take a Spark session as an argument and never create one. No module of the package opens a session, and the entry points that once did were removed for that reason: a library that builds its own session decides the cores, the memory, the extensions and the scratch space of whoever imports it, and does so invisibly. The consequence is that the session is the caller's to build, and that a run can fail for reasons that lie entirely outside the code this handbook otherwise documents. This chapter sets out what those reasons are, first in the environment in which the framework is most often operated off-cluster -- one machine, Spark in local mode, PySpark driving it -- and then on Databricks, where the session is the platform's and the reasons are what the platform refuses (section [-@sec-infra-databricks]).
 
 The chapter is deliberately placed before the data sets. The failures it describes are not properties of any one pipeline, they are shared by all of them, and two of them are silent in the sense that section [-@sec-intro-logging] warns about -- the run finishes, the tables look as they should, and what went wrong is visible only in how long it took or in a disk that filled.
 
@@ -80,3 +80,44 @@ One argument of the pipelines is decided by the session rather than by the data,
 The number of files a Bronze import reads at a time is one. A file is read by a single task whatever the session is given, because the XML reader reports a file as one it cannot split: a file of 164 megabytes comes back as one partition, and a session of one core and a session of four take the same time over it. The cores of a session are therefore idle for all but one of them, and the way to use them is to have several files in flight rather than to give one file more. Measured on four cores over 394 megabytes of delta files, four workers took 22.4 seconds against 45.9, and six took no less than four. The bound is the memory rather than the cores, since each file being read is held in the driver's heap, which in local mode is the memory of the whole run.
 
 The bound interacts with the scratch directory. Files read at once spill and shuffle at once, so a scratch directory that coped with one file at a time may not cope with six, and the error that follows names neither the setting of section [-@sec-infra-scratch] nor the number of files.
+
+## Running on Databricks {#sec-infra-databricks}
+
+On Databricks the session is the platform's. A job or a notebook is handed one, already sized, with Spark, Delta Lake, NumPy and PyArrow provided by the runtime, and the package is installed as a wheel on its own rather than with the `local` extra, which would put a second Spark beside the runtime's. The settings of section [-@sec-infra-pyspark] are therefore not the caller's to give. What takes their place is a different kind of constraint: what the platform does not let a session do. On *serverless compute*, where Databricks also chooses and scales the machines, that list is longer than on a cluster the user configures, and the framework is written to stay within it, because a library cannot know which of the two it will be imported on.
+
+### Paths
+
+**Every directory a configuration file names on Databricks is a Unity Catalog volume, under `/Volumes/<catalog>/<schema>/<volume>/`.** The modules hand the same path to Python's file functions, which read the driver's file system, and to Spark, which resolves a bare path against DBFS. A volume is the one location that means the same to both: it is mounted into the driver's file system and addressable under the same path by Spark. A path under `/dbfs/` reaches the right file from Python and the wrong one from Spark, and `dbfs:/` the reverse. A URI (`s3://`, `abfss://`, `dbfs:/`) is refused when a Silver table is read or written, because the format of a table is read off the file system, which cannot see into a URI.
+
+A layout that has worked is one catalog for the lake, one schema per data set and one volume per schema holding its file layers, with the Silver tables addressed by name in the same schema, so that the files of a data set and its tables are governed together:
+
+    exchangerate:
+        bronze: /Volumes/fincommons/exchangerate/lake/bronze
+        silver:
+            table: fincommons.exchangerate
+            path: /Volumes/fincommons/exchangerate/lake/silver
+
+The `path` beside the `table` is where the modules that keep files beside their tables write them (the chapter of each data set says whether its module does).
+
+### What serverless compute refuses
+
+Two refusals have shaped the code, and both fail a run outright rather than quietly.
+
+**DBFS is switched off.** A file a pipeline downloads and then hands to Spark cannot be staged in a temporary directory on the driver's disk, since Spark resolves that path against DBFS and serverless refuses it (`DBFS_DISABLED`). The downloads are therefore staged in a `_downloads` directory beside the Bronze data set they become, inside the volume, and removed once it is written.
+
+**Most session settings can be neither read nor set.** Serverless accepts a short list of Spark settings and answers every other with `CONFIG_NOT_AVAILABLE`, whether the setting is set, unset or merely read. The one that matters here is `spark.databricks.delta.commitInfo.userMetadata`, through which Delta labels a commit that has no writer to take a label from -- a `MERGE` above all. The next subsection is about what replaced it.
+
+### Commit labels {#sec-infra-labels}
+
+**A pipeline that carries a history forward has to know how far it has carried it, and the framework reads that off the table's own log.** Each commit that completes a step names the step in its `userMetadata` -- `gleif-silver-level_1:20261126-0000:delta`, `firds-silver-main:2026-09-06:append` -- and the next run starts after the newest one. Keeping the progress in the log rather than in a table of its own means there is no second record that could disagree with the data, and that a history copied or restored carries its progress with it.
+
+A write takes its label as a writer option, and that works everywhere. A `MERGE` has no writer and takes its label from the session setting serverless refuses. Measured on serverless: the option labelled the write, every attempt to read, set or reset the setting raised, and a merge run after those attempts was committed with no label at all.
+
+The label of a merge is therefore a commit of its own, made by `fincommons.addressing.label_commit`: an append of no rows that carries the label. One more difference between platforms had to be met there. Databricks commits an append of no rows; the open-source Delta Lake (measured with 4.4.1) skips a write that adds no file, so the label would silently not be there, and no setting changes that. The append is therefore made as a transaction of Delta's idempotent writes, with `txnAppId` and `txnVersion` -- the version of the table at the time, which only grows -- and the record of that transaction is something both commit. Delta also skips a transaction version it has already recorded, which is the idempotence the option exists for. Made that way, the open-source Delta writes the append as one data file holding no rows: the table's rows are untouched, and the file is folded away by the next compaction.
+
+**A merge and its label are two commits, so a run can die between them, and each pipeline resumes such a run by doing the step again.** That is safe only where doing it again leaves the table as doing it once would, and the two pipelines that merge establish this in different ways:
+
+- **GLEIF** labels the merge after it. A publication applied twice plans no change the second time: every record it carries already stands in the history with the same hash, every version it closes is closed and every one it opens is open. A run that died before the label applies the publication again, and nothing moves.
+- **FIRDS** labels the merge before it, because its update is a merge and an append, and the append must never be planned from a table the merge has already changed (chapter [-@sec-firds]). A run that finds the label of a merge but no append plans from the version before the label and runs the merge again. The merge meets only versions still in force, so a version the first merge closed is not met again and one it replaced is replaced with the same record, and the table ends as one merge would have left it whether or not the first went through. Histories whose merges still carry their label themselves, written before the change, are resumed the same way.
+
+Both cases are covered by tests that stop a run at each of these points and compare what the next run leaves with what an uninterrupted run leaves.

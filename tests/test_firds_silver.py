@@ -778,16 +778,89 @@ def test_the_tags_a_date_is_resumed_by_are_at_the_end_of_the_log(spark, config):
     apply_day(spark, config, *RESUMED_FILE)
     ref = common.ref_silver_main(config)
 
-    windowed = silver.tagged_commits(spark, ref, limit=2)
-    assert len(windowed) == 2
-    assert windowed == silver.tagged_commits(spark, ref)[:2]
+    windowed = silver.tagged_commits(spark, ref, limit=3)
+    assert len(windowed) == 3
+    assert windowed == silver.tagged_commits(spark, ref)[:3]
     assert [tag for _, tag in windowed] == [
         silver.commit_tag("2016-09-06", "append"),
+        None,
         silver.commit_tag("2016-09-06", "merge"),
     ]
     assert silver.committed_steps(spark, ref, "2016-09-06").keys() == {
         "current", "merge", "append",
     }
+
+
+def test_the_tag_of_a_merge_is_a_commit_of_its_own_before_it(spark, config):
+    """Databricks serverless compute does not let a session set the setting a
+    merge takes its tag from. The tag is therefore committed before the merge,
+    as an append of no rows that a write can label everywhere, and the merge
+    itself carries none."""
+    from delta.tables import DeltaTable
+
+    full = full_file(spark, RESUMED_FULL)
+    path = start_history(spark, config, full)
+    apply_day(spark, config, *RESUMED_FILE)
+
+    history_rows = sorted(
+        DeltaTable.forPath(spark, path).history()
+        .select("version", "operation", "userMetadata", "operationMetrics").collect(),
+        key=lambda r: r["version"],
+    )[-3:]
+    assert [(r["operation"], r["userMetadata"]) for r in history_rows] == [
+        ("WRITE", silver.commit_tag("2016-09-06", "merge")),
+        ("MERGE", None),
+        ("WRITE", silver.commit_tag("2016-09-06", "append")),
+    ]
+    assert history_rows[0]["operationMetrics"]["numOutputRows"] == "0"
+
+
+def test_a_run_that_died_after_the_tag_of_its_merge_is_resumed(monkeypatch, spark, config):
+    """The tag says the merge has begun, but the merge never ran. The next run
+    plans from the table before the tag and runs the merge it missed."""
+    full = full_file(spark, RESUMED_FULL)
+    path = start_history(spark, config, full)
+    fail_once(monkeypatch, history, "records_to_change")
+
+    with pytest.raises(RuntimeError, match="died"):
+        apply_day(spark, config, *RESUMED_FILE)
+    ref = common.ref_silver_main(config)
+    assert silver.tagged_commits(spark, ref)[0][1] == silver.commit_tag("2016-09-06", "merge")
+    apply_day(spark, config, *RESUMED_FILE)
+
+    assert versions(spark.read.format("delta").load(path)) == versions(
+        through_reference(spark, full, [RESUMED_FILE])
+    )
+
+
+def test_a_merge_that_carried_its_own_tag_is_resumed(monkeypatch, spark, config):
+    """A history written before the tag became a commit of its own has the tag
+    on the merge. A run that died after such a merge is resumed as one that
+    died after the tag: the merge is run again from the table before it, and
+    finds nothing left to change."""
+    from delta.tables import DeltaTable
+
+    full = full_file(spark, RESUMED_FULL)
+    path = start_history(spark, config, full)
+    setting = "spark.databricks.delta.commitInfo.userMetadata"
+    fail_once(monkeypatch, history, "records_to_insert")
+    with monkeypatch.context() as patched:
+        patched.setattr(common, "label_commit",
+                        lambda spark, ref, label: spark.conf.set(setting, label))
+        try:
+            with pytest.raises(RuntimeError, match="died"):
+                apply_day(spark, config, *RESUMED_FILE)
+        finally:
+            spark.conf.unset(setting)
+    last = DeltaTable.forPath(spark, path).history(1).first()
+    assert (last["operation"], last["userMetadata"]) == (
+        "MERGE", silver.commit_tag("2016-09-06", "merge"))
+
+    apply_day(spark, config, *RESUMED_FILE)
+
+    assert versions(spark.read.format("delta").load(path)) == versions(
+        through_reference(spark, full, [RESUMED_FILE])
+    )
 
 
 def test_a_history_built_again_does_not_inherit_the_tags_of_the_old_one(spark, config):
