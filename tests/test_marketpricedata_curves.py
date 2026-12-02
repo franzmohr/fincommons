@@ -200,3 +200,44 @@ def test_the_short_rate_of_an_interbank_curve_is_its_overnight_fixing():
     assert curves.short_rate_instrument("PLN") == "IBOR-PLNON"
     assert curves.short_rate_instrument("EUR") == "ON-ESTR"
     assert curves.short_rate_instrument("ZAR") is None
+
+
+def test_the_projection_curve_of_euribor_is_its_fixing_and_the_swaps_against_it(spark):
+    """EURIBOR is projected off the 6M fixing and the swap rates against 6M
+    EURIBOR. The other fixings, the monthly averages and €STR are not part of
+    it, and the latest quote at or before the date is taken."""
+    prices = spark.createDataFrame([
+        (datetime.date(2025, 6, 27), "IBOR-EUR6M", 2.0),
+        (datetime.date(2025, 6, 30), "IBOR-EUR6M", 2.1),
+        (datetime.date(2025, 7, 15), "IBOR-EUR6M", 9.0),
+        (datetime.date(2025, 6, 30), "IBOR-EUR3M", 1.9),
+        (datetime.date(2025, 6, 30), "IBOR-EUR6M-M", 2.2),
+        (datetime.date(2025, 6, 30), "IRS-EURIBOR-2Y", 2.3),
+        (datetime.date(2025, 6, 30), "IRS-EURIBOR-10Y", 2.8),
+        (datetime.date(2025, 6, 30), "IRS-WIBOR-5Y", 4.8),
+        (datetime.date(2025, 6, 30), "ON-ESTR", 1.9),
+    ], schema = PRICES)
+
+    pillars = curves.read_projection_pillars(spark, prices, REFDT, ["EUR", "PLN", "USD"])
+
+    assert pillars == {"EUR": {curves.tenor_in_years("6M"): pytest.approx(0.021),
+                               curves.tenor_in_years("2Y"): pytest.approx(0.023),
+                               curves.tenor_in_years("10Y"): pytest.approx(0.028)}}
+
+
+def test_a_fixing_without_swap_rates_gives_no_projection_curve(spark):
+    """One fixing says nothing about how the basis runs along the maturities."""
+    prices = spark.createDataFrame([
+        (datetime.date(2025, 6, 30), "IBOR-EUR6M", 2.1),
+    ], schema = PRICES)
+    assert curves.read_projection_pillars(spark, prices, REFDT) == {}
+
+
+def test_reading_the_projection_curve_leaves_the_risk_free_curve_alone(spark):
+    prices = spark.createDataFrame([
+        (datetime.date(2025, 6, 30), "IBOR-EUR6M", 2.3),
+        (datetime.date(2025, 6, 30), "IRS-EURIBOR-5Y", 2.6),
+        (datetime.date(2025, 6, 30), "ON-ESTR", 1.9),
+    ], schema = PRICES)
+    assert curves.read_pillars(spark, prices, REFDT, ["EUR"]) == {
+        "EUR": {curves.tenor_in_years("ON"): pytest.approx(0.019)}}

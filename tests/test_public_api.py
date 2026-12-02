@@ -67,8 +67,8 @@ PUBLIC_API = {
         "reverse_stress", "row_kind", "standardised_moves",
     ],
     "fincommons.marketpricedata.curves": [
-        "OVERNIGHT_INSTRUMENT", "INTERBANK_INDEX", "short_rate_instrument", "add_discount_factor", "build_curves",
-        "build_segments", "discount_of", "parallel_shift", "read_pillars",
+        "OVERNIGHT_INSTRUMENT", "INTERBANK_INDEX", "PROJECTION_INDEX", "short_rate_instrument", "add_discount_factor", "build_curves",
+        "build_segments", "discount_of", "parallel_shift", "read_pillars", "read_projection_pillars",
         "segment_frame", "tenor_in_years",
     ],
     "fincommons.schemas": ["load_pyspark_schema", "load_replacement_table"],

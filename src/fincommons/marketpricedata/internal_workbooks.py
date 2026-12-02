@@ -4,7 +4,9 @@ The proprietary file of :mod:`~fincommons.marketpricedata.silver_internal` is
 filled from a market data terminal the lake's owner is licensed for. The
 package ships one Excel workbook per vendor that asks the terminal for every
 series the internal file is meant to carry -- term and interbank rates, OIS
-quotes for the curves, interbank swap rates for the curves of PLN, CZK and HUF, the LBMA precious metal benchmarks -- and reads the
+quotes for the curves, swap rates for the interbank curves of PLN, CZK and
+HUF and for the EURIBOR projection curve, the LBMA precious metal
+benchmarks -- and reads the
 refreshed workbook back into the file's three columns.
 
 Both workbooks are built from one code list, ``marketpricedata_internal_codes.csv``

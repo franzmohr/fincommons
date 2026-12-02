@@ -23,16 +23,17 @@ swap rates against it; see :data:`INTERBANK_INDEX`.
 
 The overnight rate is the closest observable approximation to a risk-free rate,
 and the swaps extend it along the term structure while referencing the same
-rate, so that the curve is internally consistent. No tenor pillar is delivered
-into the Silver table yet, however. What that table holds of the euro term
-structure is the policy corridor -- the deposit facility, the main refinancing
-rate and the marginal lending facility -- and a policy rate a central bank
-decided on is not a quote for a maturity, so it is no pillar of a discount
-curve and is deliberately not read here. A curve built today therefore consists
-of the overnight rate alone and is flat. That is a deficiency of the price feed
-rather than of the curve, and it disappears on its own as soon as swap quotes
-arrive under the identifiers above: nothing here has to change for them to be
-picked up.
+rate, so that the curve is internally consistent. The swap quotes reach the
+Silver table through the internal price file, from the vendor sheets; where
+the file delivers none for a currency, its curve consists of the overnight rate
+alone and is flat. The policy corridor the table also holds -- the deposit
+facility, the main refinancing rate and the marginal lending facility -- is a
+rate a central bank decided on and not a quote for a maturity, so it is no
+pillar of a discount curve and is deliberately not read here.
+
+A risk-free curve discounts every payment but is not the curve an interbank
+rate such as EURIBOR is projected off; that curve, from the EURIBOR fixing and
+the swap rates against it, is read by :func:`read_projection_pillars`.
 
 Interpolation between the pillars is log-linear in the discount factors, which
 means that the forward rate is constant between two adjacent pillars. The curve
@@ -134,6 +135,17 @@ INTERBANK_INDEX = {
     "CZK": "PRIBOR",
     "HUF": "BUBOR",
     "HKD": "HIBOR",
+}
+
+#: The currencies with a risk-free curve whose swaps mostly reference a term
+#: interbank rate, with that rate and the tenor of its fixing the swap quotes
+#: are against. Such a swap's floating leg is discounted off the risk-free
+#: curve but projected off a curve of its own, which
+#: :func:`read_projection_pillars` reads: the fixing of that tenor
+#: (``IBOR-EUR6M``) at the short end and the swap rates against it
+#: (``IRS-EURIBOR-<tenor>``) beyond.
+PROJECTION_INDEX = {
+    "EUR": ("EURIBOR", "6M"),
 }
 
 
@@ -391,22 +403,10 @@ def read_pillars(spark, prices, refdt, currencies = None):
             prefixes[f"IBOR-{ccy}"] = ccy
             prefixes[f"IRS-{INTERBANK_INDEX[ccy]}-"] = ccy
 
-    quotes = prices \
-        .filter(func.col("ref_date") <= func.lit(refdt)) \
-        .filter(func.col("value").isNotNull())
-
     keep = func.col("instr_id").isin(list(wanted))
     for prefix in prefixes:
         keep = keep | func.col("instr_id").startswith(prefix)
-    quotes = quotes.filter(keep)
-
-    # One row per instrument: the most recent quote at or before the date.
-    latest = quotes \
-        .groupBy("instr_id") \
-        .agg(func.max("ref_date").alias("ref_date")) \
-        .join(quotes, ["instr_id", "ref_date"], "inner") \
-        .select("instr_id", "ref_date", "value") \
-        .collect()
+    latest = _latest_quotes(prices, refdt, keep)
 
     pillars = {}
     oldest = None
@@ -443,6 +443,120 @@ def read_pillars(spark, prices, refdt, currencies = None):
     if oldest is not None and str(oldest) < refdt:
         logger.warning(
             "A curve was built on quotes older than the valuation date",
+            extra=context(module="marketpricedata", table="curves",
+                          refdt=refdt, oldest=str(oldest)),
+        )
+
+    return pillars
+
+
+def _latest_quotes(prices, refdt, keep):
+    """The most recent quote at or before ``refdt`` of every instrument ``keep`` selects.
+
+    Returns the collected rows, with ``instr_id``, ``ref_date`` and ``value``.
+    """
+    quotes = prices \
+        .filter(func.col("ref_date") <= func.lit(refdt)) \
+        .filter(func.col("value").isNotNull()) \
+        .filter(keep)
+
+    return quotes \
+        .groupBy("instr_id") \
+        .agg(func.max("ref_date").alias("ref_date")) \
+        .join(quotes, ["instr_id", "ref_date"], "inner") \
+        .select("instr_id", "ref_date", "value") \
+        .collect()
+
+
+def read_projection_pillars(spark, prices, refdt, currencies = None):
+    """The pillars of the curve a term interbank rate is projected off.
+
+    A floating leg on EURIBOR pays more than €STR compounded over the same
+    period, by the premium of lending to a bank for that term. The risk-free
+    curve of :func:`read_pillars` is the right curve to discount such a leg
+    off, but the wrong one to project its rate off. The curve read here is the
+    one to project it off: for each currency of :data:`PROJECTION_INDEX`, the
+    fixing of the index at its tenor (``IBOR-EUR6M``) at the short end and the
+    swap rates against it (``IRS-EURIBOR-<tenor>``) beyond, each the most
+    recent quote at or before the date. The quotes are read in the conventions
+    of :func:`discount_of`, as the pillars of :func:`read_pillars` are.
+
+    A currency without swap rates gets no projection curve, even where it has
+    the fixing: a single fixing says nothing about how the basis runs along
+    the maturities, and a flat curve at it would project every future period
+    at today's fixing.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An open Spark session.
+    prices: pyspark.sql.DataFrame
+        The Silver table of :mod:`fincommons.marketpricedata`, with the
+        columns ``ref_date``, ``instr_id`` and ``value``.
+    refdt: str
+        The date the curves are built for, as ``YYYY-MM-DD``.
+    currencies: list
+        Optional. The currencies to read. The default is every currency of
+        :data:`PROJECTION_INDEX`.
+
+    Returns
+    -------
+    dict
+        Maps a currency to a mapping of maturities in years to rates, as
+        decimal fractions, like :func:`read_pillars`. A currency with no swap
+        rate is absent.
+    """
+    if currencies is None:
+        currencies = list(PROJECTION_INDEX)
+    currencies = [ccy for ccy in currencies if ccy in PROJECTION_INDEX]
+    if not currencies:
+        return {}
+
+    fixings, prefixes = {}, {}
+    for ccy in currencies:
+        index, tenor = PROJECTION_INDEX[ccy]
+        fixings[f"IBOR-{ccy}{tenor}"] = (ccy, tenor)
+        prefixes[f"IRS-{index}-"] = ccy
+
+    keep = func.col("instr_id").isin(list(fixings))
+    for prefix in prefixes:
+        keep = keep | func.col("instr_id").startswith(prefix)
+
+    pillars, swaps = {}, set()
+    oldest = None
+    for row in _latest_quotes(prices, refdt, keep):
+        if row.instr_id in fixings:
+            currency, tenor = fixings[row.instr_id]
+        else:
+            prefix, currency = next((prefix, ccy) for prefix, ccy in prefixes.items()
+                                    if row.instr_id.startswith(prefix))
+            tenor = row.instr_id[len(prefix):]
+            swaps.add(currency)
+        try:
+            years = tenor_in_years(tenor)
+        except ValueError as problem:
+            logger.warning(
+                "A quote was left out of a projection curve because its tenor could not be read",
+                extra=context(module="marketpricedata", table="curves",
+                              instrid=row.instr_id, reason=str(problem)),
+            )
+            continue
+        pillars.setdefault(currency, {})[years] = row.value / 100
+        oldest = row.ref_date if oldest is None else min(oldest, row.ref_date)
+
+    pillars = {ccy: quoted for ccy, quoted in pillars.items() if ccy in swaps}
+
+    missing = [ccy for ccy in currencies if ccy not in pillars]
+    if missing:
+        logger.warning(
+            "No swap rate against the term index was found for some currencies, "
+            "their term legs are projected off the risk-free curve",
+            extra=context(module="marketpricedata", table="curves",
+                          refdt=refdt, currencies=",".join(sorted(missing))),
+        )
+    if oldest is not None and str(oldest) < refdt:
+        logger.warning(
+            "A projection curve was built on quotes older than the valuation date",
             extra=context(module="marketpricedata", table="curves",
                           refdt=refdt, oldest=str(oldest)),
         )
