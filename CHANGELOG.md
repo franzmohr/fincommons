@@ -6,6 +6,13 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Changed
+
+- The vendor workbooks ask for every series from 1 January 2025
+  (`FIRST_DATE`), not 2026: two years of history, a year of daily changes
+  for the volatilities and the reverse stress test and the year before for
+  comparison. The shipped workbooks are rebuilt.
+
 ### Added
 
 - `marketpricedata` has an optional landing zone for the vendor workbooks:
