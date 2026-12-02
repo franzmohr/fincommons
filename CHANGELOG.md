@@ -6,6 +6,28 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+## 0.9.1
+
+Setting up a data lake on Databricks creates the Unity Catalog schemas and
+volumes it needs: every `create_directory_tree` creates the schema and the
+volume of a `/Volumes/` path where they are missing, never the catalog. The
+public API gains `storage.make_directory` and `storage.volume_of`.
+
+### Changed
+
+- Every `create_directory_tree` creates the schema and the volume of a
+  `/Volumes/` path where they are missing, through the new
+  `storage.make_directory`. `os.makedirs` creates folders inside a Unity
+  Catalog volume but not the volume or its schema, so setting up a data lake
+  whose paths pointed into a volume that did not exist yet failed with
+  `Operation not supported`. The catalog is never created, so a mistyped
+  catalog still fails rather than becoming a new location. The session is the
+  active one; `storage.volume_of` reads the catalog, schema and volume off a
+  path.
+- `gleif.create_directory_tree` creates the directory of a Silver layer given
+  as a path as well. Its tables are created by their first write, which on
+  Databricks fails where the volume does not exist.
+
 ## 0.9.0
 
 The pipelines run on Databricks serverless compute: GLEIF and FIRDS tag their
