@@ -172,6 +172,22 @@ def path_bronze_boc_corra(config_path):
     return os.path.join(path_bronze_boc(config_path), "corra")
 
 
+def path_landing_marketpricedata(config_path):
+    """The landing zone the vendor workbooks are placed in, or None.
+
+    The layer is optional: where ``paths.yaml`` names no ``landing`` for
+    ``marketpricedata``, the proprietary file is placed in the Bronze layer
+    by hand or by a step of its own, as before. Where it names one, every
+    refreshed Bloomberg or Refinitiv workbook placed there is read into that
+    file at the start of :func:`~fincommons.marketpricedata.update_marketpricedata`;
+    see :func:`~fincommons.marketpricedata.update_internal_file_from_landing`.
+    """
+    try:
+        return resolve(config_path, "marketpricedata", "landing").path
+    except KeyError:
+        return None
+
+
 def path_bronze_internal_marketpricedata(config_path):
     """Folder the proprietary market price data is picked up from.
 
@@ -589,6 +605,9 @@ def create_directory_tree(config_path):
                    path_bronze_vndirect_indices(config_path),
                    path_bronze_vndirect_listings(config_path)]
 
+    landing = path_landing_marketpricedata(config_path)
+    if landing is not None:
+        folder_list.append(landing)
     silver = resolve(config_path, "marketpricedata", "silver")
     if not silver.is_named and silver.path is not None:
         folder_list.append(silver.path)

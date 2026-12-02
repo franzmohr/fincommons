@@ -7,7 +7,7 @@ Market data used in analysis has to come from somewhere that is dated, traceable
 **At a glance**
 
 * **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Danmarks Nationalbank, the Hong Kong Monetary Authority, Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how gold and silver arrive -- as spot prices from a data vendor, now that the LBMA (London Bullion Market Association) licenses its benchmarks.
-* **Vendor data (Bloomberg, Refinitiv):** the package ships a workbook for each terminal that asks for every series the public sources lack: the OIS pillars of the zero curves, interbank rates, spot gold and silver, index levels and dividend yields, bond futures and implied volatilities. Bringing them in is **a step of its own, run before `update_marketpricedata`**: refresh the workbook in the terminal, then `write_internal_file` turns it into the proprietary file `bronze/internal/marketpricedata_internal.csv`. That file is the only thing the module reads; `update_marketpricedata` merges it but never opens a workbook. See [Filling the file from Bloomberg or Refinitiv](#filling-the-file-from-bloomberg-or-refinitiv) and, for a scheduled job, [Keeping the file up to date](#keeping-the-file-up-to-date).
+* **Vendor data (Bloomberg, Refinitiv):** the package ships a workbook for each terminal that asks for every series the public sources lack: the OIS pillars of the zero curves, interbank rates, spot gold and silver, index levels and dividend yields, bond futures and implied volatilities. Refresh a workbook in the terminal and save it, under any name, into the module's **landing zone** (the optional `landing` entry of `paths.yaml`): `update_marketpricedata` reads every workbook there into the proprietary file `bronze/internal/marketpricedata_internal.csv` and merges it. Without a landing zone, `write_internal_file` writes that file as a step of its own. See [Filling the file from Bloomberg or Refinitiv](#filling-the-file-from-bloomberg-or-refinitiv) and, for a scheduled job, [Keeping the file up to date](#keeping-the-file-up-to-date).
 * **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat. Run the vendor import first where a workbook was refreshed.
 * **Tables written:** the combined Silver table `marketpricedata` (columns `ref_date`, `instr_id`, `value`; one row per instrument and reference date) and `dse_corporate_actions` (one row per corporate action of a Dhaka share). The Silver layer holds the cleaned tables that analyses read; the Bronze layer holds each publisher's downloads, unchanged.
 * **Needs:** network access (no credentials), Spark with **Delta** (the `local` extra off-cluster), and the `yfinance` package for the Yahoo Finance sources (the `marketprice` extra).
@@ -54,11 +54,10 @@ Market data used in analysis has to come from somewhere that is dated, traceable
 
    mp.create_directory_tree(config_path)   # optional: update_marketpricedata does it too
 
-   # Optional, where you hold a Bloomberg or Refinitiv terminal: import the
-   # refreshed vendor workbook(s) into the proprietary file first, since
-   # update_marketpricedata reads that file and never the workbooks.
-   # mp.write_internal_file(["landing/bloomberg/marketpricedata_internal_bloomberg.xlsx"],
-   #                        config_path=config_path)
+   # Where you hold a Bloomberg or Refinitiv terminal: save the refreshed
+   # workbooks, under any name, into the landing zone paths.yaml names for
+   # marketpricedata; update_marketpricedata reads them into the proprietary
+   # file first.
 
    outcome = mp.update_marketpricedata(spark, config_path)
    print(outcome["failed"], outcome["failed_sources"])
@@ -818,37 +817,20 @@ mp.update_silver_internal(spark, config_path)
 
 #### Keeping the file up to date
 
-**The workbooks live in a landing area of the lake, the file in the Bronze layer, and a step of the scheduled job turns the one into the other.** The module reads nothing but `marketpricedata_internal.csv`; where the workbooks are kept and when they are read is up to the lake, which keeps the file the only link between the terminals and the package.
+**The workbooks go into the landing zone of the module, and `update_marketpricedata` turns them into the file.** Give the module a `landing` folder in `paths.yaml`; `create_directory_tree` creates it:
 
-A layout that works is one landing folder per vendor, next to the lake's modules and outside `paths.yaml`, holding the workbook under the name the package ships it with:
-
+```yaml
+marketpricedata:
+    landing: /Volumes/<catalog>/bronze/marketpricedata/landing
+    bronze: /Volumes/<catalog>/bronze/marketpricedata/data
+    silver: /Volumes/<catalog>/silver/marketpricedata
 ```
-{lake}/landing/bloomberg/marketpricedata_internal_bloomberg.xlsx
-{lake}/landing/refinitiv/marketpricedata_internal_refinitiv.xlsx
-```
 
-1. **Refresh the workbook in the terminal and save it in place**, under the same name. The formulas fetch up to the day of the refresh, so the one file always holds the latest quotes; a dated name would have to change the step below every time. Keep a dated copy beside it if a refresh should be kept.
-2. **Write the file from the workbooks** where one of them was saved after the file was last written, skipping a vendor whose folder or workbook is not there.
-3. **Merge it** with `update_silver_internal`, which `update_marketpricedata` runs as well. Running it on a day the file did not change does no harm: the merge is by instrument and date.
+1. **Refresh a workbook in the terminal and save it into the landing zone**, under any name, and as many workbooks as you like -- one per vendor, one per sheet or group of series, an extra one for a few tickers. A workbook is recognised by its sheets (cell A1 of a sheet the package built), not by its name, and stays where it is.
+2. **`update_marketpricedata` writes the file from all of them first**, then merges it with the other sources (`update_internal_file_from_landing`, which can also be called on its own). Bloomberg workbooks are read before Refinitiv ones, so Bloomberg wins where both deliver the same identifier on the same date and Refinitiv fills what Bloomberg lacks; within a vendor the most recently saved workbook wins. Excel's lock files (`~$...`) are passed over, and an `.xlsx` no sheet of which the package built is named in a warning and left out.
+3. **Without a `landing` entry, or with an empty landing zone, nothing changes:** the file in the Bronze layer is merged as it is, so one placed by hand or written by a step of its own (`write_internal_file`) still works.
 
-The step of the job, with Bloomberg winning over Refinitiv where both deliver the same identifier on the same date and Refinitiv filling what Bloomberg lacks:
-
-```python
-import os
-from fincommons import marketpricedata as mp
-
-landing = os.path.join(lake, "landing")
-workbooks = [os.path.join(landing, "bloomberg", "marketpricedata_internal_bloomberg.xlsx"),
-             os.path.join(landing, "refinitiv", "marketpricedata_internal_refinitiv.xlsx")]
-workbooks = [w for w in workbooks if os.path.exists(w)]     # a vendor not there is skipped
-target = os.path.join(mp.path_bronze_internal_marketpricedata(config_path), mp.INTERNAL_FILE)
-
-if workbooks and (not os.path.exists(target) or
-                  max(os.path.getmtime(w) for w in workbooks) > os.path.getmtime(target)):
-    mp.write_internal_file(workbooks, config_path=config_path)   # the first workbook wins
-
-mp.update_silver_internal(spark, config_path)
-```
+A workbook that cannot be read -- a code the code list does not know, say -- is set aside like a source that fails: the run reports `landing/INTERNAL` among `failed_sources`, the file stays as it was, and the other sources still run.
 
 * **Each refresh rewrites the whole file from the workbooks.** A series or a date the workbooks no longer hold drops out of the Bronze file but stays in the Silver table, since the merge never deletes; so a workbook asking only for the recent history, from `FIRST_DATE`, does not shorten what Silver already holds. Keep a copy of the file being replaced where an earlier delivery may be needed again: Bronze holds only the latest.
 * **The precedence is by identifier and date**, so where Bloomberg skips a day Refinitiv delivers, the series takes Refinitiv's value for that day. To take a series from one vendor only, drop the Refinitiv rows of every identifier Bloomberg delivers before combining.

@@ -52,6 +52,8 @@ def sources(monkeypatch):
                         lambda spark, config_path: nullcontext())
     monkeypatch.setattr(pipeline, "create_directory_tree",
                         lambda config_path: None)
+    monkeypatch.setattr(pipeline, "update_internal_file_from_landing",
+                        lambda config_path: None)
     return state
 
 
@@ -159,3 +161,17 @@ def test_the_library_writes_nothing_to_standard_output():
         if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "print"
     ]
     assert calls == []
+
+
+def test_a_landing_zone_that_cannot_be_read_is_set_aside(sources, monkeypatch):
+    """A workbook that cannot be read is reported like a source that fails,
+    and the sources still run."""
+    def unreadable(config_path):
+        raise ValueError("not a workbook")
+
+    monkeypatch.setattr(pipeline, "update_internal_file_from_landing", unreadable)
+
+    outcome = pipeline.update_marketpricedata(None, "paths.yaml")
+
+    assert "landing/INTERNAL" in outcome["failed_sources"]
+    assert "update_bronze_boe" in sources["ran"]
