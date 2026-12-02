@@ -8,6 +8,17 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Added
 
+- `marketpricedata.curves.read_projection_pillars`: the curve a term
+  interbank rate is projected off, for the currencies of the new
+  `PROJECTION_INDEX` -- for EUR, the six month EURIBOR fixing (`IBOR-EUR6M`)
+  and the swap rates against six month EURIBOR beyond. A EURIBOR leg is
+  discounted off the €STR curve but pays more than €STR, by the basis; a
+  pricer projecting it off the €STR curve undervalues every payment. A
+  currency without swap rates gets no projection curve.
+- The vendor workbooks ask for the EUR swap rates against six month EURIBOR,
+  2 to 30 years (`IRS-EURIBOR-<tenor>`; Bloomberg `EUSA<n> Curncy`,
+  Refinitiv `EURAB6E<n>Y=`, both unconfirmed), on the sheet `irs`.
+
 - `marketpricedata.reverse_stress`: the most plausible joint movement of
   market prices that costs a portfolio a given loss, and the prices that carry
   it -- the reverse stress test that the forward-looking EMIR analysis of
