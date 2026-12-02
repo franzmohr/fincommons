@@ -224,6 +224,7 @@ from ..storage import (  # noqa: F401
     silver_format,
     write_silver,
 )
+from ..storage import make_directory
 
 
 def create_directory_tree(config_path):
@@ -260,7 +261,7 @@ def create_directory_tree(config_path):
             folder_list.append(ref.path)
 
     for cand_i in folder_list:
-        os.makedirs(cand_i, exist_ok=True)
+        make_directory(cand_i)
             
 
 

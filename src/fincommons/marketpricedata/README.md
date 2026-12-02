@@ -961,9 +961,9 @@ marketpricedata:
         path: /Volumes/fincommons/marketpricedata/lake/silver
 ```
 
-The combined table is then `fincommons.marketpricedata.marketpricedata`, and `create_directory_tree` leaves the layer alone, since a schema is provisioned outside the pipeline.
+The combined table is then `fincommons.marketpricedata.marketpricedata`, and `create_directory_tree` leaves the layer alone, since a table addressed by name is created by its first write.
 
-`create_directory_tree(config_path)` creates the folders of the module. Directories that already exist are left alone and missing parents are created along the way, so the call can be repeated. It is meant for a local data lake; on Databricks the volume and the directories in it are provisioned outside the pipeline.
+`create_directory_tree(config_path)` creates the folders of the module. Directories that already exist are left alone and missing parents are created along the way, so the call can be repeated. On Databricks a path below `/Volumes/` gets its schema and volume created as well where they are missing, though never its catalog, so a mistyped catalog still fails.
 
 ### Public functions
 

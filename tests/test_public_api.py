@@ -73,7 +73,7 @@ PUBLIC_API = {
         "segment_frame", "tenor_in_years",
     ],
     "fincommons.schemas": ["load_pyspark_schema", "load_replacement_table"],
-    "fincommons.storage": ["check_local_path"],
+    "fincommons.storage": ["check_local_path", "make_directory", "volume_of"],
     "fincommons.testing": ["spark"],
 }
 

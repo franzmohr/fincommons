@@ -33,10 +33,14 @@ the table first to change its format.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 
 from .addressing import TableRef, delta_table, delta_table_exists, sql_table
+from .log import context
+
+logger = logging.getLogger(__name__)
 
 SILVER_FORMATS = ("parquet", "delta")
 """The storage formats a Silver table may be written in."""
@@ -117,6 +121,90 @@ def check_local_path(path: str) -> str:
             f"(/Volumes/...) or a local directory instead."
         )
     return path
+
+
+def volume_of(path: str) -> tuple[str, str, str] | None:
+    """The catalog, schema and volume a path lies in, or None.
+
+    A Unity Catalog volume is mounted at ``/Volumes/<catalog>/<schema>/<volume>``,
+    and anything below it is a folder of that volume. Any other path, a local
+    one included, lies in no volume.
+    """
+    parts = os.fspath(path).replace("\\", "/").split("/")
+    if len(parts) >= 5 and parts[0] == "" and parts[1] == "Volumes" and all(parts[2:5]):
+        return parts[2], parts[3], parts[4]
+    return None
+
+
+def make_directory(path: str, spark=None) -> str:
+    """Create a directory, and on Databricks the schema and volume it lies in.
+
+    ``os.makedirs`` creates folders inside a Unity Catalog volume but not the
+    volume itself, nor the schema that holds it: below ``/Volumes`` it fails
+    with ``Operation not supported`` where either is missing. Where the path
+    lies in a volume that does not exist, the schema and the volume are
+    therefore created first, as a managed volume, with ``CREATE SCHEMA IF NOT
+    EXISTS`` and ``CREATE VOLUME IF NOT EXISTS``. The catalog is never
+    created: it is the one level that is provisioned with its storage and its
+    grants, so a mistyped catalog fails rather than becoming a new location.
+
+    Directories that already exist are left alone and missing parents are
+    created along the way, as with ``os.makedirs(path, exist_ok=True)``.
+
+    Parameters
+    ----------
+    path:
+        The directory to create.
+    spark: pyspark.sql.session.SparkSession, optional
+        The session to create the schema and volume with. Where it is left
+        out the active session is taken, which on Databricks always exists.
+
+    Returns
+    -------
+    str
+        ``path``.
+
+    Raises
+    ------
+    RuntimeError
+        If the volume is missing and there is no session to create it with,
+        or the catalog does not exist or refuses the schema or the volume.
+    """
+    volume = volume_of(path)
+    if volume is not None and not os.path.isdir("/".join(("", "Volumes") + volume)):
+        _create_volume(volume, spark)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _create_volume(volume: tuple[str, str, str], spark=None) -> None:
+    """Create the schema and the managed volume of :func:`make_directory`."""
+    if spark is None:
+        from pyspark.sql import SparkSession
+
+        spark = SparkSession.getActiveSession()
+    catalog, schema, name = volume
+    if spark is None:
+        raise RuntimeError(
+            f"The volume {catalog}.{schema}.{name} does not exist, and there is "
+            "no Spark session to create it with. Start one, or create the "
+            "volume in Catalog Explorer."
+        )
+    quoted = lambda *names: ".".join(f"`{n.replace('`', '``')}`" for n in names)
+    try:
+        spark.sql(f"CREATE SCHEMA IF NOT EXISTS {quoted(catalog, schema)}")
+        spark.sql(f"CREATE VOLUME IF NOT EXISTS {quoted(catalog, schema, name)}")
+    except Exception as error:  # noqa: BLE001 - re-raised with what to do
+        raise RuntimeError(
+            f"The volume {catalog}.{schema}.{name} could not be created: "
+            f"{str(error).splitlines()[0][:300]} The catalog {catalog!r} has to "
+            "exist, and the user needs USE CATALOG and CREATE SCHEMA on it, or "
+            "USE SCHEMA and CREATE VOLUME on an existing schema."
+        ) from error
+    logger.info(
+        "Created a volume for the data lake",
+        extra=context(module="storage", volume=f"{catalog}.{schema}.{name}"),
+    )
 
 
 def _holds_table(path: str) -> bool:
@@ -460,9 +548,11 @@ __all__ = [
     "check_file_format",
     "check_local_path",
     "file_format_on_disk",
+    "make_directory",
     "read_silver",
     "replace_silver_partitions",
     "silver_format",
     "silver_table_exists",
+    "volume_of",
     "write_silver",
 ]

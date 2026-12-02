@@ -41,6 +41,7 @@ from pyspark.sql.types import (DateType, DoubleType, IntegerType, StringType,
 
 from ...addressing import resolve
 from ...storage import read_silver
+from ...storage import make_directory
 
 #: The sources the combined tables are built from, and the module each is
 #: read from. They are named here rather than imported, so that this module
@@ -300,7 +301,7 @@ def create_directory_tree(config_path):
     """
     silver = resolve(config_path, "financialreport", "silver")
     if not silver.is_named and silver.path is not None:
-        os.makedirs(silver.path, exist_ok=True)
+        make_directory(silver.path)
 
 
 def connect_to_financialreport(spark, config_path, table="fact"):
