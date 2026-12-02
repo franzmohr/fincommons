@@ -895,6 +895,70 @@ SNAPSHOT_REGISTERS = {
 }
 
 
+#: The columns each register contributes once normalised, all of them text.
+#: A register the Bronze layer holds no snapshot of stands in as an empty frame
+#: with these columns, so that it contributes nothing rather than stopping the
+#: build; see :func:`register_or_empty`.
+REGISTER_COLUMNS = {
+    "ccp": ["lei", "sector", "subsector"],
+    "inun": ["lei", "sector"],
+    "orpi": ["lei", "sector"],
+    "mfi": ["lei", "sector"],
+    "invfund": ["lei", "sector", "subsector", "if_policy", "if_type", "if_ucits_compl"],
+}
+
+#: What each register is, for the warning that it is missing.
+REGISTER_NAMES = {
+    "ccp": "ESMA's list of CCPs",
+    "inun": "EIOPA's register of insurance undertakings",
+    "orpi": "EIOPA's register of IORPs",
+    "mfi": "the ECB's list of MFIs",
+    "invfund": "the ECB's list of investment funds",
+}
+
+
+def empty_register(spark, name):
+    """A register with no entity, in the columns it contributes once normalised."""
+    return spark.createDataFrame(
+        [], ", ".join(f"`{column}` string" for column in REGISTER_COLUMNS[name]))
+
+
+def register_or_empty(spark, config_path, name, path=None):
+    """One register normalised, or an empty one where the Bronze layer holds none.
+
+    Every register but GLEIF is optional. GLEIF says who an entity is and is
+    the frame the registers are joined onto, so without it there is no table;
+    the registers only say what an entity does, and one that has never been
+    imported -- because its site refuses the download from where the pipeline
+    runs, say -- leaves its sector out rather than stopping the build. Its
+    entities are then described by the registers there are, or by none, as an
+    entity no register covers always was. The missing register is named in a
+    warning, since a table whose sectors lack a whole register reads
+    differently.
+
+    Parameters
+    ----------
+    name: str
+        One of :data:`SNAPSHOT_REGISTERS`.
+    path: str, optional
+        The snapshot to read. Where it is left out the latest the Bronze
+        layer holds is read.
+    """
+    path_of, normalise = SNAPSHOT_REGISTERS[name]
+    folder = path_of(config_path)
+    if path is None:
+        snapshots = snapshot_dates(folder)
+        if not snapshots:
+            logger.warning(
+                "A register has never been imported, the entity master data is built without it",
+                extra=context(module="entitymasterdata", layer="silver", register=name,
+                              source=REGISTER_NAMES[name], folder=folder),
+            )
+            return empty_register(spark, name)
+        path = latest_bronze_file(folder)
+    return normalise(spark.read.parquet(path))
+
+
 def snapshot_dates(folder):
     """The Bronze snapshots of one register by their reference date, oldest first.
 
@@ -1137,18 +1201,14 @@ def entities_as_of(spark, config_path, day):
     frames["relationships"] = normalise_gleif_level_2(relationships)
     used["gleif_1"] = used["relationships"] = read_as_of
     for name, (path_of, normalise) in SNAPSHOT_REGISTERS.items():
-        snapshots = snapshot_dates(path_of(config_path))
-        if not snapshots:
-            raise FileNotFoundError(
-                f"The Bronze layer holds no dated snapshot of {name!r} in "
-                f"{path_of(config_path)!r}."
-            )
-        snapshot = snapshot_as_of(snapshots, day)
+        snapshot = snapshot_as_of(snapshot_dates(path_of(config_path)), day)
         if snapshot is None:
-            frames[name] = normalise(spark.read.parquet(snapshots[0][1]).limit(0))
+            # No snapshot by then, or none at all: the register contributes
+            # nothing, as every register but GLEIF is optional.
+            frames[name] = empty_register(spark, name)
             used[name] = None
         else:
-            frames[name] = normalise(spark.read.parquet(snapshot[1]))
+            frames[name] = register_or_empty(spark, config_path, name, snapshot[1])
             used[name] = snapshot[0]
     from ..gleif import mic_lei
 
@@ -1252,24 +1312,19 @@ def latest_public_build(spark, config_path, outcome = None):
     """The public entity master data from the latest snapshot of every register.
 
     One row per LEI, in :data:`PUBLIC_COLUMNS`. GLEIF is read from the history
-    of :mod:`fincommons.gleif` as it stands. ``outcome`` is kept for the
-    callers that pass one; nothing is recorded in it.
+    of :mod:`fincommons.gleif` as it stands and is required. Every other
+    register is optional: one the Bronze layer holds no snapshot of
+    contributes nothing, with a warning; see :func:`register_or_empty`.
+    ``outcome`` is kept for the callers that pass one; nothing is recorded in
+    it.
     """
-    def latest(path):
-        return spark.read.parquet(latest_bronze_file(path))
-
     entities, relationships, _ = gleif_from_history(spark, config_path)
 
     result = combine_registers(
         gleif_1=normalise_gleif_level_1(entities),
         relationships=normalise_gleif_level_2(relationships),
-        ccp=normalise_esma_ccp(latest(common.path_bronze_esma_ccp(config_path))),
-        inun=normalise_eiopa_insurance_undertaking(
-            latest(common.path_bronze_eiopa_insurance_undertaking(config_path))),
-        orpi=normalise_eiopa_iorp(latest(common.path_bronze_eiopa_iorp(config_path))),
-        mfi=normalise_ecb_mfi(latest(common.path_bronze_ecb_mfi(config_path))),
-        invfund=normalise_ecb_investment_fund(
-            latest(common.path_bronze_ecb_investment_fund(config_path))),
+        **{name: register_or_empty(spark, config_path, name)
+           for name in SNAPSHOT_REGISTERS},
         mic_lei=gleif_mic_lei(spark, config_path),
     )
     return result
