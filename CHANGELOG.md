@@ -8,6 +8,14 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Added
 
+- `compute.cache` and `compute.uncache`: cache a DataFrame where the compute
+  allows it and carry on uncached where it does not. Databricks serverless
+  compute refuses `DataFrame.cache()` and `persist()`
+  (`NOT_SUPPORTED_WITH_SERVERLESS`), which stopped GLEIF, FIRDS, the
+  financial reports and the Fama-French data there; every cache of the
+  package now goes through the helper, so a classic cluster keeps the saving
+  and serverless compute recomputes instead of failing. The refusal is asked
+  about and logged once per session.
 - `marketpricedata.curves.read_projection_pillars`: the curve a term
   interbank rate is projected off, for the currencies of the new
   `PROJECTION_INDEX` -- for EUR, the six month EURIBOR fixing (`IBOR-EUR6M`)
@@ -116,6 +124,14 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Fixed
 
+- A parquet Silver table is overwritten with the overwrite mode stated on the
+  write (`partitionOverwriteMode`), not set on the session for the duration
+  of the write. Databricks serverless compute refuses the session setting
+  (`CONFIG_NOT_AVAILABLE`), so `write_silver` and `replace_silver_partitions`
+  failed there for a table stored as parquet, which `exchangerate` writes by
+  default where its Silver layer is a path. The option takes precedence over
+  the session setting for parquet as for Delta, which the earlier comment had
+  denied.
 - `gleif` and `firds` update their histories on Databricks serverless
   compute. They tagged each merge through the session setting
   `spark.databricks.delta.commitInfo.userMetadata`, which serverless neither

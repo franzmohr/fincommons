@@ -48,6 +48,7 @@ import logging
 import pyspark.sql.functions as func
 from pyspark.sql.types import (DateType, IntegerType, StringType, StructType)
 
+from ...compute import cache, uncache
 from ...dataquality import (CHECKED_COLUMN, merged_issues, partitioning,
                            run_checks)
 from ...layout import rebalanced
@@ -495,7 +496,7 @@ def find_issues(spark, config_path, ciks=None):
     state = {
         "facts": facts,
         "filings": filings,
-        "figures": annual_figures(facts, filings).cache(),
+        "figures": cache(annual_figures(facts, filings)),
     }
 
     # The issues are computed here, so that the frame cached for the checks
@@ -509,7 +510,7 @@ def find_issues(spark, config_path, ciks=None):
                 .select(*issues_schema.names)
                 .localCheckpoint())
     finally:
-        state["figures"].unpersist()
+        uncache(state["figures"])
 
 
 def update_silver_sec_quality(spark, config_path, ciks=None,

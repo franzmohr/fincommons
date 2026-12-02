@@ -39,6 +39,7 @@ import traceback
 import pandas
 from pyspark.sql.types import StringType, StructField, StructType
 
+from ...compute import cache, uncache
 from ...layout import rebalanced
 from ...log import context, pipeline_run
 from ...storage import replace_silver_partitions, silver_format, write_silver
@@ -265,7 +266,7 @@ def update_silver_edinet(spark, config_path, days=None, file_format=None,
         source=SOURCE,
         config_path=config_path,
     ) as outcome:
-        filings = build_filings(spark, config_path, days).cache()
+        filings = cache(build_filings(spark, config_path, days))
         try:
             write_silver(rebalanced(filings, "filed_year"),
                          ref_silver_filings(config_path),
@@ -275,7 +276,7 @@ def update_silver_edinet(spark, config_path, days=None, file_format=None,
             outcome["with_conversion"] = filings.where("has_csv = '1'").count()
             outcome["not_collected"] = len(outstanding(config_path, filings))
 
-            parsed = build_facts(spark, config_path, filings, chunk_rows).cache()
+            parsed = cache(build_facts(spark, config_path, filings, chunk_rows))
             try:
                 outcome["failed"] = _report_errors(parsed)
                 facts = parsed.where("_ERROR IS NULL") \
@@ -291,9 +292,9 @@ def update_silver_edinet(spark, config_path, days=None, file_format=None,
                 outcome["facts"] = facts.count()
                 outcome["years"] = len(years)
             finally:
-                parsed.unpersist()
+                uncache(parsed)
         finally:
-            filings.unpersist()
+            uncache(filings)
 
         if filers:
             try:

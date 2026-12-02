@@ -23,6 +23,7 @@ PUBLIC_API = {
         "TableRef", "delta_table_exists", "load_paths", "read_delta", "rename_files",
         "rename_folders_to_snake_case", "resolve", "write_delta",
     ],
+    "fincommons.compute": ["REFUSAL_MARKERS", "cache", "uncache"],
     "fincommons.columns": [
         "CATALOGUED_MODULES", "ColumnDescription", "SCHEMA_DECLARING_MODULES",
         "SNAKE_CASE_MODULES", "column_catalogue", "defined_columns", "describe_column",

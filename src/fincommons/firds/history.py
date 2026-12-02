@@ -28,6 +28,7 @@ from __future__ import annotations
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
+from ..compute import cache, uncache
 
 #: Columns identifying an instrument on a trading venue.
 KEY_COLUMNS = ("isin", "trading_venue")
@@ -506,11 +507,11 @@ def apply_changes(history: DataFrame, incoming: DataFrame) -> DataFrame:
         the function is called rather than when the frame is read.
     """
     columns = history.columns
-    planned = plan_changes(history, incoming).cache()
+    planned = cache(plan_changes(history, incoming))
     try:
         return _rewrite_history(history, planned, columns)
     finally:
-        planned.unpersist()
+        uncache(planned)
 
 
 def _rewrite_history(history, planned, columns):

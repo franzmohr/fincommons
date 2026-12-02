@@ -65,6 +65,7 @@ import logging
 import pyspark.sql.functions as func
 from pyspark.sql.types import DateType, StringType, StructType
 
+from ...compute import cache, uncache
 from ...dataquality import (CHECKED_COLUMN, merged_issues, partitioning,
                            run_checks)
 from ...layout import rebalanced
@@ -858,11 +859,11 @@ def find_issues(spark, config_path, countries=None):
     state = {
         "facts": facts,
         "filings": filings,
-        "figures": annual_figures(facts, filings).cache(),
+        "figures": cache(annual_figures(facts, filings)),
     }
     # Three checks read the same pairs of a figure and its comparative in the
     # next report, so they are built once.
-    state["pairs"] = comparative_pairs(state).cache()
+    state["pairs"] = cache(comparative_pairs(state))
 
     # The issues are computed here, so that the frames cached for the checks
     # can be released before they are returned: a cached frame stays in the
@@ -875,8 +876,8 @@ def find_issues(spark, config_path, countries=None):
                 .select(*issues_schema.names)
                 .localCheckpoint())
     finally:
-        state["pairs"].unpersist()
-        state["figures"].unpersist()
+        uncache(state["pairs"])
+        uncache(state["figures"])
 
 
 def update_silver_esef_quality(spark, config_path, countries=None,

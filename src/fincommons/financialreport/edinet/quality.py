@@ -58,6 +58,7 @@ import logging
 import pyspark.sql.functions as func
 from pyspark.sql.types import DateType, IntegerType, StringType, StructType
 
+from ...compute import cache, uncache
 from ...dataquality import (CHECKED_COLUMN, merged_issues, partitioning,
                             run_checks)
 from ...layout import rebalanced
@@ -792,12 +793,12 @@ def find_issues(spark, config_path, codes=None):
     # rather than in each of them.
     facts = facts.withColumn("_LOCAL", _local())
 
-    dei = dei_of(facts).cache()
+    dei = cache(dei_of(facts))
     state = {
         "facts": facts,
         "filings": filings,
         "dei": dei,
-        "figures": annual_figures(facts, filings).cache(),
+        "figures": cache(annual_figures(facts, filings)),
     }
 
     # The issues are computed here, so that the frames cached for the checks
@@ -811,8 +812,8 @@ def find_issues(spark, config_path, codes=None):
                 .select(*issues_schema.names)
                 .localCheckpoint())
     finally:
-        state["figures"].unpersist()
-        dei.unpersist()
+        uncache(state["figures"])
+        uncache(dei)
 
 
 def update_silver_edinet_quality(spark, config_path, codes=None,

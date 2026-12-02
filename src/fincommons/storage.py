@@ -33,7 +33,6 @@ the table first to change its format.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 
@@ -274,26 +273,6 @@ def read_silver(spark, ref):
     return spark.read.format(file_format_on_disk(ref.path)).load(ref.path)
 
 
-@contextlib.contextmanager
-def _static_partition_overwrite(spark):
-    """Force a full overwrite on the session for the duration of a write.
-
-    Delta takes ``partitionOverwriteMode`` as an option on the write itself,
-    but the parquet source reads it from the session alone, so for parquet the
-    setting has to be made on the session and put back afterwards. Without it
-    a session configured for dynamic partition overwrite, as some pipelines
-    configure theirs, would replace only the partitions the new frame carries
-    and keep the rest of the old table beside them.
-    """
-    key = "spark.sql.sources.partitionOverwriteMode"
-    previous = spark.conf.get(key)
-    spark.conf.set(key, "static")
-    try:
-        yield
-    finally:
-        spark.conf.set(key, previous)
-
-
 def _ensure_optimize_write(spark, ref: TableRef) -> None:
     """Set :data:`OPTIMIZE_WRITE` on a Delta table that does not carry it yet.
 
@@ -389,27 +368,13 @@ def write_silver(df, ref, file_format: str | None = None, partition_by=()):
         # property only once it is set afterwards.
         _ensure_optimize_write(spark, ref)
     else:
-        # The parquet source takes the overwrite mode from the session rather
-        # than from the write, so the full overwrite is arranged there.
-        with _static_partition_overwrite(spark):
-            writer.save(ref.path)
+        # A full overwrite, stated on the write: the option takes precedence
+        # over the session setting for parquet as for Delta, so a session
+        # configured for dynamic partition overwrite does not leave the
+        # partitions the new frame lacks in place. It is not set on the
+        # session, which Databricks serverless compute refuses.
+        writer.option("partitionOverwriteMode", "static").save(ref.path)
     return given
-
-
-@contextlib.contextmanager
-def _dynamic_partition_overwrite(spark):
-    """Have an overwrite replace only the partitions the frame carries.
-
-    The counterpart of :func:`_static_partition_overwrite`, for the parquet
-    source, which reads the mode from the session alone.
-    """
-    key = "spark.sql.sources.partitionOverwriteMode"
-    previous = spark.conf.get(key)
-    spark.conf.set(key, "dynamic")
-    try:
-        yield
-    finally:
-        spark.conf.set(key, previous)
 
 
 def _sql_literal(value) -> str:
@@ -481,8 +446,10 @@ def replace_silver_partitions(df, ref, column: str, values,
         if not exists:
             _ensure_optimize_write(spark, ref)
     else:
-        with _dynamic_partition_overwrite(spark):
-            writer.save(ref.path)
+        # Only the partitions the frame carries are replaced. Stated on the
+        # write, which takes precedence over the session setting and which
+        # Databricks serverless compute allows, unlike the session setting.
+        writer.option("partitionOverwriteMode", "dynamic").save(ref.path)
     return given
 
 

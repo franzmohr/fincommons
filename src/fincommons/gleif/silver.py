@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+from ..compute import cache, uncache
 from . import common, history
 from .bronze import import_file, read_bronze, bronze_files
 from .landing import (FULL_WEEKDAY, download_publication, list_publications,
@@ -109,8 +110,8 @@ def apply_publication(spark, config_path, level, label, kind, path):
 
     current = read_delta(spark, ref)
     latest = history.latest_records(current)
-    changes = history.plan_changes(latest, incoming, level,
-                                   full=kind == common.FULL).cache()
+    changes = cache(history.plan_changes(latest, incoming, level,
+                                         full=kind == common.FULL))
     try:
         counts = {row[history.OPERATION]: row["count"] for row in
                   changes.groupBy(history.OPERATION).count().collect()}
@@ -140,7 +141,7 @@ def apply_publication(spark, config_path, level, label, kind, path):
          .execute())
         label_commit(spark, ref, tag)
     finally:
-        changes.unpersist()
+        uncache(changes)
     return {"inserted": counts.get(history.INSERT, 0),
             "changed": sum(v for k, v in counts.items() if k != history.INSERT)}
 
