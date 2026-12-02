@@ -4,6 +4,7 @@ import os
 from ..addressing import (
     delta_table,
     delta_table_exists,
+    label_commit,
     load_paths,
     read_delta,
     read_delta_version,
@@ -307,6 +308,7 @@ __all__ = [
     "file_format_on_disk",
     "delta_table",
     "delta_table_exists",
+    "label_commit",
     "read_delta",
     "read_delta_version",
     "sql_table",

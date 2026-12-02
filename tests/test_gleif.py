@@ -412,6 +412,102 @@ def test_the_merge_applies_what_the_rules_say(spark, lake):
     assert silver.applied_publication(spark, lake, "level_1") == "20261201-0000"
 
 
+#: The publications of test_the_merge_applies_what_the_rules_say, and what
+#: they leave.
+MERGED = [
+    ("20261101-0000", common.FULL, START[2]),
+    ("20261103-0000", common.DELTA, [
+        ("A", "Alpha Holding AG", "AT", "2026-11-02T09:00:00Z"),
+        ("C", "Gamma NV", "NL", "2026-11-02T09:00:00Z")]),
+    ("20261201-0000", common.FULL, [
+        ("A", "Alpha Holding AG", "AT", "2026-11-02T09:00:00Z"),
+        ("C", "Gamma NV", "NL", "2026-11-02T09:00:00Z")]),
+]
+MERGED_VERSIONS = [
+    ("A", "Alpha AG", "2025-03-01", "2026-11-01", False),
+    ("A", "Alpha Holding AG", "2026-11-02", None, True),
+    ("B", "Beta SE", "2026-10-20", "2026-11-30", True),
+    ("C", "Gamma NV", "2026-11-02", None, True),
+]
+
+
+def commits(spark, lake, level="level_1"):
+    """The commits of a level, oldest first: operation, tag, rows written."""
+    from fincommons.gleif import silver
+
+    rows = (silver.delta_table(spark, common.ref_silver(lake, level)).history()
+            .select("version", "operation", "userMetadata", "operationMetrics")
+            .collect())
+    return [(r["operation"], r["userMetadata"],
+             (r["operationMetrics"] or {}).get("numOutputRows"))
+            for r in sorted(rows, key=lambda r: r["version"])]
+
+
+def test_a_merge_is_tagged_in_a_commit_of_its_own(spark, lake):
+    """Databricks serverless compute does not let a session set the setting a
+    merge takes its tag from, so the tag follows the merge as an append of no
+    rows, which a write can label everywhere."""
+    from fincommons.gleif import silver
+
+    for label, kind, rows in MERGED[:2]:
+        path = level_1_bronze(spark, lake, label, kind, rows)
+        silver.apply_publication(spark, lake, "level_1", label, kind, path)
+
+    logged = commits(spark, lake)
+    assert [(operation, tag) for operation, tag, _ in logged] == [
+        ("WRITE", "gleif-silver-level_1:20261101-0000:full"),
+        ("MERGE", None),
+        ("WRITE", "gleif-silver-level_1:20261103-0000:delta"),
+    ]
+    assert logged[-1][2] == "0"
+
+
+def test_a_publication_applied_twice_changes_nothing(spark, lake):
+    """What resuming a run that died between a merge and its tag rests on:
+    the run applies the publication again."""
+    from fincommons.gleif import silver
+
+    for label, kind, rows in MERGED:
+        path = level_1_bronze(spark, lake, label, kind, rows)
+        silver.apply_publication(spark, lake, "level_1", label, kind, path)
+        before = versions(common.connect_to_gleif(spark, lake, "level_1"))
+        counts = silver.apply_publication(spark, lake, "level_1", label, kind, path)
+        assert counts == {"inserted": 0, "changed": 0}
+        assert versions(common.connect_to_gleif(spark, lake, "level_1")) == before
+
+    assert versions(common.connect_to_gleif(spark, lake, "level_1")) == MERGED_VERSIONS
+
+
+def test_a_run_that_died_between_merge_and_tag_is_resumed(monkeypatch, spark, lake):
+    """The merge went through but its tag did not, so the history stands at
+    the publication before it, and applying the publication again leaves the
+    history as one application would."""
+    from fincommons.gleif import silver
+
+    for label, kind, rows in MERGED[:1]:
+        path = level_1_bronze(spark, lake, label, kind, rows)
+        silver.apply_publication(spark, lake, "level_1", label, kind, path)
+
+    label, kind, rows = MERGED[1]
+    path = level_1_bronze(spark, lake, label, kind, rows)
+    def died(*args, **kwargs):
+        raise RuntimeError("the run died here")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(silver, "label_commit", died)
+        with pytest.raises(RuntimeError, match="died"):
+            silver.apply_publication(spark, lake, "level_1", label, kind, path)
+    assert silver.applied_publication(spark, lake, "level_1") == MERGED[0][0]
+
+    silver.apply_publication(spark, lake, "level_1", label, kind, path)
+    label, kind, rows = MERGED[2]
+    path = level_1_bronze(spark, lake, label, kind, rows)
+    silver.apply_publication(spark, lake, "level_1", label, kind, path)
+
+    assert versions(common.connect_to_gleif(spark, lake, "level_1")) == MERGED_VERSIONS
+    assert silver.applied_publication(spark, lake, "level_1") == "20261201-0000"
+
+
 def test_a_history_cannot_begin_with_a_delta(spark, lake):
     from fincommons.gleif import silver
 

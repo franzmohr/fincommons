@@ -541,6 +541,12 @@ The rules of a batch:
 * It is committed as one merge and one append tagged with its first and last
   date, and a run that died within one resumes that same batch whatever
   `batch` it is then given.
+* The merge's tag is a commit of its own made just before it -- an append of
+  no rows -- because a merge cannot carry a tag on Databricks serverless
+  compute. A run that died once that tag was committed plans the batch again
+  from the table before the tag and runs the merge again, which changes only
+  versions still in force and so leaves the table as one merge would have,
+  whether or not the first went through.
 * A batch is refused where a delta file begins a version before one an earlier
   file of the batch began, which applied one after another is refused too.
 * A batch holds its records in memory for the plan, so how large it can be is

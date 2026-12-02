@@ -2,11 +2,21 @@
 
 Each level has one Delta table of versions, built by the rules of
 :mod:`fincommons.gleif.history`. A publication is applied to a level in one
-merge, and the merge's commit names the publication in its ``userMetadata``:
-``gleif-silver-level_1:20261126-0000:delta``. The commit is atomic, so a level
-either holds a publication or does not, and the last tagged commit says how
-far the history has been carried. A run that died is resumed by applying the
-next publication after it, as the FIRDS history is resumed from its tags.
+merge, and a commit of its own right after the merge names the publication in
+its ``userMetadata``: ``gleif-silver-level_1:20261126-0000:delta``. The last
+tagged commit says how far the history has been carried, and a run that died
+is resumed by applying the next publication after it, as the FIRDS history is
+resumed from its tags.
+
+The tag is a commit of its own because a merge cannot carry one everywhere:
+Delta takes the ``userMetadata`` of a merge from a session setting that
+Databricks serverless compute does not let a session set (see
+:func:`fincommons.addressing.label_commit`). A run that dies between the merge
+and its tag leaves the publication applied but not recorded, and the next run
+applies it again. That changes nothing, because a publication applied twice
+plans nothing the second time: every record it carries already stands in the
+history with the same hash, every version it closes is closed already, and
+every version it opens is open.
 
 The two levels are carried forward together, one publication at a time, so
 that on any day the entities and the relationships of the history describe the
@@ -21,7 +31,8 @@ from . import common, history
 from .bronze import import_file, read_bronze, bronze_files
 from .landing import (FULL_WEEKDAY, download_publication, list_publications,
                       plan_publications)
-from ..addressing import delta_table, delta_table_exists, read_delta, write_delta
+from ..addressing import (delta_table, delta_table_exists, label_commit,
+                          read_delta, write_delta)
 import logging
 
 from ..log import context, pipeline_run
@@ -30,9 +41,6 @@ logger = logging.getLogger(__name__)
 
 #: The prefix of the ``userMetadata`` of a commit that applied a publication.
 COMMIT_TAG_PREFIX = "gleif-silver"
-
-#: The conf through which a commit is tagged.
-USER_METADATA_CONF = "spark.databricks.delta.commitInfo.userMetadata"
 
 #: How many of the latest commits are searched for the last tag. A level is
 #: written by one commit per publication and by nothing else.
@@ -59,24 +67,6 @@ def applied_publication(spark, config_path, level):
     return None
 
 
-class _tagged:
-    """Tag the commits written within the block."""
-
-    def __init__(self, spark, tag):
-        self.spark, self.tag = spark, tag
-
-    def __enter__(self):
-        conf = self.spark.conf
-        self.before = conf.get(USER_METADATA_CONF, None)
-        conf.set(USER_METADATA_CONF, self.tag)
-
-    def __exit__(self, *_):
-        if self.before is None:
-            self.spark.conf.unset(USER_METADATA_CONF)
-        else:
-            self.spark.conf.set(USER_METADATA_CONF, self.before)
-
-
 def incoming_records(spark, path, level, label):
     """The records of one Bronze table, ready to be set against the history."""
     bronze = read_bronze(spark, path)
@@ -89,10 +79,14 @@ def incoming_records(spark, path, level, label):
 
 
 def apply_publication(spark, config_path, level, label, kind, path):
-    """Apply one Bronze table of a level to its history, in one tagged commit.
+    """Apply one Bronze table of a level to its history, and tag it as applied.
 
     The first publication of a level begins its history and has to be a full
-    copy; any later one is merged into it.
+    copy, written in one commit that carries the tag. Any later one is merged
+    into it, and the tag follows the merge in a commit of its own; applying a
+    publication whose merge went through but whose tag did not changes
+    nothing, so a run that died between the two is resumed by applying the
+    publication again.
 
     Returns
     -------
@@ -110,8 +104,7 @@ def apply_publication(spark, config_path, level, label, kind, path):
                 f"{label} is a delta"
             )
         begun = history.initialise_history(incoming)
-        with _tagged(spark, tag):
-            write_delta(begun, ref, mode="overwrite")
+        write_delta(begun, ref, mode="overwrite", options={"userMetadata": tag})
         return {"inserted": read_delta(spark, ref).count(), "changed": 0}
 
     current = read_delta(spark, ref)
@@ -131,21 +124,21 @@ def apply_publication(spark, config_path, level, label, kind, path):
                                                    history.LATEST_RECORD)]
         source = changes.select(*{*columns, history.OPERATION,
                                   history.TARGET_VALID_FROM})
-        with _tagged(spark, tag):
-            (delta_table(spark, ref).alias("tgt")
-             .merge(source.alias("src"), condition)
-             .whenMatchedUpdate(
-                 condition=f"src.`{history.OPERATION}` IN "
-                           f"('{history.CLOSE}', '{history.SUPERSEDE}')",
-                 set={history.VALID_TO: f"src.`{history.VALID_TO}`",
-                      history.LATEST_RECORD: f"src.`{history.LATEST_RECORD}`"})
-             .whenMatchedUpdate(
-                 condition=f"src.`{history.OPERATION}` = '{history.REPLACE}'",
-                 set={c: f"src.`{c}`" for c in content})
-             .whenNotMatchedInsert(
-                 condition=f"src.`{history.OPERATION}` = '{history.INSERT}'",
-                 values={c: f"src.`{c}`" for c in columns})
-             .execute())
+        (delta_table(spark, ref).alias("tgt")
+         .merge(source.alias("src"), condition)
+         .whenMatchedUpdate(
+             condition=f"src.`{history.OPERATION}` IN "
+                       f"('{history.CLOSE}', '{history.SUPERSEDE}')",
+             set={history.VALID_TO: f"src.`{history.VALID_TO}`",
+                  history.LATEST_RECORD: f"src.`{history.LATEST_RECORD}`"})
+         .whenMatchedUpdate(
+             condition=f"src.`{history.OPERATION}` = '{history.REPLACE}'",
+             set={c: f"src.`{c}`" for c in content})
+         .whenNotMatchedInsert(
+             condition=f"src.`{history.OPERATION}` = '{history.INSERT}'",
+             values={c: f"src.`{c}`" for c in columns})
+         .execute())
+        label_commit(spark, ref, tag)
     finally:
         changes.unpersist()
     return {"inserted": counts.get(history.INSERT, 0),

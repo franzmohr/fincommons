@@ -234,10 +234,11 @@ Both are kept as they were read with the version.
 
 ### How the history is stored
 
-**Each level is one Delta table, and a publication is applied to it in one atomic, tagged merge.**
+**Each level is one Delta table, and a publication is applied to it in one atomic merge, followed by a commit that tags it as applied.**
 
-- The merge's commit names the publication in its `userMetadata`, e.g. `gleif-silver-level_1:20261126-0000:delta`.
-- The commit is atomic, so a level either holds a publication or does not, and the last tagged commit says how far the history has been carried. A run that died is resumed by applying the next publication after it.
+- The tag names the publication in the commit's `userMetadata`, e.g. `gleif-silver-level_1:20261126-0000:delta`, and the last tagged commit says how far the history has been carried. A run that died is resumed by applying the next publication after it.
+- The tag is a commit of its own -- an append of no rows -- because a merge cannot carry one on Databricks serverless compute, which does not let a session set the setting Delta takes it from. The first full copy carries its tag on the write that begins the history.
+- A run that died between a merge and its tag leaves the publication applied but not recorded, and the next run applies it again. That changes nothing: every record of the publication already stands in the history with the same hash, every version it closes is closed and every one it opens is open, so the second application plans no change.
 - The two levels are carried forward together, one publication at a time, so that on any day the entities and the relationships describe the same publication. A run that finds them at different publications stops and says which is behind (see [Troubleshooting](#troubleshooting)).
 
 The rules a history is built by are in `history`, as transformations of data frames independent of the storage, as the FIRDS rules are; the tests set the merge against them.
@@ -316,7 +317,7 @@ All are available as `gleif.<name>` after `from fincommons import gleif`.
 | `download_publication(config_path, publication, kind, session=None)` | Download both levels' files of one publication into the landing zone. |
 | `landing_name(publication, level, kind)`, `parse_landing_name(name)` | The name a landing file is stored under, and the label, level and kind read back off it. |
 | `import_file(spark, config_path, path)` | Import one landing file into the Bronze layer; returns the Bronze path. |
-| `apply_publication(spark, config_path, level, label, kind, path)` | Apply one Bronze table to the history of a level, in one tagged commit. |
+| `apply_publication(spark, config_path, level, label, kind, path)` | Apply one Bronze table to the history of a level in one commit, and tag it as applied. |
 | `applied_publication(spark, config_path, level)` | The label of the last publication applied to a level, or `None`. |
 | `list_mic_lei_files(session=None)`, `download_mic_lei_file(config_path, file, session=None)` | The MIC-to-LEI files GLEIF holds, and the download of one. |
 | `import_mic_lei_file(config_path, path)`, `write_mic_lei_history(spark, config_path)` | Import one landing file into the Bronze layer; rebuild and write the history. |
