@@ -396,7 +396,7 @@ Everything is reached as `from fincommons import exchangerate as ex`.
 | `connect_to_exchangerate(spark, config_path)` | Opens the Silver table as a Spark frame. |
 | `convert2ccy(data, config_path, date, amount, currency, target, spark=None)` | Converts a column of amounts into `target`, adding `<amount>_FXRATE` and `<amount>_<target>`. |
 | **Helpers** | |
-| `create_directory_tree(config_path)` | Creates the directories of the data lake; repeatable, creates missing parents, meant for a local data lake. |
+| `create_directory_tree(config_path)` | Creates the directories of the data lake; repeatable, creates missing parents, and on Databricks the schema and volume of a `/Volumes/` path where they are missing (never the catalog). |
 | `check_internal_rates(internal, source, base="EUR")` | Refuses a proprietary file whose rows the combination would misread. |
 | `internal_schema` | The Spark schema the proprietary file is read with. |
 | `path_bronze_ecb_exchangerate`, `path_bronze_bis_exchangerate`, `path_bronze_internal_exchangerate(config_path)` | The Bronze folders. |

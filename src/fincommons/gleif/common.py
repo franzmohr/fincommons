@@ -35,6 +35,7 @@ import os
 from pyspark.sql.types import BooleanType, DateType, StringType, StructType
 
 from ..addressing import read_delta, resolve
+from ..storage import make_directory
 
 #: The data set as the configuration file names it.
 DATASET = "gleif"
@@ -256,12 +257,24 @@ def ref_silver_mic_lei(config_path):
 
 
 def create_directory_tree(config_path):
-    """Create the folders of the landing zone and the Bronze layer."""
+    """Create the folders of the landing zone, the Bronze layer and the Silver layer.
+
+    The Silver tables are created by their first write, but a Silver layer
+    given as a path needs its directory first: on Databricks a write into a
+    volume that does not exist fails. Its directory is therefore created too,
+    where the configuration file gives one. On Databricks a path below
+    ``/Volumes/`` gets its schema and volume created as well where they are
+    missing, though never its catalog; see
+    :func:`fincommons.storage.make_directory`.
+    """
     for level in LEVELS:
-        os.makedirs(path_landing(config_path, level), exist_ok=True)
-        os.makedirs(path_bronze(config_path, level), exist_ok=True)
-    os.makedirs(path_landing_mic_lei(config_path), exist_ok=True)
-    os.makedirs(path_bronze_mic_lei(config_path), exist_ok=True)
+        make_directory(path_landing(config_path, level))
+        make_directory(path_bronze(config_path, level))
+    make_directory(path_landing_mic_lei(config_path))
+    make_directory(path_bronze_mic_lei(config_path))
+    silver = resolve(config_path, DATASET, "silver")
+    if silver.path is not None:
+        make_directory(silver.path)
 
 
 def connect_to_gleif(spark, config_path, level="level_1"):

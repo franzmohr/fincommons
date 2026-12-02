@@ -227,6 +227,7 @@ from ..storage import (  # noqa: E402
     silver_format,
     write_silver,
 )
+from ..storage import make_directory
 
 
 
@@ -289,8 +290,10 @@ def create_directory_tree(config_path):
     Directories that already exist are left alone and missing parents are
     created along the way, so that the call can be repeated and so that a data
     lake configured below a directory that does not exist yet is set up in one
-    go. It is meant for a local data lake; on Databricks the volume and the
-    directories in it are provisioned outside the pipeline.
+    go. On Databricks a path below ``/Volumes/`` gets its schema and volume
+    created as well where they are missing, though never its catalog, so a
+    mistyped catalog still fails; see
+    :func:`fincommons.storage.make_directory`.
 
     Parameters
     ----------
@@ -329,7 +332,7 @@ def create_directory_tree(config_path):
         folder_list.append(silver.path)
 
     for folder in folder_list:
-        os.makedirs(folder, exist_ok=True)
+        make_directory(folder)
 
 
 #: The tables of the Silver layer, by the name a reader asks for them by.

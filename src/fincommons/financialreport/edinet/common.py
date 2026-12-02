@@ -65,6 +65,7 @@ from pyspark.sql.types import (DateType, DoubleType, IntegerType, StringType,
 
 from ...addressing import resolve
 from ...storage import read_silver
+from ...storage import make_directory
 
 #: Where the API answers. Every request carries the key as a query parameter,
 #: which is why the address of one must not be logged or recorded as it
@@ -515,8 +516,10 @@ def create_directory_tree(config_path):
     """Create an empty data lake directory tree.
 
     Directories that already exist are left alone and missing parents are
-    created along the way. It is meant for a local data lake; on Databricks
-    the volume and the directories in it are provisioned outside the pipeline.
+    created along the way. On Databricks a path below ``/Volumes/`` gets its
+    schema and volume created as well where they are missing, though never its
+    catalog, so a mistyped catalog still fails; see
+    :func:`fincommons.storage.make_directory`.
     """
     folders = [path_bronze_base(config_path),
                path_bronze_indexes(config_path),
@@ -529,7 +532,7 @@ def create_directory_tree(config_path):
         folders.append(silver.path)
 
     for folder in folders:
-        os.makedirs(folder, exist_ok=True)
+        make_directory(folder)
 
 
 #: What this module offers. The layout of the data lake, and the tables read

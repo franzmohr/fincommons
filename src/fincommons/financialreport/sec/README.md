@@ -406,7 +406,7 @@ All are importable from `fincommons.financialreport.sec`.
 | `build(spark, config_path, what, ciks=None, forms=PERIODIC_FORMS, ...)` | the parsed rows of `"filings"` or `"facts"`, before writing |
 | `annual_figures(facts, filings)` | the wide table of annual figures the arithmetic checks read |
 | **Layout** | |
-| `create_directory_tree(config_path)` | create the local directories; on Databricks they are provisioned outside the pipeline |
+| `create_directory_tree(config_path)` | create the directories; on Databricks also the schema and volume of a `/Volumes/` path where they are missing (never the catalog) |
 | `path_bronze_*`, `path_silver_*`, `ref_silver_*`, `path_company_record` | where each part of the lake lives |
 
 Constants: `BASE_URL`, `COMPANY_URL`, `BULK_URL`, `TICKERS_URL`, `SOURCE`, `PERIODIC_FORMS`, `FRAMEWORKS`, `RETRIES`, `MAX_WAIT`, `CHUNK_ROWS`, and of the checks `CHECKS`, `CONCEPTS`, `ANNUAL_FORMS`, `TOLERANCE`, `RESTATEMENT_TOLERANCE`, `SPLIT_RESTATED_UNITS`, `MIN_DAYS`, `MAX_DAYS`, `KEYS`, `DATASET`. Schemas: `filings_schema`, `facts_schema`, `issues_schema`.
