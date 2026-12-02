@@ -1392,24 +1392,44 @@ def test_the_import_carries_on_when_the_list_of_ccps_was_not_downloaded(data_lak
 # --------------------------------------------------------------------------
 
 
-def test_a_register_that_was_never_imported_is_reported_as_such(spark, data_lake):
-    """The message that a register is missing beats the one an empty folder
-    would otherwise produce somewhere further down."""
+def test_without_any_register_the_table_is_built_from_gleif_alone(spark, data_lake, caplog):
+    """Every register but GLEIF is optional: one never imported -- because its
+    site refuses the download from where the pipeline runs, say -- is left
+    out with a warning, rather than stopping the build."""
     write_gleif_level_1(spark, data_lake, ["LEI1"], ["One"], ["AT"])
     write_gleif_level_2(spark, data_lake, [])
 
-    with pytest.raises(FileNotFoundError, match="Bronze layer"):
+    with caplog.at_level("WARNING"):
         em.update_silver_entitymasterdata_public(spark, data_lake)
+    frame = public(spark, data_lake)
+
+    assert entity(frame, "LEI1")["name"] == "One"
+    assert pandas.isna(entity(frame, "LEI1").sector)
+    missing = [r for r in caplog.records if "never been imported" in r.getMessage()]
+    assert sorted(r.ctx["register"] for r in missing) == ["ccp", "inun", "invfund", "mfi", "orpi"]
 
 
-def test_a_register_the_bronze_layer_never_received_is_reported_as_such(spark, data_lake):
-    """The list of CCPs is the one register the Bronze layer holds under a
-    fixed name rather than one per reference date, and it has to say the same
-    thing as the others when it is missing."""
+def test_a_register_never_imported_is_left_out_and_named(spark, data_lake, caplog):
+    """The list of CCPs missing, as where ESMA's site cannot be reached; the
+    other registers are read as before."""
     populated(spark, data_lake, leis=["LEI1"], ccp=False)
 
-    with pytest.raises(FileNotFoundError, match="Bronze layer"):
+    with caplog.at_level("WARNING"):
         em.update_silver_entitymasterdata_public(spark, data_lake)
+
+    assert entity(public(spark, data_lake), "LEI1")["name"] == "Entity LEI1"
+    missing = [r for r in caplog.records if "never been imported" in r.getMessage()]
+    assert [r.ctx["register"] for r in missing] == ["ccp"]
+    assert "ESMA" in missing[0].ctx["source"]
+
+
+def test_the_registers_as_of_a_day_leave_out_one_never_imported(spark, data_lake):
+    populated(spark, data_lake, leis=["LEI1"], ccp=False)
+
+    combined, used = em.entities_as_of(spark, data_lake, datetime.date.today())
+
+    assert used["ccp"] is None
+    assert combined.filter("lei = 'LEI1'").count() == 1
 
 
 def test_gleif_supplies_the_name_and_the_country(spark, data_lake):

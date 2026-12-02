@@ -6,6 +6,17 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Changed
+
+- `entitymasterdata`: every register but GLEIF is optional. A register the
+  Bronze layer has never held -- ESMA's list of CCPs, EIOPA's registers of
+  insurance undertakings and IORPs, the ECB's lists of MFIs and investment
+  funds -- is left out of the build with a warning naming it, and the table is
+  built from GLEIF and the registers there are, instead of stopping with
+  `FileNotFoundError`. A workspace whose network does not reach ESMA or
+  EIOPA could not build the table at all. GLEIF, which says who an entity is
+  and which the registers are joined onto, is still required.
+
 ## 0.9.2
 
 The package installs from GitHub on Databricks again.
