@@ -56,7 +56,7 @@ from importlib import resources
 
 import pandas as pd
 
-from .common import path_bronze_internal_marketpricedata
+from .common import path_bronze_internal_marketpricedata, path_landing_marketpricedata
 from ..log import context
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,8 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "INTERNAL_CODES_FILE", "INTERNAL_SHEETS", "INTERNAL_WORKBOOKS",
     "build_internal_workbook", "copy_internal_workbooks", "load_internal_codes",
-    "read_internal_workbook", "write_internal_file",
+    "landing_workbooks", "read_internal_workbook", "update_internal_file_from_landing",
+    "workbook_vendor", "write_internal_file",
 ]
 
 #: The code list, in the data directory of the package.
@@ -427,3 +428,100 @@ def write_internal_file(workbooks, config_path=None, path=None):
     os.makedirs(os.path.dirname(os.path.abspath(os.path.expanduser(path))), exist_ok=True)
     out.to_csv(os.path.expanduser(path), index=False, float_format="%.10g")
     return out
+
+
+#: The order the vendors' workbooks are read in, the first preferred where two
+#: deliver the same identifier on the same date: Bloomberg before Refinitiv,
+#: the order the README recommends for write_internal_file.
+VENDOR_PREFERENCE = ("bloomberg", "refinitiv")
+
+
+def workbook_vendor(path):
+    """The vendor of a refreshed workbook, read off its sheets, or None.
+
+    A sheet the package builds is recognised by cell A1, as
+    :func:`read_internal_workbook` recognises it, so a workbook need not be
+    named after its vendor. The first sheet that carries a mark decides; a
+    workbook none of whose sheets does is no vendor workbook.
+    """
+    from openpyxl import load_workbook
+
+    book = load_workbook(os.path.expanduser(path), read_only=True, data_only=True)
+    try:
+        for sheet in book.worksheets:
+            if sheet.title == _CODES_SHEET:
+                continue
+            first = next(sheet.iter_rows(min_row=1, max_row=1, max_col=1, values_only=True), (None,))
+            if first and first[0] == _BLOOMBERG_MARK:
+                return "bloomberg"
+            if first and first[0] == _REFINITIV_MARK:
+                return "refinitiv"
+    finally:
+        book.close()
+    return None
+
+
+def landing_workbooks(config_path):
+    """The vendor workbooks in the landing zone, in the order they are preferred.
+
+    Every ``.xlsx`` file in the landing zone (:func:`path_landing_marketpricedata`)
+    whatever its name, so that several workbooks -- one per sheet or per
+    group of series, say -- can be placed side by side. Bloomberg workbooks
+    come before Refinitiv ones (:data:`VENDOR_PREFERENCE`), and within a
+    vendor the most recently saved first, so that a fresher refresh wins where
+    two workbooks deliver the same identifier on the same date. A file that
+    Excel keeps open (``~$...``) is passed over, and a workbook no sheet of
+    which the package built is named in a warning and left out.
+
+    Returns
+    -------
+    list of str
+        The paths, possibly empty; empty too where no landing zone is
+        configured.
+    """
+    landing = path_landing_marketpricedata(config_path)
+    if landing is None or not os.path.isdir(landing):
+        return []
+    found = []
+    for name in sorted(os.listdir(landing)):
+        path = os.path.join(landing, name)
+        if not name.lower().endswith(".xlsx") or name.startswith("~$") or not os.path.isfile(path):
+            continue
+        vendor = workbook_vendor(path)
+        if vendor is None:
+            logger.warning(
+                "A workbook in the landing zone has no Bloomberg or Refinitiv sheet and is left out",
+                extra=context(module="marketpricedata", layer="landing", source="INTERNAL", file=name))
+            continue
+        found.append((VENDOR_PREFERENCE.index(vendor), -os.path.getmtime(path), name, path))
+    return [path for *_, path in sorted(found)]
+
+
+def update_internal_file_from_landing(config_path):
+    """Write the proprietary file from the workbooks in the landing zone.
+
+    The refreshed workbooks are placed in the landing zone of the module,
+    under any name, and stay there; this reads all of them, in the order of
+    :func:`landing_workbooks`, into the internal file of the Bronze layer
+    with :func:`write_internal_file`, replacing it, so a workbook taken out of
+    the landing zone is out of the file too. Where no landing zone is
+    configured, or it holds no workbook, nothing is done and the file is left
+    as it is, which keeps a file placed by hand.
+
+    :func:`~fincommons.marketpricedata.update_marketpricedata` calls it first.
+
+    Returns
+    -------
+    pandas.DataFrame or None
+        What was written, or None where nothing was.
+    """
+    workbooks = landing_workbooks(config_path)
+    if not workbooks:
+        return None
+    written = write_internal_file(workbooks, config_path=config_path)
+    logger.info(
+        "Wrote the internal file from the workbooks in the landing zone",
+        extra=context(module="marketpricedata", layer="landing", source="INTERNAL",
+                      workbooks=len(workbooks), rows=len(written),
+                      first=os.path.basename(workbooks[0])))
+    return written

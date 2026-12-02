@@ -52,6 +52,7 @@ from .silver_electricity import *
 from .silver_exchangerate import *
 from .silver_nyfed import *
 from .silver_internal import *
+from .internal_workbooks import update_internal_file_from_landing
 from .silver_yahoo import *
 
 logger = logging.getLogger(__name__)
@@ -229,6 +230,13 @@ def update_marketpricedata(spark, config_path, min_date=YAHOO_FIRST_DATE,
     read from what the lake already holds rather than passed in, so the same
     command is correct on the first morning and on every morning after it.
 
+    Where ``paths.yaml`` names a ``landing`` for ``marketpricedata``, the
+    refreshed vendor workbooks placed there, under any name, are read into the
+    internal file first; see
+    :func:`~fincommons.marketpricedata.update_internal_file_from_landing`. A
+    workbook that cannot be read is reported as ``landing/INTERNAL`` among the
+    sources set aside, and the file stays as it was.
+
     **What "only new data" means differs by source, and it is worth knowing
     which kind each one is.** Yahoo Finance and the electricity prices are
     collected incrementally: they are asked for the days since the last one
@@ -304,6 +312,7 @@ def update_marketpricedata(spark, config_path, min_date=YAHOO_FIRST_DATE,
     ) as outcome:
         create_directory_tree(config_path=config_path)
         stages = (
+            _landing_stage(config_path),
             update_bronze_layer(spark, config_path),
             update_bronze_yahoo_layer(spark, config_path, min_date),
             update_silver_layer(spark, config_path, full),
@@ -315,6 +324,24 @@ def update_marketpricedata(spark, config_path, min_date=YAHOO_FIRST_DATE,
         _report_set_aside(outcome, "update_marketpricedata")
 
     return outcome
+
+
+def _landing_stage(config_path):
+    """Write the internal file from the workbooks in the landing zone, as a stage.
+
+    A workbook that cannot be read is set aside like a source that fails: the
+    internal file stays as it was and the rest of the run goes on.
+    """
+    try:
+        update_internal_file_from_landing(config_path)
+    except Exception:  # noqa: BLE001 - set aside and reported, as a failed source is
+        logger.error(
+            "The workbooks in the landing zone could not be read, the internal file is kept",
+            exc_info=True,
+            extra=context(module="marketpricedata", layer="landing", source="INTERNAL"),
+        )
+        return {"failed": 1, "failed_sources": ["landing/INTERNAL"]}
+    return {"failed": 0, "failed_sources": []}
 
 
 def update_silver_layer(spark, config_path, full=False):

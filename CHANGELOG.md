@@ -6,6 +6,20 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Added
+
+- `marketpricedata` has an optional landing zone for the vendor workbooks:
+  the `landing` entry of `paths.yaml`, which `create_directory_tree`
+  creates. Any number of refreshed Bloomberg and Refinitiv workbooks are
+  placed there under any name; `update_marketpricedata` reads all of them
+  into the internal file before the other sources (the new
+  `update_internal_file_from_landing`), Bloomberg's before Refinitiv's and
+  within a vendor the most recently saved first. A workbook is recognised by
+  its sheets (`workbook_vendor`), and one the package did not build is left
+  out with a warning. A workbook that cannot be read is reported as
+  `landing/INTERNAL` among the sources set aside, and the file stays as it
+  was. Without a landing zone nothing changes.
+
 ## 0.9.3
 
 The entity master data builds from GLEIF alone where the other registers

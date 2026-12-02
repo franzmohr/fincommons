@@ -8,6 +8,7 @@ where the formulas would have put them.
 from __future__ import annotations
 
 import datetime as dt
+import pathlib
 from importlib import resources
 
 import openpyxl
@@ -324,3 +325,91 @@ def test_a_series_that_is_no_price_is_asked_for_under_its_own_field():
     assert sheet["B4"].value == "SX5E Index"
     assert sheet["B6"].value == "EQY_DVD_YLD_12M"
     assert shipped("bloomberg")["rates"]["B6"].value == "PX_LAST"
+
+
+# The landing zone
+# --------------------------------------------------------------------------
+
+
+def refreshed_refinitiv_like(path):
+    """A workbook whose one sheet carries the Refinitiv mark in A1."""
+    workbook = openpyxl.Workbook()
+    workbook.active["A1"] = "Parameter"
+    workbook.save(path)
+    return path
+
+
+@pytest.fixture
+def lake_with_landing(tmp_path):
+    config = tmp_path / "paths.yaml"
+    config.write_text(
+        "marketpricedata:\n"
+        f"  landing: {tmp_path / 'landing'}\n"
+        f"  bronze: {tmp_path / 'bronze'}\n"
+        f"  silver: {tmp_path / 'silver'}\n", encoding="utf-8")
+    mp.create_directory_tree(str(config))
+    return str(config), tmp_path / "landing"
+
+
+def test_the_landing_zone_is_created_with_the_tree(lake_with_landing):
+    config, landing = lake_with_landing
+    assert landing.is_dir()
+    assert mp.path_landing_marketpricedata(config) == str(landing)
+
+
+def test_without_a_landing_zone_nothing_is_read(data_lake):
+    assert mp.path_landing_marketpricedata(data_lake) is None
+    assert mp.landing_workbooks(data_lake) == []
+    assert mp.update_internal_file_from_landing(data_lake) is None
+
+
+def test_a_workbook_is_recognised_by_its_sheets_not_its_name(tmp_path):
+    named_wrongly = refreshed_bloomberg(tmp_path, {"EUR003M Index": [2.0]}, [dt.datetime(2026, 1, 2)])
+    renamed = named_wrongly.rename(tmp_path / "refinitiv rates.xlsx")
+    other = openpyxl.Workbook()
+    other.active["A1"] = "notes"
+    other.save(tmp_path / "notes.xlsx")
+
+    assert mp.workbook_vendor(renamed) == "bloomberg"
+    assert mp.workbook_vendor(refreshed_refinitiv_like(tmp_path / "x.xlsx")) == "refinitiv"
+    assert mp.workbook_vendor(tmp_path / "notes.xlsx") is None
+
+
+def test_every_workbook_in_the_landing_zone_is_read_bloomberg_first(lake_with_landing, caplog):
+    """Several workbooks under any name; Bloomberg's value is kept where a
+    Refinitiv workbook delivers the same series on the same day, a workbook
+    the package did not build is named and left out, and Excel's lock file
+    is passed over."""
+    config, landing = lake_with_landing
+    one, two = landing / "a", landing / "b"
+    one.mkdir(); two.mkdir()
+    rates = refreshed_bloomberg(one, {"EUR003M Index": [2.0]}, [dt.datetime(2026, 1, 2)])
+    swaps = refreshed_bloomberg(two, {"EUR006M Index": [2.5]}, [dt.datetime(2026, 1, 2)])
+    rates.rename(landing / "z rates.xlsx")
+    swaps.rename(landing / "swaps of january.xlsx")
+    refreshed_refinitiv_like(landing / "a refinitiv.xlsx")
+    other = openpyxl.Workbook()
+    other.active["A1"] = "notes"
+    other.save(landing / "notes.xlsx")
+    (landing / "~$z rates.xlsx").write_bytes(b"lock")
+
+    with caplog.at_level("WARNING"):
+        workbooks = mp.landing_workbooks(config)
+        written = mp.update_internal_file_from_landing(config)
+
+    names = [pathlib.Path(w).name for w in workbooks]
+    assert names[-1] == "a refinitiv.xlsx"
+    assert set(names[:2]) == {"z rates.xlsx", "swaps of january.xlsx"}
+    assert sorted(written["instr_id"]) == ["IBOR-EUR3M", "IBOR-EUR6M"]
+    assert any(r.ctx.get("file") == "notes.xlsx" for r in caplog.records)
+    internal = pathlib.Path(mp.path_bronze_internal_marketpricedata(config)) / mp.INTERNAL_FILE
+    assert internal.is_file()
+
+
+def test_an_empty_landing_zone_keeps_a_file_placed_by_hand(lake_with_landing):
+    config, _ = lake_with_landing
+    internal = pathlib.Path(mp.path_bronze_internal_marketpricedata(config)) / mp.INTERNAL_FILE
+    internal.write_text("ref_date,instr_id,value\n2026-01-02,IBOR-EUR3M,2.0\n", encoding="utf-8")
+
+    assert mp.update_internal_file_from_landing(config) is None
+    assert "IBOR-EUR3M" in internal.read_text(encoding="utf-8")
