@@ -8,6 +8,10 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
+- scipy is a dependency, so the joint reverse stress test runs on a plain
+  install. The `stress` extra is gone; `pip install 'fincommons[stress]'`
+  still installs, with a warning that the extra does not exist.
+
 - The vendor workbooks ask for every series from 1 January 2025
   (`FIRST_DATE`), not 2026: two years of history, a year of daily changes
   for the volatilities and the reverse stress test and the year before for

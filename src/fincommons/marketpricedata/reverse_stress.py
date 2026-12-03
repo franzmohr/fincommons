@@ -47,8 +47,7 @@ history enters as uncorrelated with the others and is named as such.
 started from several points -- the scenario a linear portfolio would have, the
 smallest single-row movement producing the loss together with the movements
 the correlation implies for the other rows, and the worst cell of every row --
-and the closest feasible solution is kept. It needs scipy, which is an extra of
-the package (``pip install 'fincommons[stress]'``).
+and the closest feasible solution is kept, with scipy's SLSQP.
 """
 
 from __future__ import annotations
@@ -75,14 +74,9 @@ TOLERANCE = 1e-6
 
 
 def _scipy_optimize():
-    try:
-        from scipy import optimize
-    except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise ImportError(
-            "The joint reverse stress test needs scipy, which is not installed. "
-            "Install it with the 'stress' extra of the package, "
-            "pip install 'fincommons[stress]', or on its own."
-        ) from exc
+    # Imported here rather than at the top: scipy takes a while to import, and
+    # nothing else in marketpricedata needs it.
+    from scipy import optimize
     return optimize
 
 

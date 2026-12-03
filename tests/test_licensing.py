@@ -60,7 +60,7 @@ OPEN_DEPENDENCIES = {
     "pyspark",
     "pytest",     # the test suite and fincommons.testing
     "requests",
-    "scipy",      # the stress extra: marketpricedata.reverse_stress, imported where it is used
+    "scipy",      # marketpricedata.reverse_stress, imported where it is used
     "yaml",       # pyyaml
     "yfinance",
 }
