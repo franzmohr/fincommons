@@ -4,6 +4,17 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.9.5
+
+### Added
+
+- `marketpricedata` ships a third vendor workbook, for LSEG Datastream
+  (`DSGRID` formulas). Its series are asked for by RIC, which Datastream
+  looks up, until the code list names Datastream codes of their own
+  (the new columns `datastream`, `datastream_field`, `datastream_status`);
+  every such request is unconfirmed. Datastream workbooks in the landing
+  zone are read after the Bloomberg and Refinitiv ones.
+
 ## 0.9.4
 
 ### Changed

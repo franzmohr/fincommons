@@ -9,23 +9,32 @@ HUF and for the EURIBOR projection curve, the LBMA precious metal
 benchmarks -- and reads the
 refreshed workbook back into the file's three columns.
 
-Both workbooks are built from one code list, ``marketpricedata_internal_codes.csv``
+The workbooks are built from one code list, ``marketpricedata_internal_codes.csv``
 in the data directory of the package, which pairs each identifier of the Silver
-table with its Bloomberg ticker and its Refinitiv RIC. Reading a workbook goes
-through the same list, so a code the list does not know is refused rather than
-guessed at, and a series can be added by adding a row.
+table with its Bloomberg ticker, its Refinitiv RIC and its Datastream code.
+Reading a workbook goes through the same list, so a code the list does not know
+is refused rather than guessed at, and a series can be added by adding a row.
 
 ========================  ================================================
 Workbook                  Refreshed with
 ========================  ================================================
 ``..._bloomberg.xlsx``    the Bloomberg Excel add-in, ``BDH`` formulas
 ``..._refinitiv.xlsx``    LSEG Workspace, ``RDP.HistoricalPricing`` formulas
+``..._datastream.xlsx``   LSEG Datastream for Office, ``DSGRID`` formulas
 ========================  ================================================
+
+A series the code list gives no Datastream code of is asked of Datastream by
+its RIC, in angle brackets (``<EURIBOR3MD=>``), which Datastream looks up, and
+under the series' default datatype. Those requests are unconfirmed until
+someone has checked them in Datastream; a Datastream code and datatype of the
+series' own, in the columns ``datastream`` and ``datastream_field``, replace
+them.
 
 Each workbook has one sheet per group of series (``rates``, ``ois``, ``equity``,
 ``irs``, ``metals``) and a sheet ``Codes`` listing what is asked for and how sure the
 code is. Not every code could be checked against the vendors' own reference:
-the column ``bloomberg_status`` or ``refinitiv_status`` says which. A wrong
+the column ``bloomberg_status``, ``refinitiv_status`` or ``datastream_status``
+says which. A wrong
 code returns an error in the terminal and is skipped when the workbook is read.
 
 Three things are done when a workbook is read, all of them because a terminal
@@ -75,6 +84,7 @@ INTERNAL_CODES_FILE = "marketpricedata_internal_codes.csv"
 INTERNAL_WORKBOOKS = {
     "bloomberg": "marketpricedata_internal_bloomberg.xlsx",
     "refinitiv": "marketpricedata_internal_refinitiv.xlsx",
+    "datastream": "marketpricedata_internal_datastream.xlsx",
 }
 
 #: The sheets of a workbook, in order, with the first date asked for. Every
@@ -103,8 +113,46 @@ DEFAULT_BLOOMBERG_FIELD = "PX_LAST"
 #: What cell A1 of a sheet reads, which is how a sheet is recognised.
 _BLOOMBERG_MARK = "Startdatum"
 _REFINITIV_MARK = "Parameter"
+_DATASTREAM_MARK = "Datastream"
 
 _CODES_SHEET = "Codes"
+
+#: The options of a DSGRID request: the dates in the first column and a header
+#: row, and no description or yearly and quarterly layout, so that each series
+#: comes back as a column of dates and a column of values.
+_DATASTREAM_OPTIONS = ("RowHeader=true;ColHeader=true;DispSeriesDescription=false;"
+                       "YearlyTSFormat=false;QuarterlyTSFormat=false")
+
+#: The status of a Datastream request made by RIC where the code list names no
+#: Datastream code. "unconfirmed" is what describe() looks for.
+_DATASTREAM_BY_RIC = "unconfirmed: the RIC, looked up by Datastream"
+
+
+def _value(row, column):
+    """A column of a row of the code list, as a tuple or a dict, empty where
+    the list lacks it."""
+    value = row.get(column, "") if isinstance(row, dict) else getattr(row, column, "")
+    return value if isinstance(value, str) else ""
+
+
+def _datastream_code(row):
+    """What Datastream is asked for: the list's own code, or else the RIC in
+    angle brackets, which Datastream looks up; empty where there is neither."""
+    code = _value(row, "datastream")
+    if code:
+        return code
+    ric = _value(row, "refinitiv")
+    return f"<{ric}>" if ric else ""
+
+
+def _datastream_status(row):
+    if _value(row, "datastream"):
+        return _value(row, "datastream_status")
+    return _DATASTREAM_BY_RIC if _value(row, "refinitiv") else ""
+
+
+def _datastream_key(code, field):
+    return ("datastream", code, field or "")
 
 
 def _data_file(name):
@@ -120,16 +168,19 @@ def load_internal_codes():
         One row per series, with the columns ``sheet``, ``instr_id``,
         ``description``, ``unit``, ``bloomberg``, ``refinitiv``,
         ``refinitiv_field``, ``last_date``, ``bloomberg_status``,
-        ``refinitiv_status``, ``use`` and ``bloomberg_field``. Empty fields are
+        ``refinitiv_status``, ``use``, ``bloomberg_field``, ``datastream``,
+        ``datastream_field`` and ``datastream_status``. Empty fields are
         empty strings; an empty ``bloomberg_field`` asks for ``PX_LAST``, and
         a series that is no price -- the dividend yield of an index -- names
-        the field it is asked for under.
+        the field it is asked for under. An empty ``datastream`` asks
+        Datastream for the RIC, an empty ``datastream_field`` for the
+        series' default datatype.
     """
     with resources.as_file(_data_file(INTERNAL_CODES_FILE)) as path:
         return pd.read_csv(path, dtype=str, keep_default_na=False)
 
 
-def copy_internal_workbooks(directory, vendors=("bloomberg", "refinitiv")):
+def copy_internal_workbooks(directory, vendors=tuple(INTERNAL_WORKBOOKS)):
     """Copy the shipped workbooks into ``directory`` to be refreshed there.
 
     Parameters
@@ -138,7 +189,8 @@ def copy_internal_workbooks(directory, vendors=("bloomberg", "refinitiv")):
         Where the workbooks are written. It is created if it does not exist;
         a workbook already there is overwritten.
     vendors: iterable of str
-        ``bloomberg``, ``refinitiv`` or both.
+        Any of ``bloomberg``, ``refinitiv`` and ``datastream``; all three
+        where it is not given.
 
     Returns
     -------
@@ -166,7 +218,7 @@ def build_internal_workbook(vendor, path, codes=None):
     Parameters
     ----------
     vendor: str
-        ``bloomberg`` or ``refinitiv``.
+        ``bloomberg``, ``refinitiv`` or ``datastream``.
     path: str
         Where the workbook is written.
     codes: pandas.DataFrame, optional
@@ -180,7 +232,14 @@ def build_internal_workbook(vendor, path, codes=None):
     if vendor not in INTERNAL_WORKBOOKS:
         raise ValueError(f"vendor must be one of {sorted(INTERNAL_WORKBOOKS)}, not {vendor!r}")
     codes = load_internal_codes() if codes is None else codes
-    code_column = "bloomberg" if vendor == "bloomberg" else "refinitiv"
+    if vendor == "datastream":
+        # The Datastream code is derived where the list names none, so the
+        # columns the workbook asks for and lists are filled in here.
+        codes = codes.assign(
+            datastream=[_datastream_code(r) for r in codes.itertuples(index=False)],
+            datastream_field=[_value(r, "datastream_field") for r in codes.itertuples(index=False)],
+            datastream_status=[_datastream_status(r) for r in codes.itertuples(index=False)])
+    code_column = vendor
     wanted = codes[(codes["use"] == "yes") & (codes[code_column] != "")]
 
     plain = Font(name="Arial", size=10)
@@ -214,6 +273,29 @@ def build_internal_workbook(vendor, path, codes=None):
                 sheet[target] = (f'=_xll.BDH({letter}$4,{letter}$6,$B1,$B2,'
                                  f'"Dir=V","CDR=5D","Days=A","Dts={dates}")')
             sheet.freeze_panes = "B7"
+        elif vendor == "datastream":
+            # The dates are text in Datastream's own form (2025-01-01, or -2Y);
+            # ""& passes an empty cell as an empty text, which Datastream
+            # reads as the latest date and, for the datatype, as the series'
+            # default, where an empty cell would be passed as zero.
+            sheet["A1"], sheet["B1"] = _DATASTREAM_MARK, f"{first_date:%Y-%m-%d}"
+            sheet["A2"], sheet["B2"] = "End", None
+            for cell in ("B1", "B2"):
+                sheet[cell].fill = to_fill
+                sheet[cell].number_format = "@"
+            sheet["B2"].comment = Comment("Leave empty for the latest date.", "fincommons")
+            sheet["A3"] = ("Datastream code and datatype in rows 4-5; each series fills its own "
+                           "date and value columns from row 6.")
+            for i, (code, field) in enumerate(zip(rows["datastream"], rows["datastream_field"])):
+                column = 1 + 3 * i
+                letter = sheet.cell(row=4, column=column).column_letter
+                sheet.cell(row=4, column=column, value=code)
+                sheet.cell(row=5, column=column, value=field or None)
+                sheet.cell(row=5, column=column).fill = to_fill
+                sheet.cell(row=6, column=column,
+                           value=(f'=DSGRID({letter}$4,""&{letter}$5,""&$B$1,""&$B$2,"D",'
+                                  f'"{_DATASTREAM_OPTIONS}","")'))
+            sheet.freeze_panes = "A7"
         else:
             sheet["A1"] = _REFINITIV_MARK
             sheet["B1"] = f"START:{first_date:%d-%b-%Y} INTERVAL:P1D SOURCE:RFV"
@@ -242,15 +324,16 @@ def build_internal_workbook(vendor, path, codes=None):
                              bold if cell.row in (4, 6) or cell.column == 1 else plain)
 
     listing = workbook.create_sheet(_CODES_SHEET)
+    add_in = {"bloomberg": "Bloomberg Excel add-in", "refinitiv": "LSEG Workspace add-in",
+              "datastream": "Datastream for Office add-in"}[vendor]
     listing.append([
-        "Refresh every sheet with the "
-        + ("Bloomberg Excel add-in" if vendor == "bloomberg" else "LSEG Workspace add-in")
-        + ", save, and read the workbook with fincommons.marketpricedata.write_internal_file. "
+        f"Refresh every sheet with the {add_in}"
+        ", save, and read the workbook with fincommons.marketpricedata.write_internal_file. "
         "Yellow cells are inputs. Codes whose status is not confirmed should be checked "
         "in the terminal before the series are relied on."])
     status_column = f"{code_column}_status"
     columns = ["sheet", "instr_id", "description", "unit", code_column]
-    columns += ["refinitiv_field"] if vendor == "refinitiv" else []
+    columns += {"refinitiv": ["refinitiv_field"], "datastream": ["datastream_field"]}.get(vendor, [])
     columns += ["last_date", status_column]
     listing.append([])
     listing.append(columns)
@@ -282,7 +365,9 @@ def _codes_by_vendor_code(codes):
 
     A Bloomberg series is a ticker and a field, since one ticker carries
     several series -- the level of an index, its dividend yield, its implied
-    volatility -- so its key is the pair. A RIC names one series.
+    volatility -- so its key is the pair. A RIC names one series. A Datastream
+    code is a pair too, with its datatype, and is kept apart from the RICs, as
+    a RIC asked of Datastream comes back under its own datatype.
     """
     lookup = {}
     fields = codes["bloomberg_field"] if "bloomberg_field" in codes else [""] * len(codes)
@@ -291,6 +376,9 @@ def _codes_by_vendor_code(codes):
             lookup[_bloomberg_key(row.bloomberg, field)] = row
         if row.refinitiv:
             lookup[row.refinitiv] = row
+        code = _datastream_code(row)
+        if code:
+            lookup[_datastream_key(code, _value(row, "datastream_field"))] = row
     return lookup
 
 
@@ -313,6 +401,23 @@ def _read_bloomberg_sheet(raw, lookup):
     return {key: wide[i] for i, key in enumerate(keys)}
 
 
+def _read_block(raw, column):
+    """The series a formula in row 6 wrote: its dates in ``column``, its values
+    in the next. A header cell, or an error or a gap the vendor wrote in place
+    of a value, is no date or no number and is left out. None where the sheet
+    has no column for the values."""
+    block = raw.iloc[5:, column:column + 2]
+    if block.shape[1] < 2:
+        return None
+    with warnings.catch_warnings():   # the header cells are not dates
+        warnings.simplefilter("ignore", UserWarning)
+        dates = pd.to_datetime(block.iloc[:, 0], errors="coerce")
+    values = pd.to_numeric(block.iloc[:, 1], errors="coerce")
+    s = pd.Series(values.values, index=dates.values).dropna()
+    s = s[s.index.notna()]
+    return s[~s.index.duplicated(keep="last")].sort_index()
+
+
 def _read_refinitiv_sheet(raw, lookup):
     """A sheet of RIC blocks: the RIC in row 4, date and value columns below."""
     series = {}
@@ -323,25 +428,37 @@ def _read_refinitiv_sheet(raw, lookup):
         ric = ric.strip()
         if ric not in lookup:
             raise ValueError(f"a RIC the code list does not know: {ric}")
-        block = raw.iloc[5:, column:column + 2]
-        if block.shape[1] < 2:
+        block = _read_block(raw, column)
+        if block is not None:
+            series[ric] = block
+    return series
+
+
+def _read_datastream_sheet(raw, lookup):
+    """A sheet of DSGRID blocks: the code in row 4, the datatype in row 5,
+    date and value columns from row 6, as the Refinitiv sheets have them."""
+    series = {}
+    for column in range(raw.shape[1]):
+        code = raw.iloc[3, column] if raw.shape[0] > 3 else None
+        if not isinstance(code, str) or not code.strip():
             continue
-        with warnings.catch_warnings():   # the header cells are not dates
-            warnings.simplefilter("ignore", UserWarning)
-            dates = pd.to_datetime(block.iloc[:, 0], errors="coerce")
-        values = pd.to_numeric(block.iloc[:, 1], errors="coerce")
-        s = pd.Series(values.values, index=dates.values).dropna()
-        s = s[s.index.notna()]
-        series[ric] = s[~s.index.duplicated(keep="last")].sort_index()
+        field = raw.iloc[4, column] if raw.shape[0] > 4 else None
+        key = _datastream_key(code.strip(), field.strip() if isinstance(field, str) else "")
+        if key not in lookup:
+            raise ValueError(f"a Datastream code and datatype the code list does not know: "
+                             f"{key[1]} {key[2] or '(default)'}")
+        block = _read_block(raw, column)
+        if block is not None:
+            series[key] = block
     return series
 
 
 def read_internal_workbook(path, codes=None):
     """Read a refreshed vendor workbook into the columns of the internal file.
 
-    Every sheet whose cell A1 marks it as a Bloomberg or a Refinitiv sheet is
-    read; the sheet ``Codes`` and any other sheet are left alone, so a
-    workbook may carry notes of its own.
+    Every sheet whose cell A1 marks it as a Bloomberg, a Refinitiv or a
+    Datastream sheet is read; the sheet ``Codes`` and any other sheet are left
+    alone, so a workbook may carry notes of its own.
 
     Parameters
     ----------
@@ -368,6 +485,8 @@ def read_internal_workbook(path, codes=None):
             series = _read_bloomberg_sheet(raw, lookup)
         elif mark == _REFINITIV_MARK:
             series = _read_refinitiv_sheet(raw, lookup)
+        elif mark == _DATASTREAM_MARK:
+            series = _read_datastream_sheet(raw, lookup)
         else:
             continue
         for code, values in series.items():
@@ -396,7 +515,7 @@ def write_internal_file(workbooks, config_path=None, path=None):
     Parameters
     ----------
     workbooks: list of str
-        The workbooks, Bloomberg and Refinitiv alike, in the order of
+        The workbooks, of any vendor, in the order of
         preference: where two deliver the same identifier on the same date,
         the value of the one named first is kept and the others are dropped,
         so a later workbook only fills the identifiers and dates the earlier
@@ -434,8 +553,15 @@ def write_internal_file(workbooks, config_path=None, path=None):
 
 #: The order the vendors' workbooks are read in, the first preferred where two
 #: deliver the same identifier on the same date: Bloomberg before Refinitiv,
-#: the order the README recommends for write_internal_file.
-VENDOR_PREFERENCE = ("bloomberg", "refinitiv")
+#: the order the README recommends for write_internal_file, and Datastream
+#: last, whose requests are by RIC and unconfirmed where the code list names
+#: no Datastream code, and which repeats the last value on a day without a
+#: fixing where the other two leave the day out.
+VENDOR_PREFERENCE = ("bloomberg", "refinitiv", "datastream")
+
+#: The vendor each mark in cell A1 stands for.
+_VENDOR_OF_MARK = {_BLOOMBERG_MARK: "bloomberg", _REFINITIV_MARK: "refinitiv",
+                   _DATASTREAM_MARK: "datastream"}
 
 
 def workbook_vendor(path):
@@ -454,10 +580,8 @@ def workbook_vendor(path):
             if sheet.title == _CODES_SHEET:
                 continue
             first = next(sheet.iter_rows(min_row=1, max_row=1, max_col=1, values_only=True), (None,))
-            if first and first[0] == _BLOOMBERG_MARK:
-                return "bloomberg"
-            if first and first[0] == _REFINITIV_MARK:
-                return "refinitiv"
+            if first and first[0] in _VENDOR_OF_MARK:
+                return _VENDOR_OF_MARK[first[0]]
     finally:
         book.close()
     return None
@@ -471,7 +595,8 @@ def landing_workbooks(config_path):
     group of series, say -- can be placed side by side. Bloomberg workbooks
     come before Refinitiv ones (:data:`VENDOR_PREFERENCE`), and within a
     vendor the most recently saved first, so that a fresher refresh wins where
-    two workbooks deliver the same identifier on the same date. A file that
+    two workbooks deliver the same identifier on the same date; Datastream
+    workbooks come last. A file that
     Excel keeps open (``~$...``) is passed over, and a workbook no sheet of
     which the package built is named in a warning and left out.
 
@@ -492,7 +617,7 @@ def landing_workbooks(config_path):
         vendor = workbook_vendor(path)
         if vendor is None:
             logger.warning(
-                "A workbook in the landing zone has no Bloomberg or Refinitiv sheet and is left out",
+                "A workbook in the landing zone has no Bloomberg, Refinitiv or Datastream sheet and is left out",
                 extra=context(module="marketpricedata", layer="landing", source="INTERNAL", file=name))
             continue
         found.append((VENDOR_PREFERENCE.index(vendor), -os.path.getmtime(path), name, path))

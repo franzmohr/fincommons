@@ -105,7 +105,8 @@ def test_every_series_the_vendor_sheets_ask_for_is_described():
 def test_a_vendor_series_names_its_codes_and_whether_they_are_confirmed():
     # Confirmed in December 2026: both terminals deliver the same settlements.
     described = mp.describe_instrument("FUT-FGBL")
-    assert described.source_id == "Bloomberg RX1 Comdty PX_SETTLE; Refinitiv FGBLc1 CLOSE"
+    assert described.source_id == ("Bloomberg RX1 Comdty PX_SETTLE; Refinitiv FGBLc1 CLOSE; "
+                                  "Datastream <FGBLc1> (default datatype)")
     assert not any("unconfirmed" in note for note in described.notes)
     # A code no terminal has delivered yet carries the warning.
     assert any("unconfirmed" in note for note in mp.describe_instrument("ON-SORA").notes)

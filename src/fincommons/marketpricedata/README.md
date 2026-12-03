@@ -7,7 +7,7 @@ Market data used in analysis has to come from somewhere that is dated, traceable
 **At a glance**
 
 * **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Danmarks Nationalbank, the Hong Kong Monetary Authority, Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how gold and silver arrive -- as spot prices from a data vendor, now that the LBMA (London Bullion Market Association) licenses its benchmarks.
-* **Vendor data (Bloomberg, Refinitiv):** the package ships a workbook for each terminal that asks for every series the public sources lack: the OIS pillars of the zero curves, interbank rates, spot gold and silver, index levels and dividend yields, bond futures and implied volatilities. Refresh a workbook in the terminal and save it, under any name, into the module's **landing zone** (the optional `landing` entry of `paths.yaml`): `update_marketpricedata` reads every workbook there into the proprietary file `bronze/internal/marketpricedata_internal.csv` and merges it. Without a landing zone, `write_internal_file` writes that file as a step of its own. See [Filling the file from Bloomberg or Refinitiv](#filling-the-file-from-bloomberg-or-refinitiv) and, for a scheduled job, [Keeping the file up to date](#keeping-the-file-up-to-date).
+* **Vendor data (Bloomberg, Refinitiv, Datastream):** the package ships a workbook for each terminal that asks for every series the public sources lack: the OIS pillars of the zero curves, interbank rates, spot gold and silver, index levels and dividend yields, bond futures and implied volatilities. Refresh a workbook in the terminal and save it, under any name, into the module's **landing zone** (the optional `landing` entry of `paths.yaml`): `update_marketpricedata` reads every workbook there into the proprietary file `bronze/internal/marketpricedata_internal.csv` and merges it. Without a landing zone, `write_internal_file` writes that file as a step of its own. See [Filling the file from Bloomberg or Refinitiv](#filling-the-file-from-bloomberg-or-refinitiv) and, for a scheduled job, [Keeping the file up to date](#keeping-the-file-up-to-date).
 * **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat. Run the vendor import first where a workbook was refreshed.
 * **Tables written:** the combined Silver table `marketpricedata` (columns `ref_date`, `instr_id`, `value`; one row per instrument and reference date) and `dse_corporate_actions` (one row per corporate action of a Dhaka share). The Silver layer holds the cleaned tables that analyses read; the Bronze layer holds each publisher's downloads, unchanged.
 * **Needs:** network access (no credentials), Spark with **Delta** (the `local` extra off-cluster), and the `yfinance` package for the Yahoo Finance sources (the `marketprice` extra).
@@ -54,7 +54,7 @@ Market data used in analysis has to come from somewhere that is dated, traceable
 
    mp.create_directory_tree(config_path)   # optional: update_marketpricedata does it too
 
-   # Where you hold a Bloomberg or Refinitiv terminal: save the refreshed
+   # Where you hold a Bloomberg, Refinitiv or Datastream licence: save the refreshed
    # workbooks, under any name, into the landing zone paths.yaml names for
    # marketpricedata; update_marketpricedata reads them into the proprietary
    # file first.
@@ -795,25 +795,26 @@ if that file exists, and expects a comma-separated file with a header row and th
 
 Nothing sets the proprietary quotes apart from the public ones once they are in the table, and a delivery is merged like any other source: where the file carries an instrument and a reference date that a public source has already delivered, the proprietary quote replaces it, as long as the file is picked up after that source. `update_silver_layer` runs it last for that reason.
 
-#### Filling the file from Bloomberg or Refinitiv
+#### Filling the file from Bloomberg, Refinitiv or Datastream
 
-**The package ships an Excel workbook for each of the two terminals that asks for every series the internal file is meant to carry, and reads the refreshed workbook back into the file.** The series are the term and interbank rates (EURIBOR, PRIBOR, BUBOR, WIBOR, the discontinued USD LIBOR and MosPrime, compounded SARON and SOFR), the OIS quotes the [zero curves](#zero-curves-and-discount-factors) take their pillars from (`OIS-<index>-<tenor>`), spot gold and silver (`CO-GOLD`, `CO-SILVER`), which stand in for the LBMA Gold and Silver Prices the LBMA no longer serves without a licence, the overnight rates of currencies whose central banks offer no download (`curves.INTERNAL_OVERNIGHT_INSTRUMENT`), and further series no public source collected here delivers: the dividend yields of indices, the levels of indices Yahoo does not quote (the STOXX sector and ESG indices, MSCI World), the settlement prices of the front bond futures, and implied volatilities.
+**The package ships an Excel workbook for each of three terminals that asks for every series the internal file is meant to carry, and reads the refreshed workbook back into the file.** The series are the term and interbank rates (EURIBOR, PRIBOR, BUBOR, WIBOR, the discontinued USD LIBOR and MosPrime, compounded SARON and SOFR), the OIS quotes the [zero curves](#zero-curves-and-discount-factors) take their pillars from (`OIS-<index>-<tenor>`), spot gold and silver (`CO-GOLD`, `CO-SILVER`), which stand in for the LBMA Gold and Silver Prices the LBMA no longer serves without a licence, the overnight rates of currencies whose central banks offer no download (`curves.INTERNAL_OVERNIGHT_INSTRUMENT`), and further series no public source collected here delivers: the dividend yields of indices, the levels of indices Yahoo does not quote (the STOXX sector and ESG indices, MSCI World), the settlement prices of the front bond futures, and implied volatilities.
 
 ```python
-mp.copy_internal_workbooks("~/Downloads")   # marketpricedata_internal_bloomberg.xlsx, ..._refinitiv.xlsx
+mp.copy_internal_workbooks("~/Downloads")   # ..._bloomberg.xlsx, ..._refinitiv.xlsx, ..._datastream.xlsx
 
 # refresh one of them in the terminal, save it, then
 mp.write_internal_file(["~/Downloads/marketpricedata_internal_bloomberg.xlsx"], config_path=config_path)
 mp.update_silver_internal(spark, config_path)
 ```
 
-* **Both workbooks are built from one code list, `marketpricedata_internal_codes.csv`**, which pairs each identifier with its Bloomberg ticker and its Refinitiv RIC. Reading goes through the same list, so a code it does not know is refused rather than guessed at; a series is added by adding a row and rebuilding the workbooks with `build_internal_workbook`.
+* **The workbooks are built from one code list, `marketpricedata_internal_codes.csv`**, which pairs each identifier with its Bloomberg ticker, its Refinitiv RIC and its Datastream code. Reading goes through the same list, so a code it does not know is refused rather than guessed at; a series is added by adding a row and rebuilding the workbooks with `build_internal_workbook`.
 * **Not every code could be checked against the vendor's reference.** The columns `bloomberg_status` and `refinitiv_status` say how sure each one is, and the sheet `Codes` of each workbook repeats them. Only compounded SARON has no Refinitiv RIC yet: SIX names only the RIC of overnight SARON. Many RICs follow the pattern of a documented sibling rather than a source of their own -- the OIS of SONIA, SARON, TONA and CORRA by EIOPA's `<CCY><tenor>OIS=` rule, the CZK and HUF swaps by EIOPA's tenor rule -- and the PLN swaps (`PLNAB6W<tenor>=`) only by analogy, so the status column says which to check in Workspace first. A wrong code returns an error in the terminal and is skipped when the workbook is read.
+* **Datastream is asked by RIC where the code list names no Datastream code.** The column `datastream` is empty for now, so each series is requested as its RIC in angle brackets (`<EURIBOR3MD=>`), which Datastream looks up, under the series' default datatype, and marked unconfirmed; a series without a RIC is not asked of Datastream. Datastream's own mnemonic and datatype, entered in `datastream` and `datastream_field` with a `datastream_status`, replace the RIC once checked. The Datastream sheets use `DSGRID` with the start date as text in cell B1 (`2025-01-01`, or a relative date such as `-2Y`) and an optional end date in B2, a date and a value column per series as in the Refinitiv sheets. Datastream repeats the last value on a day without a fixing, where Bloomberg and Refinitiv leave the day out, which is one reason its workbooks are read last.
 * **Each workbook has one sheet per group**, `rates`, `ois`, `irs` (the swap rates of the interbank curves of PLN, CZK and HUF, and of the EURIBOR projection curve), `metals`, `equity` (index levels and dividend yields), `futures` (bond futures settlement prices) and `volatility` (implied volatilities). Every sheet asks for the series from 1 January 2025 (`FIRST_DATE`), since a terminal counts the download against a quota and the analyses read the last two years; for a longer one, change the date in cell B1 of a sheet before refreshing it.
 * **A Bloomberg series is a ticker and a field.** One ticker carries several series -- `SX5E Index` is the EURO STOXX 50 under `PX_LAST`, its dividend yield under `EQY_DVD_YLD_12M` and its implied volatility under `30DAY_IMPVOL_100.0%MNY_DF` -- so the column `bloomberg_field` names the field where it is not `PX_LAST`, and a workbook is read by ticker and field together; a field the code list does not name for a ticker is refused like an unknown ticker. Every identifier of the list is described by `describe_instrument`, with its codes and whether they are confirmed.
 * **An index level is asked for only where Yahoo has none.** The internal file is merged last, so a vendor copy of a series Yahoo delivers would replace it; the levels in `equity` are those of indices with no Yahoo history. The Bloomberg sheets use `BDH`, one date column for every series; the Refinitiv sheets use `RDP.HistoricalPricing`, a date and a value column per RIC, with the request's parameters in cell B1 rather than a date cell, since a date written into the request would depend on the language of Excel.
 * **Three things are corrected when a workbook is read**, because a terminal reports a series differently from its publisher: a discontinued benchmark is cut at its last fixing (`last_date`), a last Bloomberg row that repeats the day before in every column is dropped as a snapshot taken before the fixings were in, and €STR and SOFR are left out, since their publishers deliver them and the internal file, merged last, would replace their figures with a copy.
-* `write_internal_file` takes several workbooks, Bloomberg and Refinitiv alike, in the order of preference: where two deliver the same identifier on the same date, the value of the one named first is kept, so a later workbook only fills what the earlier ones lack, and the log says how many pairs were dropped. It writes the whole file, so pass every workbook that should be in it.
+* `write_internal_file` takes several workbooks, of any of the three vendors, in the order of preference: where two deliver the same identifier on the same date, the value of the one named first is kept, so a later workbook only fills what the earlier ones lack, and the log says how many pairs were dropped. It writes the whole file, so pass every workbook that should be in it.
 
 #### Keeping the file up to date
 
@@ -827,7 +828,7 @@ marketpricedata:
 ```
 
 1. **Refresh a workbook in the terminal and save it into the landing zone**, under any name, and as many workbooks as you like -- one per vendor, one per sheet or group of series, an extra one for a few tickers. A workbook is recognised by its sheets (cell A1 of a sheet the package built), not by its name, and stays where it is.
-2. **`update_marketpricedata` writes the file from all of them first**, then merges it with the other sources (`update_internal_file_from_landing`, which can also be called on its own). Bloomberg workbooks are read before Refinitiv ones, so Bloomberg wins where both deliver the same identifier on the same date and Refinitiv fills what Bloomberg lacks; within a vendor the most recently saved workbook wins. Excel's lock files (`~$...`) are passed over, and an `.xlsx` no sheet of which the package built is named in a warning and left out.
+2. **`update_marketpricedata` writes the file from all of them first**, then merges it with the other sources (`update_internal_file_from_landing`, which can also be called on its own). Bloomberg workbooks are read before Refinitiv ones and Datastream ones last, so Bloomberg wins where several deliver the same identifier on the same date and the others fill what it lacks; within a vendor the most recently saved workbook wins. Excel's lock files (`~$...`) are passed over, and an `.xlsx` no sheet of which the package built is named in a warning and left out.
 3. **Without a `landing` entry, or with an empty landing zone, nothing changes:** the file in the Bronze layer is merged as it is, so one placed by hand or written by a step of its own (`write_internal_file`) still works.
 
 A workbook that cannot be read -- a code the code list does not know, say -- is set aside like a source that fails: the run reports `landing/INTERNAL` among `failed_sources`, the file stays as it was, and the other sources still run.
@@ -1012,11 +1013,11 @@ All are called as `mp.<function>` after `from fincommons import marketpricedata 
 
 | Function | What it does |
 | --- | --- |
-| `copy_internal_workbooks(directory)` | copies the empty Bloomberg and Refinitiv workbooks to be refreshed |
+| `copy_internal_workbooks(directory)` | copies the empty Bloomberg, Refinitiv and Datastream workbooks to be refreshed |
 | `write_internal_file(workbooks, config_path)` | reads refreshed workbooks into `bronze/internal/marketpricedata_internal.csv` (or `path=`) |
 | `read_internal_workbook(path)` | the same for one workbook, as a pandas frame |
 | `load_internal_codes()` | the code list the workbooks are built and read with |
-| `build_internal_workbook(vendor, path)` | builds a workbook from the code list (`bloomberg` or `refinitiv`) |
+| `build_internal_workbook(vendor, path)` | builds a workbook from the code list (`bloomberg`, `refinitiv` or `datastream`) |
 
 **Curves** (`from fincommons.marketpricedata import curves`)
 
@@ -1086,8 +1087,8 @@ In `src/fincommons/data/`:
 | `fx_yahoo.csv` | the exchange rates the ECB does not fix, to Yahoo ticker (`INSTRID`, `yahoo`, `first_date`) |
 | `volatility_yahoo.csv`, `index_yahoo.csv` | `VOL-` and `IX-` identifiers to Yahoo ticker (`INSTRID`, `yahoo`) |
 | `marketpricedata_ecb_estr.json`, `marketpricedata_ecb_fm.json` | the schemas the ECB flows are parsed with |
-| `marketpricedata_internal_codes.csv` | each identifier of the proprietary file with its Bloomberg ticker and Refinitiv RIC, and how sure each code is |
-| `marketpricedata_internal_bloomberg.xlsx`, `marketpricedata_internal_refinitiv.xlsx` | the workbooks built from that list, to be refreshed in the terminal |
+| `marketpricedata_internal_codes.csv` | each identifier of the proprietary file with its Bloomberg ticker, Refinitiv RIC and Datastream code, and how sure each code is |
+| `marketpricedata_internal_bloomberg.xlsx`, `..._refinitiv.xlsx`, `..._datastream.xlsx` | the workbooks built from that list, to be refreshed in the terminal |
 
 ### Adding or renewing an ECB schema
 
