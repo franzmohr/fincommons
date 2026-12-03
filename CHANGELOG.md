@@ -4,7 +4,7 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
-## Unreleased
+## 0.9.4
 
 ### Changed
 
