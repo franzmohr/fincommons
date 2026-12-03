@@ -224,8 +224,38 @@ as a URI is refused, for the reason set out under Databricks below.
 
 The Databricks Runtime already provides Spark, NumPy and PyArrow, so PySpark
 is **not** a runtime dependency of this package -- installing it from PyPI on
-a cluster would shadow the runtime's own Spark installation. Build the wheel
-with `python -m build` (or `hatch build`) and install it alone:
+a cluster would shadow the runtime's own Spark installation.
+
+**Install from GitHub in two steps**, at the top of a notebook:
+
+```
+%pip install "fincommons @ git+https://github.com/franzmohr/fincommons@main"
+%pip install --force-reinstall --no-deps "fincommons @ git+https://github.com/franzmohr/fincommons@main"
+%restart_python
+```
+
+- The first line installs fincommons with only the dependencies the runtime
+  lacks (polars, pypdf, openpyxl). pandas, NumPy, PyArrow and SciPy already
+  meet its lower bounds and stay as the runtime ships them.
+- The second line reinstalls fincommons alone from the latest commit. `main`
+  moves without its version changing, and pip keeps an installed copy whose
+  version satisfies the request, so without it a newer commit is not fetched.
+  Replace `main` with a tag (`@v0.9.5`) to pin a release, and leave the
+  second line out.
+- **Never use `--force-reinstall` without `--no-deps`.** It reinstalls every
+  dependency at its newest version into the notebook's environment, which
+  then uses those instead of the runtime's: pandas 3 under a runtime built
+  for pandas 2, a NumPy and PyArrow the runtime's Spark was not built
+  against, a `python-dateutil` that `botocore` refuses. If that has
+  happened, reset the notebook's environment (on serverless from the
+  Environment panel, or by detaching and reattaching the notebook);
+  `%restart_python` alone keeps the packages.
+- Spell the address as above, without `.git`. finsupverse depends on
+  fincommons under this address, and pip treats two spellings of the same
+  repository as two conflicting requirements.
+
+A wheel works too: build it with `python -m build` (or `hatch build`) and
+install it alone:
 
 ```
 %pip install /Volumes/<catalog>/<schema>/<volume>/fincommons-<version>-py3-none-any.whl
