@@ -100,9 +100,16 @@ def get_downloadable_files(date_from, date_to):
         )
     if len(docs) == 0:
         return pl.DataFrame(schema={name: pl.String for name in COLUMNS})
-    docs = pl.DataFrame(docs)
-    if "checksum" not in docs.columns:
-        docs = docs.with_columns(pl.lit(None, dtype=pl.String).alias("checksum"))
+    # Only the columns used are taken from each entry, a missing one as empty.
+    # The register's entries do not all carry the same keys: ESMA added the
+    # checksum part way through the history, so a list reaching back past that
+    # holds entries with and without it, and a frame built from the entries
+    # as they are takes its columns from the first hundred and fails on the
+    # first entry with a key they lacked.
+    docs = pl.DataFrame(
+        [{name: None if entry.get(name) is None else str(entry[name]) for name in COLUMNS}
+         for entry in docs],
+        schema={name: pl.String for name in COLUMNS})
     docs = docs \
         .unique(subset=["file_name"], keep="first", maintain_order=True) \
         .with_columns(pl.col("publication_date").str.to_datetime("%Y-%m-%dT%H:%M:%SZ")) \

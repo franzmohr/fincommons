@@ -4,6 +4,14 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.9.6
+
+### Fixed
+
+- `firds.update_landing_import` failed on a start date before ESMA added the
+  checksum to the register (`extra key in dict ...: "checksum"`). The list
+  of files is read column by column; the older files have no checksum.
+
 ## 0.9.5
 
 ### Added
