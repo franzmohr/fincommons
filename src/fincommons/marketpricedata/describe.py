@@ -456,13 +456,21 @@ def describe_instrument(identifier, config_path=None):
 
     internal = _internal_row(ident)
     if internal is not None:
+        from .internal_workbooks import _datastream_code
+
+        datastream = _datastream_code(internal)
         vendors = [f"Bloomberg {internal['bloomberg']} {internal['bloomberg_field'] or 'PX_LAST'}"
                    if internal["bloomberg"] else None,
                    f"Refinitiv {internal['refinitiv']} {internal['refinitiv_field']}"
-                   if internal["refinitiv"] else None]
+                   if internal["refinitiv"] else None,
+                   f"Datastream {datastream} {internal.get('datastream_field') or '(default datatype)'}"
+                   if datastream else None]
         notes = ["No open source publishes it in a form a pipeline can download; the vendor "
                  "workbooks ask for it (see build_internal_workbook)."]
-        if "unconfirmed" in (internal["bloomberg_status"] + internal["refinitiv_status"]):
+        # A Datastream request by RIC is unconfirmed throughout and is not
+        # repeated here for every series; a Datastream code of the list's own is.
+        if "unconfirmed" in (internal["bloomberg_status"] + internal["refinitiv_status"]
+                             + (internal.get("datastream_status", "") if internal.get("datastream") else "")):
             notes.append("A vendor code is unconfirmed: check it in the terminal before relying on the series.")
         return InstrumentDescription(
             ident, internal["description"], _INTERNAL_KINDS.get(internal["sheet"], internal["sheet"]),

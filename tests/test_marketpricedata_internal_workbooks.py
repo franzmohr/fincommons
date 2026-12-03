@@ -150,7 +150,7 @@ def test_the_metals_keep_the_identifiers_of_the_lbma_source(codes):
 
 # The shipped workbooks
 
-@pytest.mark.parametrize("vendor", ["bloomberg", "refinitiv"])
+@pytest.mark.parametrize("vendor", ["bloomberg", "refinitiv", "datastream"])
 def test_the_shipped_workbook_is_the_one_the_code_list_builds(tmp_path, codes, vendor):
     """A row added to the code list without rebuilding the workbook would be
     a series the workbook never asks for."""
@@ -158,6 +158,11 @@ def test_the_shipped_workbook_is_the_one_the_code_list_builds(tmp_path, codes, v
     mp.build_internal_workbook(vendor, built)
     assert requested(shipped(vendor), vendor) == requested(openpyxl.load_workbook(built), vendor)
 
+    if vendor == "datastream":
+        # Datastream is asked by RIC where the list names no code of its own.
+        codes = codes.assign(datastream=[
+            own or (f"<{ric}>" if ric else "")
+            for own, ric in zip(codes["datastream"], codes["refinitiv"])])
     code_column = vendor
     expected = codes[(codes["use"] == "yes") & (codes[code_column] != "")]
     for sheet, asked in requested(shipped(vendor), vendor).items():
@@ -413,3 +418,98 @@ def test_an_empty_landing_zone_keeps_a_file_placed_by_hand(lake_with_landing):
 
     assert mp.update_internal_file_from_landing(config) is None
     assert "IBOR-EUR3M" in internal.read_text(encoding="utf-8")
+
+
+# The Datastream workbook
+# --------------------------------------------------------------------------
+
+
+def test_a_datastream_sheet_asks_for_each_series_with_a_dsgrid_formula():
+    sheet = shipped("datastream")["metals"]
+    assert sheet["A1"].value == "Datastream"
+    assert sheet["B1"].value == f"{mp.internal_workbooks.FIRST_DATE:%Y-%m-%d}"
+    # Asked by its RIC, which Datastream looks up, under the default datatype.
+    assert sheet["A4"].value == "<XAU=>" and sheet["A5"].value is None
+    assert sheet["A6"].value.startswith('=DSGRID(A$4,""&A$5,""&$B$1,""&$B$2,"D",')
+    assert "RowHeader=true;ColHeader=true" in sheet["A6"].value
+    assert sheet["D6"].value.startswith('=DSGRID(D$4,""&D$5,')
+
+
+def refreshed_datastream(path, blocks, codes=None):
+    """A Datastream sheet as DSGRID fills it: per series a header row and then
+    dates and values, an error text where Datastream has no value."""
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "metals"
+    sheet["A1"], sheet["B1"] = "Datastream", "2026-11-01"
+    for i, (code, field, rows) in enumerate(blocks):
+        column = 1 + 3 * i
+        sheet.cell(row=4, column=column, value=code)
+        sheet.cell(row=5, column=column, value=field)
+        sheet.cell(row=6, column=column, value="Code")
+        sheet.cell(row=6, column=column + 1, value=code)
+        for r, (day, value) in enumerate(rows, start=7):
+            sheet.cell(row=r, column=column, value=dt.datetime(2026, 11, day))
+            sheet.cell(row=r, column=column + 1, value=value)
+    workbook.save(path)
+    return path
+
+
+def test_a_datastream_sheet_is_read_with_its_own_dates_per_code(tmp_path):
+    path = refreshed_datastream(tmp_path / "datastream.xlsx", [
+        ("<XAU=>", None, [(24, 2674.0), (25, "$$ER: 0904,NO DATA AVAILABLE"), (26, 2676.0)]),
+        ("<XAG=>", None, [(24, 31.24)]),
+    ])
+
+    out = mp.read_internal_workbook(path)
+
+    assert out.to_dict("records") == [
+        {"ref_date": "2026-11-24", "instr_id": "CO-GOLD", "value": 2674.0},
+        {"ref_date": "2026-11-26", "instr_id": "CO-GOLD", "value": 2676.0},
+        {"ref_date": "2026-11-24", "instr_id": "CO-SILVER", "value": 31.24},
+    ]
+    assert mp.workbook_vendor(path) == "datastream"
+
+
+def test_a_datastream_code_of_the_lists_own_replaces_the_ric(tmp_path, codes):
+    own = codes.copy()
+    gold = own["instr_id"] == "CO-GOLD"
+    own.loc[gold, ["datastream", "datastream_field", "datastream_status"]] = \
+        ["GOLDBLN", "P", "confirmed"]
+
+    built = tmp_path / "built.xlsx"
+    mp.build_internal_workbook("datastream", built, codes=own)
+    metals = openpyxl.load_workbook(built)["metals"]
+    asked = [(c.value, metals.cell(row=5, column=c.column).value) for c in metals[4] if c.value]
+    assert ("GOLDBLN", "P") in asked and ("<XAU=>", None) not in asked
+
+    path = refreshed_datastream(tmp_path / "refreshed.xlsx", [("GOLDBLN", "P", [(24, 2674.0)])])
+    assert mp.read_internal_workbook(path, codes=own)["instr_id"].tolist() == ["CO-GOLD"]
+
+
+def test_a_datastream_datatype_the_list_does_not_name_is_refused(tmp_path):
+    path = refreshed_datastream(tmp_path / "datastream.xlsx", [("<XAU=>", "MV", [(24, 1.0)])])
+
+    with pytest.raises(ValueError, match="<XAU=> MV"):
+        mp.read_internal_workbook(path)
+
+
+def test_a_datastream_workbook_in_the_landing_zone_is_read_after_the_others(lake_with_landing):
+    """Bloomberg's value is kept where Datastream delivers the same series on
+    the same day, and Datastream fills the days the others lack."""
+    config, landing = lake_with_landing
+    (landing / "b").mkdir()
+    bloomberg = refreshed_bloomberg(landing / "b", {"EUR003M Index": [2.0]}, [dt.datetime(2026, 11, 24)])
+    bloomberg.rename(landing / "b rates.xlsx")
+    refreshed_datastream(landing / "a datastream.xlsx", [
+        ("<EURIBOR3MD=>", None, [(24, 9.9), (25, 2.1)]),
+    ])
+
+    names = [pathlib.Path(w).name for w in mp.landing_workbooks(config)]
+    written = mp.update_internal_file_from_landing(config)
+
+    assert names == ["b rates.xlsx", "a datastream.xlsx"]
+    assert written.to_dict("records") == [
+        {"ref_date": "2026-11-24", "instr_id": "IBOR-EUR3M", "value": 2.0},
+        {"ref_date": "2026-11-25", "instr_id": "IBOR-EUR3M", "value": 2.1},
+    ]
