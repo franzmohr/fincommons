@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fincommons"
-version = "0.9.3"
+version = "0.9.4"
 description = "Shared infrastructure for basic financial data work: data lakes from public financial data on Spark and Delta Lake."
 readme = "README.md"
 # The JSON schemas of the data contract standards in src/fincommons/data are
@@ -61,6 +61,9 @@ dependencies = [
     "pypdf>=6.18.1",
     "pyyaml>=6",
     "requests>=2.25",
+    # the joint reverse stress test of fincommons.marketpricedata.reverse_stress
+    # searches the most plausible scenario with scipy's SLSQP
+    "scipy>=1.10",
 ]
 
 [project.urls]
@@ -79,15 +82,11 @@ local = ["pyspark>=4.0", "delta-spark>=4.0"]
 # release the lake runs on; older ones call DataFrame.set_index(inplace=True),
 # which pandas 3.1 deprecates with a Pandas4Warning on every ticker batch.
 marketprice = ["yfinance>=1.8"]
-# The joint reverse stress test of fincommons.marketpricedata.reverse_stress
-# searches the most plausible scenario with scipy's SLSQP; nothing else in
-# the package needs it.
-stress = ["scipy>=1.10"]
 # jsonschema validates the shipped data contracts against the JSON schemas of
 # their standards; 4.18 is the first release resolving references through
 # the referencing library the 2019-09 schemas rely on.
 dev = ["pytest>=7", "pytest-cov>=4", "pyspark>=4.0", "delta-spark>=4.0",
-       "jsonschema>=4.18", "scipy>=1.10"]
+       "jsonschema>=4.18"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fincommons"]
