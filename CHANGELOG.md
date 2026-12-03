@@ -4,6 +4,19 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Fixed
+
+- `firds.update_landing_import` reported "The history is moved back to an
+  earlier full file" on every run until the Bronze import had taken that
+  full file, and asked the register for it again each time. The full file a
+  run chose (`full_sample`) is now read back: the move is reported once, a
+  run before the import says "The full file the history starts from is not
+  imported yet" with the parts still missing, and the register is asked for
+  an earlier full file only for a start date no run has searched from
+  (`searched_from`). See `firds.landing.history_start`.
+
 ## 0.9.7
 
 ### Changed

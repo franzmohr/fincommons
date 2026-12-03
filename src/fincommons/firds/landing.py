@@ -290,7 +290,9 @@ def read_landing_state(config_path):
     tells it that a day it may already have passed has more records after all.
 
     ``full_sample`` is the full file the history starts from as the register
-    listed it: ``{"date": "YYYY-MM-DD", "files": [...]}``, or ``None`` where
+    listed it: ``{"date": "YYYY-MM-DD", "files": [...]}``, with
+    ``searched_from``, the earliest start date the register has been searched
+    from for an earlier full file (see :func:`history_start`), or ``None`` where
     the landing zone has not seen that listing, as in a data lake filled by
     hand. The full file is published in parts per first letter of the CFI
     code, and a letter of which no part arrived leaves no trace among the
@@ -505,6 +507,75 @@ def complete_through(needed, finished):
     return through
 
 
+#: Where the history of a run starts, as :func:`history_start` decides it: a
+#: run with nothing to start from, a run that found a full file earlier than
+#: any it knew, a run whose start is a full file chosen before and not
+#: imported yet, and a run whose start is the full file already imported.
+HISTORY_FRESH = "fresh"
+HISTORY_MOVED = "moved"
+HISTORY_PENDING = "pending"
+HISTORY_HELD = "held"
+
+
+def history_start(start_date, held_from, recorded, until, searched_from=None):
+    """The full file the history starts from, and how it came to be the start.
+
+    Two things say where the history starts: the full files already imported
+    (``held_from``, the earliest of them), and the full file a run chose and
+    recorded (``recorded``, the date of ``full_sample``, see
+    :func:`read_landing_state`), which is the start from the run that chose it
+    until the Bronze import has taken it. Reading only the first, every run
+    between the two took the earlier full file for a new discovery: it asked
+    the register for it again and said again that the history was moved back.
+
+    The register is asked only where the start date lies before every full
+    file known, imported or recorded, which is the one case in which an
+    earlier one can turn up, and only where no run has asked it from this
+    start date or an earlier one before (``searched_from``): a full file is
+    not published for a day that is past, so the answer does not change. A
+    start date before the first full file the register holds would otherwise
+    have the register asked again on every run.
+
+    Parameters
+    ----------
+    start_date: str
+        The start date asked for, ``YYYY-MM-DD``.
+    held_from: str or None
+        The earliest full file imported.
+    recorded: str or None
+        The full file recorded as the start.
+    until: str
+        The last day the register is asked about.
+    searched_from: str or None
+        The earliest start date the register has been searched from for an
+        earlier full file, as ``full_sample`` records it.
+
+    Returns
+    -------
+    tuple
+        The date of the full file, or None where the register decides it
+        from the start date; one of :data:`HISTORY_FRESH`,
+        :data:`HISTORY_MOVED`, :data:`HISTORY_PENDING` and
+        :data:`HISTORY_HELD`; and whether the register was searched from
+        ``start_date``.
+    """
+    known = [day for day in (held_from, recorded) if day is not None]
+    if not known:
+        return None, HISTORY_FRESH, True
+    known_from = min(known)
+    searched = start_date < known_from and (searched_from is None or start_date < searched_from)
+    if searched:
+        before = str(datetime.strptime(known_from, "%Y-%m-%d").date() - timedelta(days=1))
+        earlier = get_downloadable_files(
+            date_from = start_date, date_to = min(before, until)
+        ).filter(pl.col("file_type") == "FULINS")
+        if len(earlier) > 0:
+            return None, HISTORY_MOVED, True
+    if held_from is not None and (recorded is None or recorded >= held_from):
+        return held_from, HISTORY_HELD, searched
+    return recorded, HISTORY_PENDING, searched
+
+
 def update_landing_import(config_path, start_date, end_date=None):
     """Downloading FIRDS data
 
@@ -583,48 +654,50 @@ def _update_landing_import(config_path, start_date, end_date=None):
         until = min(end_date, yesterday)
 
     finished = set(files_in_landing_finished(config_path))
+    state = read_landing_state(config_path)
 
-    # The full file the history starts from: the one already held, or else
-    # the first one published from the start date on.
+    # The full files already imported, of which the earliest is the start of
+    # the history once the run that chose it has been imported.
     held_fulins = sorted(
         parsed["date"]
         for parsed in map(parse_file_name, finished)
         if parsed is not None and parsed["kind"] == "FULINS"
     )
-
-    # A start date before the full file held asks for the history to begin
-    # earlier. The register is asked whether a full file was published between
-    # the two, and where one was, the run starts over from it as if nothing
-    # were held: the watermark, which speaks of the days after the later full
-    # file, says nothing about the delta files between the two. Where none
-    # was, the full file held stays the start, as it did on the run that found
-    # it, and the run carries on from the watermark.
     held_from = str(held_fulins[0]) if held_fulins else None
-    if held_from is not None and start_date < held_from:
-        before = str(
-            datetime.strptime(held_from, "%Y-%m-%d").date() - timedelta(days=1)
+    recorded = (state["full_sample"] or {}).get("date")
+    searched_from = (state["full_sample"] or {}).get("searched_from")
+
+    origin, how, searched = history_start(start_date, held_from, recorded, until,
+                                          searched_from)
+
+    if how == HISTORY_MOVED:
+        logger.info(
+            "The history is moved back to an earlier full file",
+            extra=context(
+                module="firds", layer="landing",
+                requested=start_date, datadt=min(d for d in (held_from, recorded) if d),
+            ),
         )
-        earlier = get_downloadable_files(
-            date_from = start_date, date_to = min(before, until)
-        ).filter(pl.col("file_type") == "FULINS")
-        if len(earlier) > 0:
-            logger.info(
-                "The history is moved back to an earlier full file",
-                extra=context(
-                    module="firds", layer="landing",
-                    requested=start_date, datadt=held_from,
-                ),
-            )
-            held_fulins = []
+    elif how == HISTORY_PENDING:
+        missing = sorted(set(state["full_sample"]["files"]) - finished)
+        logger.info(
+            "The full file the history starts from is not imported yet",
+            extra=context(
+                module="firds", layer="landing", datadt=origin,
+                files=len(missing),
+            ),
+        )
 
     # The register is asked only for the days that may still be missing
     # something: from the last day up to which every file needed has been
     # imported, or from the full file where no such day is recorded. Asking
     # from the start date every time would make the answer grow by some three
     # thousand files a year. The day itself is asked for again, so that the
-    # most recent cancellations file is among the answer.
-    watermark = read_landing_watermark(config_path) if held_fulins else None
-    if held_fulins:
+    # most recent cancellations file is among the answer. The watermark speaks
+    # of the days after the full file held, so it is read only where that is
+    # the start of the history.
+    watermark = read_landing_watermark(config_path) if how == HISTORY_HELD else None
+    if how == HISTORY_HELD:
         # The days just before the watermark are asked about again, so that a
         # file published late is still fetched; see LOOKBACK_DAYS.
         since = ""
@@ -633,14 +706,16 @@ def _update_landing_import(config_path, start_date, end_date=None):
                 datetime.strptime(watermark, "%Y-%m-%d").date()
                 - timedelta(days=LOOKBACK_DAYS)
             )
-        date_from = max(str(held_fulins[0]), since)
+        date_from = max(origin, since)
+    elif how == HISTORY_PENDING:
+        date_from = origin
     else:
         date_from = start_date
     avail = get_downloadable_files(date_from = date_from, date_to = until)
 
     docs_fulins = avail.filter(pl.col("file_type") == "FULINS")
-    if held_fulins:
-        base_date = str(held_fulins[0])
+    if origin is not None:
+        base_date = origin
     else:
         if len(docs_fulins) == 0:
             raise RuntimeError(
@@ -708,7 +783,6 @@ def _update_landing_import(config_path, start_date, end_date=None):
     # records here, and how far this zone has imported. A day marked here that
     # the history has not reached yet is applied in the ordinary way, and the
     # Silver layer takes the mark off again.
-    state = read_landing_state(config_path)
     late = set(state["late"])
     settled = max(
         [day for day in (through, state["applied_through"]) if day is not None],
@@ -740,6 +814,14 @@ def _update_landing_import(config_path, start_date, end_date=None):
             "date": base_date,
             "files": sorted(docs_fulins["file_name"].to_list()),
         }
+    # The start date the register has been searched from for an earlier full
+    # file, so that a later run asking from the same date or a later one does
+    # not ask again; see history_start.
+    if full_sample is not None:
+        if searched:
+            full_sample = {**full_sample, "searched_from": start_date}
+        elif searched_from is not None:
+            full_sample = {**full_sample, "searched_from": searched_from}
 
     write_landing_watermark(
         config_path, through, published=published, late=sorted(late),
@@ -758,6 +840,10 @@ def _update_landing_import(config_path, start_date, end_date=None):
 #: What this module offers. Downloading the files ESMA publishes into the landing zone.
 __all__ = [
     "COLUMNS",
+    "HISTORY_FRESH",
+    "HISTORY_HELD",
+    "HISTORY_MOVED",
+    "HISTORY_PENDING",
     "PAGE_SIZE",
     "PARTIAL_SUFFIX",
     "TIMEOUT",
@@ -769,6 +855,7 @@ __all__ = [
     "files_in_landing_finished",
     "files_in_landing_import",
     "get_downloadable_files",
+    "history_start",
     "read_landing_state",
     "record_applied_through",
     "record_history_from",

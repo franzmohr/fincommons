@@ -976,6 +976,7 @@ def test_the_parts_the_register_lists_for_the_full_file_are_recorded(monkeypatch
     assert landing.read_landing_state(config)["full_sample"] == {
         "date": "2024-01-01",
         "files": ["FULINS_C_20240101_01of01.zip", "FULINS_E_20240101_01of01.zip"],
+        "searched_from": "2024-01-01",
     }
 
 
@@ -1025,3 +1026,106 @@ def test_a_list_whose_later_files_carry_a_checksum_is_read(monkeypatch):
     assert frame.columns == landing.COLUMNS
     checksums = dict(zip(frame["file_name"], frame["checksum"]))
     assert checksums["new.zip"] == "abc" and checksums["old0.zip"] is None
+
+
+# Where the history starts, run after run
+# --------------------------------------------------------------------------
+#
+# The full file a run moves the history back to is the start from that run
+# on, but it is only among the files imported once the Bronze import has
+# taken it. The runs in between used to take it for a new discovery each
+# time: they asked the register for it again and said again that the
+# history was moved back.
+
+
+MOVED = "The history is moved back to an earlier full file"
+PENDING = "The full file the history starts from is not imported yet"
+
+EARLIER = docs(("FULINS", "2023-12-30", "FULINS_E_20231230_01of01.zip"),
+               ("DLTINS", "2023-12-31", "DLTINS_20231231_01of01.zip"),
+               ("FULINS", "2024-01-06", "FULINS_E_20240106_01of01.zip"),
+               ("DLTINS", "2024-01-07", "DLTINS_20240107_01of01.zip"),
+               ("DLTINS", "2024-01-08", "DLTINS_20240108_01of01.zip"))
+
+
+def moved_back(monkeypatch, config):
+    """A lake holding the full file of the 6th, moved back to the 30th."""
+    finished(config, "FULINS_E_20240106_01of01.zip", "DLTINS_20240107_01of01.zip")
+    landing.write_landing_watermark(config, "2024-01-07")
+    freeze(monkeypatch, dtmodule.datetime(2024, 1, 9, 12, tzinfo=dtmodule.timezone.utc))
+    register(monkeypatch, EARLIER)
+    landing.update_landing_import(config, "2023-12-29")
+
+
+def messages(caplog):
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_the_move_back_is_reported_once(monkeypatch, config, caplog):
+    with caplog.at_level("INFO"):
+        moved_back(monkeypatch, config)
+
+    assert messages(caplog).count(MOVED) == 1
+    assert PENDING not in messages(caplog)
+
+
+def test_a_run_before_the_full_file_is_imported_waits_for_it(monkeypatch, config, caplog):
+    """It does not ask the register for an earlier full file again, does not
+    report the move again, and says what it is waiting for."""
+    moved_back(monkeypatch, config)
+    windows, requested = register(monkeypatch, EARLIER)
+    caplog.clear()
+
+    with caplog.at_level("INFO"):
+        landing.update_landing_import(config, "2023-12-29")
+
+    assert windows == [("2023-12-30", "2024-01-08")]
+    assert MOVED not in messages(caplog)
+    waiting = [r for r in caplog.records if r.getMessage() == PENDING]
+    assert len(waiting) == 1
+    assert waiting[0].ctx["datadt"] == "2023-12-30" and waiting[0].ctx["files"] == 1
+    assert "Start date was reset to the first available publication date" not in messages(caplog)
+    assert "FULINS_E_20231230_01of01.zip" in requested
+
+
+def test_once_the_full_file_is_imported_the_run_starts_from_it_quietly(
+        monkeypatch, config, caplog):
+    moved_back(monkeypatch, config)
+    finished(config, "FULINS_E_20231230_01of01.zip", "DLTINS_20231231_01of01.zip",
+             "DLTINS_20240108_01of01.zip")
+    windows, requested = register(monkeypatch, EARLIER)
+
+    with caplog.at_level("INFO"):
+        landing.update_landing_import(config, "2023-12-29")
+
+    assert windows == [("2023-12-30", "2024-01-08")]
+    assert MOVED not in messages(caplog) and PENDING not in messages(caplog)
+    assert requested == []
+
+
+def test_a_start_date_earlier_than_the_full_file_recorded_asks_the_register_again(
+        monkeypatch, config):
+    moved_back(monkeypatch, config)
+    windows, _ = register(monkeypatch, EARLIER)
+
+    landing.update_landing_import(config, "2023-12-01")
+
+    assert windows[0] == ("2023-12-01", "2023-12-29")
+
+
+def test_a_start_date_before_the_first_full_file_is_searched_from_once(monkeypatch, config):
+    """The register holds no full file before the 6th. The first run finds
+    that out; asking again on every later run would find it out again."""
+    available = docs(("DLTINS", "2024-01-05", "DLTINS_20240105_01of01.zip"),
+                     ("FULINS", "2024-01-06", "FULINS_E_20240106_01of01.zip"),
+                     ("DLTINS", "2024-01-07", "DLTINS_20240107_01of01.zip"))
+    freeze(monkeypatch, dtmodule.datetime(2024, 1, 9, 12, tzinfo=dtmodule.timezone.utc))
+    register(monkeypatch, available)
+    landing.update_landing_import(config, "2023-12-01")
+    windows, _ = register(monkeypatch, available)
+
+    landing.update_landing_import(config, "2023-12-01")
+    finished(config, "FULINS_E_20240106_01of01.zip")
+    landing.update_landing_import(config, "2023-12-01")
+
+    assert [w for w in windows if w[0] == "2023-12-01"] == []
