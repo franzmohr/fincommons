@@ -462,6 +462,28 @@ def _import_one_file(spark, config_path, name, dirs):
     return True
 
 
+#: The rank of each kind of file in the order of the import.
+_KIND_ORDER = {"FULINS": 0, "DLTINS": 1, "FULCAN": 2}
+
+
+def import_order(name):
+    """The key the files of the import folder are imported in the order of.
+
+    The full file comes first, then the delta files by date, the cancellations
+    file last, and a name that does not follow ESMA's convention after them
+    all. Sorted by name alone, the full file came last -- ``DLTINS`` sorts
+    before ``FULCAN`` and ``FULINS`` -- although the history starts from it:
+    an import that stopped part way left delta files in the Bronze layer and
+    no full file to apply them to, so the Silver layer could build nothing.
+    The parts of the full file are also the largest files, each read whole
+    into the driver, so they are read while the run is still being watched.
+    """
+    parsed = parse_file_name(name)
+    if parsed is None:
+        return (len(_KIND_ORDER), None, name)
+    return (_KIND_ORDER[parsed["kind"]], parsed["date"], name)
+
+
 def _update_from_landing_to_bronze(spark, config_path, outcome, workers=1):
     """Do the work of :func:`update_from_landing_to_bronze`.
 
@@ -477,9 +499,12 @@ def _update_from_landing_to_bronze(spark, config_path, outcome, workers=1):
     A file whose name is already in the finished folder is not imported again
     but set aside as well. The Bronze layer is only ever appended to, so a
     second import would put every record of the file into it twice. The names
-    are settled before any file is read, in the order the names sort in, so
-    that which of two copies is kept does not depend on how many files are
+    are settled before any file is read, in the order of :func:`import_order`,
+    so that which of two copies is kept does not depend on how many files are
     read at a time.
+
+    The files are imported in the order of :func:`import_order`: the full
+    file first, then the delta files by date, the cancellations file last.
 
     ``workers`` files are read at a time; see
     :func:`update_from_landing_to_bronze` for why reading more than one at
@@ -490,7 +515,7 @@ def _update_from_landing_to_bronze(spark, config_path, outcome, workers=1):
     they go.
     """
     remove_duplicates_from_landing_import_folder(config_path)
-    files_in_folder = sorted(get_candidates_for_import(config_path))
+    files_in_folder = sorted(get_candidates_for_import(config_path), key=import_order)
     dir_import = path_landing_import(config_path)
     dir_finished = path_landing_finished(config_path)
     dir_error = path_landing_error(config_path)
