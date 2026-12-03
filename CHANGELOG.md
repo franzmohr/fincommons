@@ -4,6 +4,16 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.9.7
+
+### Changed
+
+- `firds.update_from_landing_to_bronze` imports the full file first, then
+  the delta files by date and the cancellations file last
+  (`firds.bronze.import_order`). Sorted by name, the full file came last, so
+  an import that stopped part way left the Silver layer nothing to build
+  from.
+
 ## 0.9.6
 
 ### Fixed

@@ -714,3 +714,16 @@ def test_the_copy_that_is_kept_does_not_depend_on_the_workers(
 def test_fewer_than_one_worker_is_refused(spark, config):
     with pytest.raises(ValueError, match="at least one file"):
         bronze.update_from_landing_to_bronze(spark, config, workers=0)
+
+
+def test_the_full_file_is_imported_first_then_the_deltas_by_date_then_the_cancellations():
+    """Sorted by name the full file came last, so an import that stopped part
+    way left delta files with nothing to apply them to."""
+    names = ["notes.zip", "FULCAN_20261128_01of02.zip", "DLTINS_20261129_01of01.zip",
+             "FULINS_S_20181229_01of05.zip", "DLTINS_20181230_01of01.zip",
+             "FULINS_C_20181229_01of01.zip", "DLTINS_20230929_02of02.xml"]
+
+    assert sorted(names, key=bronze.import_order) == [
+        "FULINS_C_20181229_01of01.zip", "FULINS_S_20181229_01of05.zip",
+        "DLTINS_20181230_01of01.zip", "DLTINS_20230929_02of02.xml",
+        "DLTINS_20261129_01of01.zip", "FULCAN_20261128_01of02.zip", "notes.zip"]
