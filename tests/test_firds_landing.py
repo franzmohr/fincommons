@@ -1000,3 +1000,28 @@ def test_the_list_of_the_full_file_survives_the_other_records(config):
     landing.clear_late_day(config, "2024-01-02")
 
     assert landing.read_landing_state(config)["full_sample"] == listed
+
+
+def test_a_list_whose_later_files_carry_a_checksum_is_read(monkeypatch):
+    """ESMA added the checksum part way through the history. A frame built
+    from the entries as they were took its columns from the first hundred and
+    failed on the first entry with a checksum (dict 2329 on 2018-12-24 to
+    2026-12-03); the earlier files now have none, the later ones theirs."""
+    entries = [
+        {"file_type": "DLTINS", "publication_date": f"2019-01-{1 + i % 28:02d}T00:00:00Z",
+         "id": f"old{i}", "file_name": f"old{i}.zip", "download_link": f"https://example.invalid/old{i}"}
+        for i in range(150)
+    ] + [
+        {"file_type": "DLTINS", "publication_date": "2025-01-02T00:00:00Z", "id": "new",
+         "file_name": "new.zip", "download_link": "https://example.invalid/new",
+         "checksum": "abc", "an_extra_key": 1},
+    ]
+    body = {"response": {"numFound": len(entries), "docs": entries}}
+    monkeypatch.setattr(landing.requests, "get", lambda url, timeout: FakeResponse(json_body=body))
+
+    frame = landing.get_downloadable_files("2018-12-24", "2025-12-31")
+
+    assert len(frame) == 151
+    assert frame.columns == landing.COLUMNS
+    checksums = dict(zip(frame["file_name"], frame["checksum"]))
+    assert checksums["new.zip"] == "abc" and checksums["old0.zip"] is None
