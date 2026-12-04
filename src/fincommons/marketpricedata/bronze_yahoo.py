@@ -107,9 +107,13 @@ def _yfinance():
 def load_list_of_yahoo_tickers():
     """Read the ISIN to Yahoo ticker mapping shipped with the package.
 
-    Its columns are ``isin``, ``yahoo``, ``first_date`` and ``name``. The ISIN
-    is named as the Silver table names it, since that is the table the
-    mapping is read beside.
+    Its columns are ``isin``, ``yahoo``, ``first_date``, ``name`` and
+    ``currency``. The ISIN is named as the Silver table names it, since that
+    is the table the mapping is read beside. ``currency`` is the currency of
+    the quote as Yahoo states it (``GBp`` for pence), filled where a listing
+    is quoted in another currency than its exchange usually is -- a dollar
+    ETF in London -- and for the rows added from the EMIR underlyings; where
+    it is empty, the exchange's currency applies.
 
     The data directory is located relative to this module rather than through a
     hard coded package name, as in :mod:`fincommons.schemas`, so that the
@@ -129,7 +133,10 @@ def load_list_of_yahoo_commodities():
 
     A commodity future has no ISIN, so this table pairs the identifier the
     commodity reaches the Silver table under with the ticker it is downloaded
-    by, where the instrument table pairs an ISIN with a ticker.
+    by, where the instrument table pairs an ISIN with a ticker. It also states
+    the currency and unit of the quote, which the price table does not record
+    and which differ between the futures: TTF is quoted in euros per MWh,
+    Brent in dollars per barrel.
     """
     root = __package__.rpartition(".")[0]
     with resources.as_file(

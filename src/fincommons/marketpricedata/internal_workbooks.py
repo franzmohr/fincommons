@@ -30,8 +30,9 @@ someone has checked them in Datastream; a Datastream code and datatype of the
 series' own, in the columns ``datastream`` and ``datastream_field``, replace
 them.
 
-Each workbook has one sheet per group of series (``rates``, ``ois``, ``equity``,
-``irs``, ``metals``) and a sheet ``Codes`` listing what is asked for and how sure the
+Each workbook has one sheet per group of series (``rates``, ``ois``, ``irs``,
+``metals``, ``equity``, ``futures``, ``volatility``, ``commodities``, ``credit``)
+and a sheet ``Codes`` listing what is asked for and how sure the
 code is. Not every code could be checked against the vendors' own reference:
 the column ``bloomberg_status``, ``refinitiv_status`` or ``datastream_status``
 says which. A wrong
@@ -94,8 +95,11 @@ INTERNAL_WORKBOOKS = {
 #: before for comparison. ``equity`` holds the
 #: levels of indices no public source quotes and the dividend yields of
 #: indices, ``futures`` the settlement prices of the front bond futures,
-#: ``volatility`` implied volatilities. A longer history is asked for by
-#: changing the date in cell B1 of a sheet before it is refreshed.
+#: ``volatility`` implied volatilities, ``commodities`` the European energy,
+#: emission and grain futures the EMIR reports name and no public source
+#: serves, ``credit`` the spreads of the credit default swap indices. A
+#: longer history is asked for by changing the date in cell B1 of a sheet
+#: before it is refreshed.
 FIRST_DATE = dt.date(2025, 1, 1)
 INTERNAL_SHEETS = {
     "rates": FIRST_DATE,
@@ -105,6 +109,8 @@ INTERNAL_SHEETS = {
     "equity": FIRST_DATE,
     "futures": FIRST_DATE,
     "volatility": FIRST_DATE,
+    "commodities": FIRST_DATE,
+    "credit": FIRST_DATE,
 }
 
 #: The field a Bloomberg series is asked for under where the code list names none.

@@ -4,6 +4,31 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- marketpricedata collects the underlyings the EMIR reports name and it did
+  not yet cover, taken from a count of the reports by underlying:
+  - `isin_yahoo.csv` gains 314 shares and funds, most of them underlying
+    contracts for difference, which raise the share of equity reports with
+    a price from 54 to about 85 per cent. A new column `currency` states the
+    currency of the quote where it is not the exchange's (a dollar ETF in
+    London); `describe_instrument` reads it.
+  - `fx_yahoo.csv` gains 31 currencies the ECB does not fix, from the
+    Chilean peso and the New Taiwan dollar to the Tunisian dinar.
+  - `commodity_yahoo.csv` gains Dutch TTF gas, aluminium, heating oil,
+    gasoline and cocoa, and the columns `currency` and `unit`, since TTF is
+    quoted in euros per MWh.
+  - The vendor workbooks ask for STIBOR, NIBOR, BBSW, JIBAR, ROBOR, TIIE and
+    CDI, the SEK and NOK swap rates against STIBOR and NIBOR, platinum,
+    palladium and the LME base metals, and, in two new sheets, ICE gasoil,
+    EU emission allowances, NBP gas, API2 coal and Euronext wheat
+    (`commodities`) and the iTraxx and CDX index spreads (`credit`). The
+    codes follow the vendors' naming patterns and are marked unconfirmed.
+- `curves.PROJECTION_INDEX` gives SEK and NOK a projection curve, from three
+  month STIBOR and six month NIBOR, once the vendors deliver the quotes.
+
 ## 0.9.8
 
 ### Fixed

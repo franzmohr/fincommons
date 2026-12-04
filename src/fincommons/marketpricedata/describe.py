@@ -90,6 +90,13 @@ _YAHOO_EXCHANGES = {
     ".BD": ("Budapest Stock Exchange", "HUF"), ".RO": ("Bucharest Stock Exchange", "RON"),
     ".L": ("London Stock Exchange", "GBP"), ".SW": ("SIX Swiss Exchange", "CHF"),
     ".VN": ("Ho Chi Minh City Stock Exchange (HOSE)", "VND"),
+    ".HK": ("Hong Kong Stock Exchange", "HKD"), ".TO": ("Toronto Stock Exchange", "CAD"),
+    ".V": ("TSX Venture Exchange", "CAD"), ".CN": ("Canadian Securities Exchange", "CAD"),
+    ".AX": ("Australian Securities Exchange", "AUD"), ".T": ("Tokyo Stock Exchange", "JPY"),
+    ".JK": ("Indonesia Stock Exchange", "IDR"), ".BK": ("Stock Exchange of Thailand", "THB"),
+    ".MX": ("Bolsa Mexicana de Valores", "MXN"), ".SG": ("Börse Stuttgart", "EUR"),
+    ".MU": ("Börse München", "EUR"), ".HA": ("Börse Hannover", "EUR"),
+    ".LU": ("Luxembourg Stock Exchange", "EUR"),
 }
 
 _CURRENCY_NAMES = {
@@ -104,6 +111,17 @@ _CURRENCY_NAMES = {
     "MXN": "Mexican peso", "IDR": "Indonesian rupiah", "ILS": "Israeli shekel",
     "ISK": "Icelandic krona", "MYR": "Malaysian ringgit", "NZD": "New Zealand dollar",
     "PHP": "Philippine peso", "THB": "Thai baht", "RUB": "Russian rouble",
+    "CLP": "Chilean peso", "TWD": "New Taiwan dollar", "COP": "Colombian peso",
+    "PEN": "Peruvian sol", "AED": "UAE dirham", "EGP": "Egyptian pound",
+    "NGN": "Nigerian naira", "RSD": "Serbian dinar", "ARS": "Argentine peso",
+    "KZT": "Kazakhstani tenge", "KWD": "Kuwaiti dinar", "SAR": "Saudi riyal",
+    "KES": "Kenyan shilling", "ZMW": "Zambian kwacha", "UZS": "Uzbekistani som",
+    "UYU": "Uruguayan peso", "QAR": "Qatari riyal", "DOP": "Dominican peso",
+    "UGX": "Ugandan shilling", "RWF": "Rwandan franc", "MAD": "Moroccan dirham",
+    "TZS": "Tanzanian shilling", "GTQ": "Guatemalan quetzal", "GHS": "Ghanaian cedi",
+    "DZD": "Algerian dinar", "BAM": "Bosnia and Herzegovina convertible mark",
+    "BHD": "Bahraini dinar", "BWP": "Botswana pula", "PKR": "Pakistani rupee",
+    "TND": "Tunisian dinar",
 }
 
 #: The ECB series of silver_ecb, described. The identifiers are those tables';
@@ -193,7 +211,8 @@ _INDEX_ISINS = frozenset({
 _INTERNAL_KINDS = {
     "rates": "interest rate", "ois": "overnight indexed swap rate", "irs": "interest rate swap rate",
     "metals": "metal price", "equity": "stock index", "futures": "bond future",
-    "volatility": "implied volatility",
+    "volatility": "implied volatility", "commodities": "commodity future",
+    "credit": "credit default swap index spread",
 }
 
 
@@ -362,8 +381,8 @@ def describe_instrument(identifier, config_path=None):
         if row is not None:
             return InstrumentDescription(
                 ident, f"{ident[3:].title()} front-month future", "commodity future",
-                "Yahoo Finance", f"ticker {row['yahoo']}", "US dollars per contract unit",
-                "USD", "daily, exchange trading days", "update_bronze_yahoo_commodities",
+                "Yahoo Finance", f"ticker {row['yahoo']}", row["unit"],
+                row["currency"], "daily, exchange trading days", "update_bronze_yahoo_commodities",
                 ["The nearest contract still trading, so the series steps when one "
                  "contract expires and the next becomes the front month."])
 
@@ -426,11 +445,18 @@ def describe_instrument(identifier, config_path=None):
         index = ticker.startswith("^") or ident in _INDEX_ISINS
         suffix = "." + ticker.rsplit(".", 1)[1] if "." in ticker else ""
         exchange, currency = _YAHOO_EXCHANGES.get(suffix, ("US exchange", "USD"))
+        stated = row.get("currency")
+        pence = suffix == ".L"
+        if isinstance(stated, str) and stated:
+            # The quote's own currency, where the table states it: a dollar
+            # ETF in London is not quoted in pence.
+            pence = stated == "GBp"
+            currency = "GBP" if pence else stated
         name = row.get("name") if isinstance(row.get("name"), str) else None
         notes = (["A price index: dividends are not reinvested."] if index else
                  ["The close that traded: not adjusted for dividends, and splits "
                   "undone (see traded_closes)."])
-        if suffix == ".L":
+        if pence:
             notes.append("Yahoo quotes most London shares in pence (GBp), not pounds.")
         first = row.get("first_date")
         return InstrumentDescription(
