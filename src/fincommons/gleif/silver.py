@@ -32,8 +32,9 @@ from . import common, history
 from .bronze import import_file, read_bronze, bronze_files
 from .landing import (FULL_WEEKDAY, download_publication, list_publications,
                       plan_publications)
-from ..addressing import (delta_table, delta_table_exists, label_commit,
-                          read_delta, write_delta)
+from ..addressing import (VACUUM_RETENTION_HOURS, delta_table,
+                          delta_table_exists, label_commit, read_delta,
+                          vacuum_delta, write_delta)
 import logging
 
 from ..log import context, pipeline_run
@@ -223,6 +224,52 @@ def update_gleif(spark, config_path, start_date, months=1, until=None,
     return done
 
 
+def vacuum_gleif(spark, config_path, retention_hours=VACUUM_RETENTION_HOURS):
+    """Delete the files of the history of both levels that no recent version reads.
+
+    Nothing the history holds is removed. A merge keeps no deletion vectors
+    here: every publication rewrites the files of the versions it closes,
+    which for the entities is every file of the table, and the files it
+    replaced stay until they are vacuumed. Carried daily from September to
+    early December 2026, the entities took 37 gigabytes on disk for one
+    gigabyte of history.
+
+    What a vacuum costs is time travel, which the history does not need: the
+    days it describes are read from the validity of its versions, and the tags
+    of the publications applied stand in the log, which a vacuum leaves alone.
+    A run that died between a merge and its tag is resumed by applying the
+    publication again, which reads the current version only. So any retention
+    is safe while no update is writing to the table; ``retention_hours=0``
+    keeps the current version alone.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An open Spark session with Delta Lake.
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    retention_hours: int or float
+        How old a file no longer needed has to be for it to be deleted, a week
+        by default; see :data:`fincommons.addressing.VACUUM_RETENTION_HOURS`.
+
+    Returns
+    -------
+    list of str
+        The levels vacuumed: those whose history has begun.
+    """
+    done = []
+    for level in common.LEVELS:
+        ref = common.ref_silver(config_path, level)
+        if not delta_table_exists(spark, ref):
+            continue
+        logger.info("Vacuuming the history", extra=context(
+            module="gleif", layer="silver", level=level,
+            retention_hours=retention_hours))
+        vacuum_delta(spark, ref, retention_hours)
+        done.append(level)
+    return done
+
+
 def _as_date(day):
     if isinstance(day, datetime):
         return day.date()
@@ -266,4 +313,5 @@ __all__ = [
     "latest_relationships",
     "relationships_as_of",
     "update_gleif",
+    "vacuum_gleif",
 ]

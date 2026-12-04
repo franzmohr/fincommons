@@ -508,6 +508,48 @@ def test_a_run_that_died_between_merge_and_tag_is_resumed(monkeypatch, spark, la
     assert silver.applied_publication(spark, lake, "level_1") == "20261201-0000"
 
 
+def parquet_files(lake, level="level_1"):
+    path = common.ref_silver(lake, level).path
+    return sorted(n for n in os.listdir(path) if n.endswith(".parquet"))
+
+
+def test_a_vacuum_keeps_the_history_and_drops_the_files_it_replaced(spark, lake):
+    """Every merge rewrites the files of the versions it closes; the history
+    is read from the validity of its versions, so the current one is enough."""
+    from fincommons.gleif import silver
+
+    for label, kind, rows in MERGED:
+        path = level_1_bronze(spark, lake, label, kind, rows)
+        silver.apply_publication(spark, lake, "level_1", label, kind, path)
+    before = parquet_files(lake)
+    latest = sorted(silver.latest_entities(spark, lake).collect())
+
+    assert silver.vacuum_gleif(spark, lake, retention_hours=0) == ["level_1"]
+
+    assert len(parquet_files(lake)) < len(before)
+    assert sorted(silver.latest_entities(spark, lake).collect()) == latest
+    assert silver.applied_publication(spark, lake, "level_1") == MERGED[-1][0]
+
+
+def test_the_default_vacuum_keeps_a_week_of_files(spark, lake):
+    from fincommons.gleif import silver
+
+    for label, kind, rows in MERGED:
+        path = level_1_bronze(spark, lake, label, kind, rows)
+        silver.apply_publication(spark, lake, "level_1", label, kind, path)
+    before = parquet_files(lake)
+
+    silver.vacuum_gleif(spark, lake)
+
+    assert parquet_files(lake) == before
+
+
+def test_a_history_not_yet_begun_is_not_vacuumed(spark, lake):
+    from fincommons.gleif import silver
+
+    assert silver.vacuum_gleif(spark, lake, retention_hours=0) == []
+
+
 def test_a_history_cannot_begin_with_a_delta(spark, lake):
     from fincommons.gleif import silver
 

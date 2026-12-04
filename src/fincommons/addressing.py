@@ -38,6 +38,7 @@ plain Spark installation takes the schema on its own.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -280,6 +281,88 @@ def delta_table(spark, ref: TableRef):
     return DeltaTable.forPath(spark, ref.path)
 
 
+#: How long the files a version no longer needs are kept, in hours, by
+#: default. It is Delta's own default, ``delta.deletedFileRetentionDuration``,
+#: so a week of a table's past versions can still be read as they stood.
+VACUUM_RETENTION_HOURS = 168
+
+#: The setting with which Delta refuses a retention below the table's own.
+#: :func:`vacuum_delta` lifts it, for the vacuum alone, where it is asked for a
+#: shorter one.
+RETENTION_CHECK_CONF = "spark.databricks.delta.retentionDurationCheck.enabled"
+
+
+@contextlib.contextmanager
+def held_settings(spark, settings):
+    """Put ``settings`` in place on the session and restore it afterwards.
+
+    A setting the session carried keeps its value, and one it did not carry is
+    unset again, also when the body raises.
+    """
+    # Read with a default rather than bare, because that is what distinguishes
+    # a setting the session carries from one that merely resolves to Delta's
+    # own default. A bare read raises for a setting that is not there, but
+    # only until Delta's configuration object has been initialised in the JVM
+    # -- the first Delta write does it -- after which it answers with the
+    # default instead and the two cannot be told apart. Restoring that default
+    # as though the session had asked for it would pin the value of the Delta
+    # in use into the session and hide a later one's.
+    previous = {key: spark.conf.get(key, None) for key in settings}
+    for key, value in settings.items():
+        spark.conf.set(key, str(value))
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                spark.conf.unset(key)
+            else:
+                spark.conf.set(key, value)
+
+
+def checked_retention(retention_hours):
+    """``retention_hours`` if it is a number of hours a vacuum can keep."""
+    # A bool is an int to Python, and True would be a retention of one hour.
+    if isinstance(retention_hours, bool) or not isinstance(
+        retention_hours, (int, float)
+    ):
+        raise TypeError(
+            f"retention_hours must be a number of hours, not {retention_hours!r}"
+        )
+    if retention_hours < 0:
+        raise ValueError(
+            f"retention_hours must not be negative, not {retention_hours!r}"
+        )
+    return retention_hours
+
+
+def vacuum_delta(spark, ref: TableRef, retention_hours=VACUUM_RETENTION_HOURS):
+    """Delete the files of a table that no version younger than the retention reads.
+
+    A merge or a compaction leaves behind the files it replaced, which only
+    the versions before it still read, so a table rewritten often grows on disk
+    with every rewrite while its data barely does. A retention below Delta's
+    own default, which Delta refuses unless told otherwise, is let through for
+    this vacuum alone; ``retention_hours=0`` keeps the current version alone.
+
+    Parameters
+    ----------
+    spark:
+        An open Spark session.
+    ref:
+        Where the table lives, from :func:`resolve`.
+    retention_hours:
+        How old a file no longer needed has to be for it to be deleted,
+        :data:`VACUUM_RETENTION_HOURS` by default.
+    """
+    retention_hours = checked_retention(retention_hours)
+    settings = {}
+    if retention_hours < VACUUM_RETENTION_HOURS:
+        settings[RETENTION_CHECK_CONF] = "false"
+    with held_settings(spark, settings):
+        delta_table(spark, ref).vacuum(retention_hours)
+
+
 def sql_table(ref: TableRef) -> str:
     """How a reference is written in a SQL statement.
 
@@ -502,10 +585,14 @@ def rename_files(pairs) -> list[tuple[str, str]]:
 
 __all__ = [
     "LABEL_TRANSACTION",
+    "RETENTION_CHECK_CONF",
+    "VACUUM_RETENTION_HOURS",
     "TableRef",
     "delta_table",
     "delta_table_exists",
     "identifier",
+    "checked_retention",
+    "held_settings",
     "label_commit",
     "load_paths",
     "read_delta",
@@ -514,5 +601,6 @@ __all__ = [
     "rename_folders_to_snake_case",
     "resolve",
     "sql_table",
+    "vacuum_delta",
     "write_delta",
 ]

@@ -291,6 +291,7 @@ All are available as `gleif.<name>` after `from fincommons import gleif`.
 | Function | What it does |
 | --- | --- |
 | `update_gleif(spark, config_path, start_date, months=1, until=None, session=None, full_weekday=6)` | Carry the history of both levels forward to GLEIF's latest publication. `until` stops at the publications of a day; `full_weekday=None` reads no weekly full copy; `session` is a `requests.Session`. Returns the labels applied. |
+| `vacuum_gleif(spark, config_path, retention_hours=168)` | Delete the files of both levels' history that no version younger than the retention reads; the history itself, read from the validity of its versions, loses nothing. Every merge rewrites the entities table, so a lake updated daily wants this daily, with a short retention (the daily job keeps 24 hours). Returns the levels vacuumed. |
 | `update_gleif_mic_lei(spark, config_path, session=None)` | Download and import every MIC-to-LEI file the Bronze layer lacks and rebuild the history. Returns the days brought in. |
 | `create_directory_tree(config_path)` | Create the folders of the landing zone and the Bronze layer. |
 
