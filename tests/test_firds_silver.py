@@ -478,6 +478,34 @@ def delta_file(spark, datadt, records):
     return spark.createDataFrame(rows, schema=BRONZE_SCHEMA)
 
 
+def test_records_of_several_files_flattened_together_keep_their_file_date(spark):
+    """A batch flattens the Bronze partitions of all its dates in one pass,
+    and the date of each record's file is what orders the records of several
+    files that begin on the same day, cancellations included."""
+    bronze = delta_file(spark, date(2016, 9, 4), [
+        ("ISIN1", "MIC1", "Company X", date(2016, 9, 4), "ModfdRcrd"),
+        ("ISIN2", "MIC1", "Company Y", date(2016, 9, 4), "CancRcrd"),
+    ]).unionByName(delta_file(spark, date(2016, 9, 5), [
+        ("ISIN1", "MIC1", "Company X2", date(2016, 9, 4), "ModfdRcrd"),
+        ("ISIN3", "MIC1", "Company Z", date(2016, 9, 5), "NewRcrd"),
+    ]))
+
+    flat = silver.read_daily_changes(bronze, file_date=True)
+
+    assert flat.columns == [*silver.ANALYTICS_COLUMNS, "action_type", history.FILE_DATE]
+    assert sorted(
+        (r["isin"], r["action_type"], r[history.FILE_DATE]) for r in flat.collect()
+    ) == [
+        ("ISIN1", "ModfdRcrd", date(2016, 9, 4)),
+        ("ISIN1", "ModfdRcrd", date(2016, 9, 5)),
+        ("ISIN2", "CancRcrd", date(2016, 9, 4)),
+        ("ISIN3", "NewRcrd", date(2016, 9, 5)),
+    ]
+    # Without it the frame is what it always was.
+    assert silver.read_daily_changes(bronze).columns == [
+        *silver.ANALYTICS_COLUMNS, "action_type"]
+
+
 def full_file(spark, records):
     """The records of the full file the history starts from."""
     return spark.createDataFrame(records, FULL_SCHEMA)

@@ -593,8 +593,11 @@ def update_from_bronze_to_silver_main(spark, config_path,
 
         What a batch costs is the size of the records it plans, which are held
         in memory for the plan, so the figure is a property of the machine as
-        the cadence of ``compact`` is. A daily run has one date to apply and
-        gains nothing from a larger figure.
+        the cadence of ``compact`` is. Twenty delta files of October 2026 are
+        about 26 million records and 3.6 GB of cache. A batch too large for
+        the heap first slows down, as the session spends its time collecting
+        garbage, and only then runs out of memory. A daily run has one date to
+        apply and gains nothing from a larger figure.
 
     Raises
     ------
@@ -1785,7 +1788,7 @@ def read_bronze_partition(spark, path, datadt, records=()):
 CANCELLATION = "CancRcrd"
 
 
-def read_daily_changes(incoming):
+def read_daily_changes(incoming, file_date=False):
     """Flatten the four record types of a delta file into one table.
 
     A delta file reports a change in one of four elements -- ``<NewRcrd>``,
@@ -1801,24 +1804,46 @@ def read_daily_changes(incoming):
     :func:`read_cancellations` instead. Recognising a record by that element,
     as the other three are, dropped every cancellation before it reached the
     history.
+
+    Parameters
+    ----------
+    incoming: pyspark.sql.DataFrame
+        Bronze partitions of the schema auth.036.001.03, with the reference
+        date in ``DATADT``. They may be those of several dates.
+    file_date: bool, optional
+        Whether every record carries the reference date of its file in
+        :data:`fincommons.firds.history.FILE_DATE`, which is what orders the
+        records of several files that begin on the same day; see
+        :func:`fincommons.firds.history.prepare_incoming`. The partitions of
+        several dates are then flattened in one pass rather than one date at
+        a time.
     """
+    keep = ()
+    if file_date:
+        incoming = incoming.withColumn(
+            history.FILE_DATE, func.to_date(func.col("DATADT"))
+        )
+        keep = (history.FILE_DATE,)
+
     dfs = []
     for colname in history.ACTION_TYPES:
         if colname == CANCELLATION:
-            dfs.append(read_cancellations(incoming))
+            dfs.append(read_cancellations(incoming, keep=keep))
             continue
         # The reference date comes along so that a termination stating no
         # publication period can fall back on it; see :func:`_period_start`.
-        df = incoming.select(f"{colname}.*", "DATADT").filter(
+        df = incoming.select(f"{colname}.*", "DATADT", *keep).filter(
             func.col("TechAttrbts").isNotNull()
         )
-        df = translate_xml_to_analytics_schema_036_001_03(df)
+        df = translate_xml_to_analytics_schema_036_001_03(df, keep=keep)
         df = df.withColumn("action_type", func.lit(colname))
         dfs.append(df)
-    return functools.reduce(DataFrame.unionByName, dfs)
+    return functools.reduce(DataFrame.unionByName, dfs).select(
+        *ANALYTICS_COLUMNS, "action_type", *keep
+    )
 
 
-def read_cancellations(incoming):
+def read_cancellations(incoming, keep=()):
     """The ``<CancRcrd>`` records of a delta file, in the analytics schema.
 
     A cancellation says that the combination of an instrument and a trading
@@ -1836,6 +1861,8 @@ def read_cancellations(incoming):
     incoming: pyspark.sql.DataFrame
         One Bronze partition of a delta file, i.e. the schema
         auth.036.001.03 and the reference date in ``DATADT``.
+    keep: tuple of str, optional
+        Columns of ``incoming`` that come along after ``action_type``.
     """
     complete = next(
         name for name in history.ACTION_TYPES if name != CANCELLATION
@@ -1856,6 +1883,7 @@ def read_cancellations(incoming):
             for name in ANALYTICS_COLUMNS
         ],
         func.lit(CANCELLATION).alias("action_type"),
+        *keep,
     ).filter(func.col("isin").isNotNull())
 
 
@@ -2166,23 +2194,22 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
     # the cache for the rest of the session, and a backfill applies one file
     # after another.
     #
-    # Both frames are held: read_daily_changes reads the partition once per
-    # action type, and what it returns is read again by the checks, for the
-    # keys of the plan and by the plan itself. Of the two it is the second
-    # that saves the most, since it is the flattening of the four action types
-    # into the analytics schema that would otherwise be computed four times
-    # over.
+    # The flattened records are held, since the checks, the keys of the plan
+    # and the plan itself all read them again. The Bronze rows they are made
+    # from are not: the four record types are flattened in one pass over all
+    # the dates, each record carrying the date of its file (which orders the
+    # records of several files that begin on the same day; see
+    # history.prepare_incoming), and each record type reads only its own
+    # column of the Parquet files, so Bronze is read about once either way.
     #
-    # The records of each date are flattened on their own and carry the date
-    # of their file, which is what orders the records of several files that
-    # begin on the same day; see history.prepare_incoming.
-    daily = cache(bronze.filter(func.col("DATADT").isin(dates)))
-    incoming = cache(functools.reduce(DataFrame.unionByName, [
-        read_daily_changes(daily.filter(func.col("DATADT") == day)).withColumn(
-            history.FILE_DATE, func.to_date(func.lit(day))
-        )
-        for day in dates
-    ]))
+    # Caching the Bronze rows as well, and flattening them one date at a time,
+    # is what this replaced. The nested rows of twenty dates took some 7 GB of
+    # a 14 GB heap, and each of the eighty date and record type branches
+    # scanned the whole of that cache, since a filter on a cached frame skips
+    # no partition of it: some ten thousand partitions per batch, and a heap
+    # the batch spent most of its time collecting.
+    daily = bronze.filter(func.col("DATADT").isin(dates))
+    incoming = cache(read_daily_changes(daily, file_date=True))
     incoming = check_incoming_records(incoming, source)
     if len(dates) > 1:
         history.check_file_order(incoming, source)
@@ -2199,7 +2226,6 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
             ),
         )
         uncache(incoming)
-        uncache(daily)
         common.update_metadata_maxdate(spark, config_path, table="MAIN", maxdate=datadt)
         return
 
@@ -2282,7 +2308,6 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
 
     uncache(planned)
     uncache(incoming)
-    uncache(daily)
     common.update_metadata_maxdate(spark, config_path, table="MAIN", maxdate=datadt)
     logger.info(
         "Applied delta file" if len(dates) == 1 else "Applied delta files",
@@ -2495,7 +2520,7 @@ def _period_start(df):
     return places
 
 
-def translate_xml_to_analytics_schema(df):
+def translate_xml_to_analytics_schema(df, keep=()):
     """Transform to analytics schema.
 
     Transforms the data frame so that it follows the analytics schema. The
@@ -2508,6 +2533,8 @@ def translate_xml_to_analytics_schema(df):
     df: pyspark.sql.DataFrame
         A spark data frame that follows the schema auth.017.001.02, or one
         record type of the schema auth.036.001.03.
+    keep: tuple of str, optional
+        Columns of ``df`` that come along after the analytics columns.
     """
 
     df = df \
@@ -2552,7 +2579,7 @@ def translate_xml_to_analytics_schema(df):
         func.col("TechAttrbts.PblctnPrd.Dt"))) \
     .withColumn("tech_relevant_competent_authority", func.col("TechAttrbts.RlvntCmptntAuthrty")) \
     .withColumn("tech_relevant_trading_venue", func.col("TechAttrbts.RlvntTradgVn")) \
-    .select(*ANALYTICS_COLUMNS)
+    .select(*ANALYTICS_COLUMNS, *keep)
 
     return df
 

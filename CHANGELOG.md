@@ -14,6 +14,22 @@ release may change the public API, which `tests/test_public_api.py` lists.
   closed and replaced versions", "Appended the new versions", and then
   "Applied delta file(s)" with the time of the whole. A batch of a backfill
   had been one line followed by many minutes of silence.
+- `firds.read_daily_changes(incoming, file_date=False)`: with `file_date`,
+  every record carries the reference date of its file, so the Bronze
+  partitions of several dates are flattened in one pass. The translation
+  and `read_cancellations` take `keep`, the columns that come along.
+
+### Fixed
+
+- A batch of `firds.update_from_bronze_to_silver_main` no longer caches the
+  raw Bronze rows of its dates, nor flattens them one date and record type
+  at a time. Twenty dates had been some 7 GB of cache and about ten thousand
+  partitions, each branch scanning the whole cache, and a backfill with
+  `batch = 20` spent most of its time collecting garbage before it ran out
+  of memory on a 14 GB heap. The records are now flattened in one pass and
+  only they are cached: twenty delta files of October 2026 are read and
+  checked in 44 seconds into 508 partitions and 3.6 GB. The README says
+  what a batch holds and how a batch too large shows.
 
 ## 0.9.9
 
