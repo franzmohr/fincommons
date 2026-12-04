@@ -12,12 +12,15 @@ A record has a new version when anything the history keeps about it changes, whi
 
 Each level is a Delta table, and a publication is applied to it in one merge whose commit names the publication, so that a level either holds a publication or does not and the last such commit says how far the history has been carried. The two levels are carried forward together, one publication at a time. The rules of the history are written as transformations of data frames independent of the storage, as the FIRDS rules are, and the merge is tested against them.
 
+A merge rewrites every file that holds a version it closes, and because the 26,000 records a delta changes are spread over the whole range of LEIs, that is every file of the Level 1 table. The files it replaced stay on disk until a vacuum deletes them, so the table grows by a copy of itself with every publication while the history in it grows by some ten thousand versions. Carried daily from September to early December 2026, Level 1 took 37 gigabytes on disk for one gigabyte of history, and Level 2 three gigabytes for 87 megabytes. A vacuum of both took eighteen seconds and changed nothing the history says. The history does not need what a vacuum removes, which is time travel: the days it describes are read from the validity of its versions, the commits that name the publications stand in the log, which a vacuum leaves alone, and a run that died between a merge and its commit is resumed by applying the publication again to the current version. The daily job therefore vacuums both levels after each update and keeps one day of files, which holds Level 1 near two copies of itself.
+
 ## Software architecture
 
 Module *gleif* has four parts: *landing* chooses the publications a history needs and downloads them, *bronze* imports them, *history* holds the rules, and *silver* applies them to the Delta tables. One call carries both levels to GLEIF's latest publication, and serves the first run and every daily one alike:
 
 ```python
 gleif.update_gleif(spark, "paths.yaml", start_date="2025-01-01")
+gleif.vacuum_gleif(spark, "paths.yaml", retention_hours=24)
 ```
 
 The entity master data set builds on it and on nothing else for GLEIF: the names, countries and parents of the entities are read from this history, as they stand or as they stood on a day, and the entity master data module keeps no copy of GLEIF of its own. Where the history has not been built, the entity master data update has this module begin it; where it has, the entity master data update only reads it, so this module is run before it to keep it current.
