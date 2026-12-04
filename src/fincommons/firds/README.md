@@ -533,6 +533,20 @@ firds.update_from_bronze_to_silver_main(spark, config_path, compact = 40, batch 
 firds.compact_silver_main(spark, config_path)
 ```
 
+**What a batch holds in memory is its records, flattened into the analytics
+schema and cached for the checks and the plan.**
+
+* Twenty delta files of October 2026 come to about 26 million records and
+  3.6 GB of cache, read and checked in under a minute in a session of 8 cores
+  and 14 GB. The files have grown over the year, so a batch of the same size
+  holds more the later its dates are.
+* A batch too large for the heap costs time before it fails: the session
+  spends its time collecting garbage, the reading of a batch slows down
+  several times over, and only then does it run out of memory. Where a batch
+  is much slower than the one before it, a smaller `batch` is the remedy;
+  a run that died resumes the batch it was in whatever `batch` it is then
+  given.
+
 The rules of a batch:
 
 * The default is one date, which is what a daily run has to apply anyway.
