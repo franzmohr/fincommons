@@ -4,6 +4,19 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `gleif.vacuum_gleif(spark, config_path, retention_hours=168)` deletes the
+  files of the GLEIF history that no recent version reads. Every merge
+  rewrites the entities table, which had grown to 37 GB on disk for 1 GB of
+  history by early December 2026.
+- `addressing.vacuum_delta(spark, ref, retention_hours=168)`, with
+  `VACUUM_RETENTION_HOURS`, `RETENTION_CHECK_CONF`, `held_settings` and
+  `checked_retention`: the vacuum FIRDS had, now shared. FIRDS imports them
+  from there and keeps its names.
+
 ## 0.9.10
 
 ### Added

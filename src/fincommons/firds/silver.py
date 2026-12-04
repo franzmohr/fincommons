@@ -28,6 +28,9 @@ from .landing import (
 )
 from .utilities import (PARTITION_PREFIX, missing_parts, parse_file_name,
                         unimported_listed_files)
+from ..addressing import (RETENTION_CHECK_CONF, VACUUM_RETENTION_HOURS,
+                          checked_retention, held_settings as _held_settings,
+                          vacuum_delta)
 from ..log import context, pipeline_run
 
 logger = logging.getLogger(__name__)
@@ -1039,34 +1042,6 @@ def compaction_file_size(spark, size=OPTIMIZE_FILE_SIZE):
         yield
 
 
-@contextlib.contextmanager
-def _held_settings(spark, settings):
-    """Put ``settings`` in place on the session and restore it afterwards.
-
-    A setting the session carried keeps its value, and one it did not carry is
-    unset again, also when the body raises.
-    """
-    # Read with a default rather than bare, because that is what distinguishes
-    # a setting the session carries from one that merely resolves to Delta's
-    # own default. A bare read raises for a setting that is not there, but
-    # only until Delta's configuration object has been initialised in the JVM
-    # -- the first Delta write does it -- after which it answers with the
-    # default instead and the two cannot be told apart. Restoring that default
-    # as though the session had asked for it would pin the value of the Delta
-    # in use into the session and hide a later one's.
-    previous = {key: spark.conf.get(key, None) for key in settings}
-    for key, value in settings.items():
-        spark.conf.set(key, str(value))
-    try:
-        yield
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                spark.conf.unset(key)
-            else:
-                spark.conf.set(key, value)
-
-
 #: The size a row group of the historical database is filled to, in bytes.
 #:
 #: A row group is the unit a Parquet reader holds in memory: each column of it
@@ -1158,17 +1133,6 @@ def compact_silver_main(spark, config_path):
         table.optimize().executeCompaction()
 
 
-#: How long the files a version no longer needs are kept, in hours, by
-#: default. It is Delta's own default, ``delta.deletedFileRetentionDuration``,
-#: so a week of the history can still be read as it stood.
-VACUUM_RETENTION_HOURS = 168
-
-#: The setting with which Delta refuses a retention below the table's own.
-#: :func:`vacuum_silver_main` lifts it, for the vacuum alone, where it is
-#: asked for a shorter one.
-RETENTION_CHECK_CONF = "spark.databricks.delta.retentionDurationCheck.enabled"
-
-
 def vacuum_silver_main(spark, config_path, retention_hours=VACUUM_RETENTION_HOURS):
     """Delete the files of the historical database no recent version reads.
 
@@ -1207,7 +1171,7 @@ def vacuum_silver_main(spark, config_path, retention_hours=VACUUM_RETENTION_HOUR
         How old a file no longer needed has to be for it to be deleted,
         :data:`VACUUM_RETENTION_HOURS` by default.
     """
-    retention_hours = _checked_retention(retention_hours)
+    retention_hours = checked_retention(retention_hours)
     ref = common.ref_silver_main(config_path)
 
     for _, tag in tagged_commits(spark, ref, limit=RESUME_COMMITS):
@@ -1231,26 +1195,7 @@ def vacuum_silver_main(spark, config_path, retention_hours=VACUUM_RETENTION_HOUR
             retention_hours=retention_hours,
         ),
     )
-    settings = {}
-    if retention_hours < VACUUM_RETENTION_HOURS:
-        settings[RETENTION_CHECK_CONF] = "false"
-    with _held_settings(spark, settings):
-        common.delta_table(spark, ref).vacuum(retention_hours)
-
-
-def _checked_retention(retention_hours):
-    # A bool is an int to Python, and True would be a retention of one hour.
-    if isinstance(retention_hours, bool) or not isinstance(
-        retention_hours, (int, float)
-    ):
-        raise TypeError(
-            f"retention_hours must be a number of hours, not {retention_hours!r}"
-        )
-    if retention_hours < 0:
-        raise ValueError(
-            f"retention_hours must not be negative, not {retention_hours!r}"
-        )
-    return retention_hours
+    vacuum_delta(spark, ref, retention_hours)
 
 
 def _compaction_is_due(compact, day, applied):
