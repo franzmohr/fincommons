@@ -36,6 +36,14 @@ A session that already exists takes none of the settings above. `getOrCreate` ha
 
 Of the four settings this is the one whose failure says nothing at all. A wrong interpreter ends in a `ModuleNotFoundError`, a heap too small in an `OutOfMemoryError`, and both name something; a scratch directory that was ignored merely fills `/tmp` for the length of a backfill and then reports a full disk. The remedy is to read the settings back after the session has been built and to refuse to carry on when one of them did not take. The reading goes through `SparkConf` and not through `spark.conf`: the latter is the registry of the SQL settings, and a core setting that was never given a value is not among them, so asking it for one raises `SQL_CONF_NOT_FOUND` rather than returning a default -- which would turn the check into a crash in precisely the case it exists to catch.
 
+### The network address {#sec-infra-address}
+
+A session in local mode is one process, yet it talks to itself over the network. The block manager, which holds cached blocks and the results of tasks too large to hand back directly, listens on an address of the machine, and the driver fetches from it by that address. By default the address is the one the machine has on its network, chosen when the context starts, so that a session lives on the network the machine was on at that moment. A laptop that joins another wireless network or a VPN during a run takes on another address, and the session goes on asking for the one it no longer has.
+
+What follows depends on what the run is doing when the network changes, which makes it hard to recognise. A stage whose results are small passes, because they come back with the task. A stage whose results are large, such as a count over a merge plan of millions of rows grouped by operation, fails with `TaskResultLost (result lost from block manager)`, after a run of `RetryingBlockTransferor` errors saying that the connection to an address with a port failed. The address is the clue: it is the machine's own and no longer its current one. On 4 December 2026 the daily job applied the weekly full copy of GLEIF Level 1 in 31 minutes and failed on Level 2 after nine, while the same full copies applied in a fresh session the same evening took 30 seconds to import into Bronze and 19 seconds to merge into Level 2. The slow Level 1 was most likely the same failing network, retried until it went through; that was not measured.
+
+The remedy is to bind the driver to the loopback interface with `spark.driver.bindAddress` and `spark.driver.host`, which a local session never needs to leave. A cluster is a different matter, since its executors must reach the driver from other machines, and these settings are for local mode only.
+
 ### A session, in full
 
     import os
@@ -57,6 +65,10 @@ Of the four settings this is the one whose failure says nothing at all. A wrong 
         .config("spark.driver.memory", "30g")
         # 3. The scratch directory, read when the context starts.
         .config("spark.local.dir", "/data/spark-tmp")
+        # 4. Loopback, so that a change of network does not cut the
+        #    session off from its own block manager.
+        .config("spark.driver.bindAddress", "127.0.0.1")
+        .config("spark.driver.host", "127.0.0.1")
         .config("spark.sql.extensions",
                 "io.delta.sql.DeltaSparkSessionExtension")
         .config("spark.sql.catalog.spark_catalog",
@@ -64,7 +76,7 @@ Of the four settings this is the one whose failure says nothing at all. A wrong 
 
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
 
-    # 4. What the session actually got. A session that already existed took
+    # 5. What the session actually got. A session that already existed took
     #    none of the above and said nothing; SparkConf is asked rather than
     #    spark.conf, which raises for a core setting with no value.
     conf = spark.sparkContext.getConf()
