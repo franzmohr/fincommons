@@ -4,6 +4,17 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `firds.update_from_bronze_to_silver_main` logs each phase of a date or a
+  batch of dates when it is done, with its duration: "Read and checked the
+  incoming records", "Planned the changes to the history", "Merged the
+  closed and replaced versions", "Appended the new versions", and then
+  "Applied delta file(s)" with the time of the whole. A batch of a backfill
+  had been one line followed by many minutes of silence.
+
 ## 0.9.9
 
 ### Added

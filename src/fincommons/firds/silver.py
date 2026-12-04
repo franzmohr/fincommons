@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 import contextlib
 import logging
 import os
+import time
 
 import pyspark.sql.functions as func
 from pyspark.sql import DataFrame
@@ -2140,6 +2141,26 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
         ),
     )
 
+    # A batch of a backfill runs for many minutes between the line above and
+    # the next date's, so each phase reports when it is done and how long it
+    # took: reading and checking the records, planning, the merge and the
+    # append. Spark computes lazily, so a phase is timed by the actions run in
+    # it, and a frame an earlier phase did not cache is computed again in the
+    # phase that needs it.
+    started = phase_started = time.monotonic()
+
+    def phase_done(message):
+        nonlocal phase_started
+        now = time.monotonic()
+        logger.info(
+            message,
+            extra=context(
+                module="firds", layer="silver", table="MAIN", datadt=datadt,
+                elapsed=f"{now - phase_started:.1f}s",
+            ),
+        )
+        phase_started = now
+
     # The references to the cached frames are kept, because the blocks are of
     # no use once the date is applied. Rebinding the names would leave them in
     # the cache for the rest of the session, and a backfill applies one file
@@ -2165,6 +2186,7 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
     incoming = check_incoming_records(incoming, source)
     if len(dates) > 1:
         history.check_file_order(incoming, source)
+    phase_done("Read and checked the incoming records")
 
     ref = common.ref_silver_main(config_path)
     committed = committed_steps(spark, ref, label)
@@ -2200,6 +2222,7 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
 
     planned = cache(history.plan_changes(main, incoming))
     history.check_supersession(planned, source)
+    phase_done("Planned the changes to the history")
     table = common.delta_table(spark, ref)
     # The condition is built from the key the history identifies an
     # instrument by, so that it cannot drift away from it.
@@ -2242,6 +2265,7 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
             condition=tag == func.lit(history.REPLACE),
             set={name: func.col(f"src.`{name}`") for name in columns},
         ).execute()
+    phase_done("Merged the closed and replaced versions")
 
     # The file sizing of the append is left to optimizeWrite, which
     # declare_silver_main_layout turns on. The plan carries as many tasks as
@@ -2254,11 +2278,19 @@ def upsert_from_bronze(spark, bronze, config_path: str, dates):
             inserting, ref, mode="append",
             options={"userMetadata": commit_tag(label, "append")},
         )
+    phase_done("Appended the new versions")
 
     uncache(planned)
     uncache(incoming)
     uncache(daily)
     common.update_metadata_maxdate(spark, config_path, table="MAIN", maxdate=datadt)
+    logger.info(
+        "Applied delta file" if len(dates) == 1 else "Applied delta files",
+        extra=context(
+            module="firds", layer="silver", table="MAIN", datadt=datadt,
+            elapsed=f"{time.monotonic() - started:.1f}s",
+        ),
+    )
 
 
 def get_analytical_fields():

@@ -690,6 +690,28 @@ def apply_day(spark, config, datadt, records):
     )
 
 
+def test_applying_a_date_reports_each_phase_and_its_time(spark, config, caplog):
+    """A batch of a backfill runs for many minutes, so the log says when each
+    of its phases is done and how long it took, and then the whole."""
+    start_history(spark, config, full_file(
+        spark, [("ISIN1", "MIC1", "Company X", date(2016, 9, 2))]))
+
+    with caplog.at_level(logging.INFO, logger="fincommons"):
+        apply_day(spark, config, date(2016, 9, 4),
+                  [("ISIN1", "MIC1", "Company X2", date(2016, 9, 4), "ModfdRcrd")])
+
+    timed = [r for r in caplog.records if "elapsed" in getattr(r, "ctx", {})]
+    assert [r.msg for r in timed] == [
+        "Read and checked the incoming records",
+        "Planned the changes to the history",
+        "Merged the closed and replaced versions",
+        "Appended the new versions",
+        "Applied delta file",
+    ]
+    assert all(r.ctx["datadt"] == "2016-09-04" for r in timed)
+    assert all(r.ctx["elapsed"].endswith("s") for r in timed)
+
+
 def fail_once(monkeypatch, module, name):
     """Make ``module.name`` raise the first time it is called."""
     original = getattr(module, name)
