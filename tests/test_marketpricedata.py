@@ -854,8 +854,10 @@ def test_the_commodity_mapping_table_is_shipped_with_the_package():
     table's are, and no identifier may collide with one already in use."""
     commodities = mp.load_list_of_yahoo_commodities()
 
-    assert list(commodities.columns) == ["INSTRID", "yahoo"]
+    assert list(commodities.columns) == ["INSTRID", "yahoo", "currency", "unit"]
     assert len(commodities) > 0
+    assert commodities["currency"].str.fullmatch(r"[A-Z]{3}").all()
+    assert commodities["unit"].str.contains(" per ").all()
     assert commodities["INSTRID"].is_unique
     assert commodities["yahoo"].is_unique
     assert commodities["INSTRID"].str.startswith("CO-").all()
@@ -1696,7 +1698,7 @@ def test_the_further_yahoo_families_are_named_and_kept_apart():
 
     for table, prefix in ((commodities, "CO-"), (volatility, "VOL-"),
                           (indices, "IX-")):
-        assert list(table.columns) == ["INSTRID", "yahoo"]
+        assert list(table.columns)[:2] == ["INSTRID", "yahoo"]
         assert len(table) > 0
         assert table["INSTRID"].is_unique
         assert table["yahoo"].is_unique
@@ -1922,11 +1924,13 @@ def test_the_mapping_table_is_shipped_with_the_package():
 
     # first_date is optional per row: the history a new ticker is asked for
     # when it is not the default (see bronze_yahoo.new_ticker_starts).
-    assert list(tickers.columns) == ["isin", "yahoo", "first_date", "name"]
+    assert list(tickers.columns) == ["isin", "yahoo", "first_date", "name", "currency"]
     assert len(tickers) > 0
     assert tickers["isin"].is_unique
     given = tickers["first_date"].dropna()
     assert given.str.fullmatch(r"\d{4}-\d{2}-\d{2}").all()
+    # currency is optional too: where it is empty, the exchange's applies.
+    assert tickers["currency"].dropna().str.fullmatch(r"[A-Z]{3}|GBp").all()
 
 
 def test_the_mapping_table_pairs_each_instrument_exactly_once():

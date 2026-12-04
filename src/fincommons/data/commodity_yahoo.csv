@@ -1,5 +1,10 @@
-INSTRID,yahoo
-CO-BRENT,BZ=F
-CO-WTI,CL=F
-CO-NATGAS,NG=F
-CO-COPPER,HG=F
+INSTRID,yahoo,currency,unit
+CO-BRENT,BZ=F,USD,US dollars per barrel
+CO-WTI,CL=F,USD,US dollars per barrel
+CO-NATGAS,NG=F,USD,US dollars per MMBtu
+CO-COPPER,HG=F,USD,US dollars per pound
+CO-TTF,TTF=F,EUR,euros per MWh
+CO-ALUMINIUM,ALI=F,USD,US dollars per tonne
+CO-HEATINGOIL,HO=F,USD,US dollars per gallon
+CO-GASOLINE,RB=F,USD,US dollars per gallon
+CO-COCOA,CC=F,USD,US dollars per tonne

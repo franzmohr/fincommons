@@ -143,9 +143,12 @@ INTERBANK_INDEX = {
 #: curve but projected off a curve of its own, which
 #: :func:`read_projection_pillars` reads: the fixing of that tenor
 #: (``IBOR-EUR6M``) at the short end and the swap rates against it
-#: (``IRS-EURIBOR-<tenor>``) beyond.
+#: (``IRS-EURIBOR-<tenor>``) beyond. The krona and krone swaps reference
+#: three month STIBOR and six month NIBOR, as their standard swaps do.
 PROJECTION_INDEX = {
     "EUR": ("EURIBOR", "6M"),
+    "SEK": ("STIBOR", "3M"),
+    "NOK": ("NIBOR", "6M"),
 }
 
 
