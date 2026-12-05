@@ -4,6 +4,15 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `exchangerate.update_exchangerate` reports the most recent `ref_date` of
+  the table on its closing INFO line, `update_exchangerate finished`, as
+  `latest_ref_date`. `exchangerate.latest_ref_date(spark, config_path)`
+  returns it on its own.
+
 ## 0.9.11
 
 ### Added

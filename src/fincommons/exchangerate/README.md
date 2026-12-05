@@ -216,6 +216,8 @@ The all-in-one function `update_exchangerate` updates the entire data set, in th
 2. download the ECB file into the Bronze layer, with `update_bronze_ecb_exchangerate`;
 3. rebuild the Silver table, with `update_silver_exchangerate`. If proprietary data is provided in the `internal` folder, it is used to augment the ECB data set.
 
+When it has finished, its closing INFO line, `update_exchangerate finished`, carries `latest_ref_date`, the most recent day the table reaches. `latest_ref_date(spark, config_path)` returns the same day on its own.
+
 **Note that you should update your internal exchange rate data set prior to running this function.**
 
 ```python

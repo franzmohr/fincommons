@@ -13,6 +13,7 @@ on Spark frames against a Silver table written as Delta.
 from __future__ import annotations
 
 import io
+import logging
 import os
 import uuid
 import zipfile
@@ -509,6 +510,24 @@ def test_the_silver_layer_is_written_into_the_catalogue_where_the_configuration_
     frame = silver(spark, config_path)
     assert len(frame) == 1
     assert rate(frame, "2020-01-01", "EUR", "USD").value == pytest.approx(1.20)
+
+
+def test_the_update_reports_the_latest_day_of_the_table_when_it_finishes(
+    monkeypatch, spark, data_lake, caplog
+):
+    """The closing line says how far the rates reach, without opening the table."""
+    monkeypatch.setattr(ex.silver, "update_bronze_ecb_exchangerate", lambda config_path: None)
+    write_ecb(data_lake, ["2020-01-01", "2020-01-03"], USD=[1.10, 1.12])
+
+    with caplog.at_level(logging.INFO, logger="fincommons"):
+        ex.update_exchangerate(spark, data_lake)
+
+    finished = [r for r in caplog.records
+                if r.getMessage() == "update_exchangerate finished"]
+    assert len(finished) == 1
+    assert finished[0].levelno == logging.INFO
+    assert finished[0].ctx["latest_ref_date"] == "2020-01-03"
+    assert ex.latest_ref_date(spark, data_lake) == "2020-01-03"
 
 
 def test_a_second_update_replaces_the_table_rather_than_adding_to_it(spark, data_lake):
