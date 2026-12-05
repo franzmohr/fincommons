@@ -219,8 +219,13 @@ def plan_publications(publications, start_date, applied=None, months=1,
         # not have its deltas yet, and is waited for.
         # A day bridged that way has no deltas itself; the deltas still run.
         standing = by_when.get(current)
-        running = bridging or (standing is not None
-                               and set(standing.delta) == set(common.LEVELS))
+        # A run resumed on a bridged day has no flag; deltas again within a
+        # week say the same.
+        running = (bridging
+                   or (standing is not None
+                       and set(standing.delta) == set(common.LEVELS))
+                   or (with_deltas is not None
+                       and with_deltas.when - current <= timedelta(days=7)))
         if (running and following is not None and following in later
                 and with_deltas is not None):
             plan.append((following, common.FULL))

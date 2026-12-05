@@ -4,6 +4,18 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Fixed
+
+- `gleif.plan_publications` bridges a second day whose delta is missing
+  when a run is resumed on the first, instead of skipping it.
+- `gleif.history.prepare_incoming` breaks a tie between two records of one
+  key the same way on every run, preferring the deletion, and leaves out a
+  Level 2 record lacking any part of its key, which every publication would
+  have inserted again. The docstrings no longer claim GLEIF writes its times
+  in UTC: many carry the issuer's offset, which is dropped.
+
 ## 0.9.13
 
 ### Added

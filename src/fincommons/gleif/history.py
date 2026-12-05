@@ -100,7 +100,9 @@ def _date(column):
 def _moment(column):
     """A timestamp GLEIF writes as ISO 8601 text, to the second.
 
-    GLEIF writes some with milliseconds and some without, all in UTC.
+    GLEIF writes some with milliseconds and some without, most in UTC but
+    many with the offset of the issuer's time zone, which is dropped: the
+    time is the issuer's wall clock, and so is the day :func:`_date` reads.
     """
     return F.to_timestamp(F.substring(F.col(column), 1, 19),
                           "yyyy-MM-dd'T'HH:mm:ss")
@@ -176,8 +178,9 @@ def prepare_incoming(records: DataFrame, level: str, publication: str,
     """The records of one file, one per key, ready to be set against the history.
 
     A full copy holds one record per key. A delta file may hold two where a
-    record changed twice within its day; the one updated last is kept, and the
-    publication's own record order breaks a tie the same way on every run.
+    record changed twice within its day; the one updated last is kept. A tie
+    is broken by the content, the same way on every run: a deletion before a
+    record without one, then the hashed columns and the rest in order.
 
     Parameters
     ----------
@@ -195,12 +198,20 @@ def prepare_incoming(records: DataFrame, level: str, publication: str,
     hashed = [c for c in content if c not in NOT_HASHED]
     from pyspark.sql.window import Window
 
+    unhashed = [c for c in content if c not in hashed]
     order = Window.partitionBy(*keys).orderBy(
         F.col("last_update_date").desc_nulls_last(),
-        *[F.col(c).asc_nulls_last() for c in hashed])
+        *[F.col(c).desc_nulls_last() for c in unhashed if c == "deleted_at"],
+        *[F.col(c).asc_nulls_last() for c in hashed],
+        *[F.col(c).asc_nulls_last() for c in unhashed if c != "deleted_at"])
+    # A record lacking any part of its key could not be matched to its
+    # version, and would be inserted again by every publication.
+    complete = F.lit(True)
+    for key in keys:
+        complete = complete & F.col(key).isNotNull()
     return (
         records
-        .where(F.col(keys[0]).isNotNull())
+        .where(complete)
         .withColumn("_rank", F.row_number().over(order))
         .where(F.col("_rank") == 1)
         .drop("_rank")
