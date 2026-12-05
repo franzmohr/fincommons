@@ -19,7 +19,7 @@ description:
   purpose: >-
     Who a legal entity is and what it does, from public sources alone: GLEIF says
     who the entity is and who its ultimate parent and fund manager are, and the
-    registers of the ECB, EIOPA and ESMA say which sector it belongs to, in the
+    registers of the ECB, EIOPA, ESMA, the PRA and the FDIC say which sector it belongs to, in the
     manner of Lenoci and Letizia (2021). As it stood on any day since the history
     was begun, so that a report can be described as of its own date.
   usage: >-
@@ -109,14 +109,15 @@ schema:
     mustBe: 0
     dimension: consistency
     severity: error
-  - name: a_subsector_refines_a_ccp_or_a_fund
+  - name: a_subsector_refines_a_ccp_a_fund_or_a_bank
     description: >-
-      Only the list of CCPs and the register of investment funds offer a subsector,
-      so a row of any other sector has none.
+      Only the list of CCPs, the register of investment funds and the lists of
+      banks of the PRA and the FDIC offer a subsector, so a row of any other sector
+      has none.
     type: sql
     query: >-
       SELECT COUNT(*) FROM ${table} WHERE subsector IS NOT NULL AND (sector IS NULL
-      OR sector NOT IN ('CCP', 'IF'))
+      OR sector NOT IN ('CCP', 'IF', 'CDTI'))
     mustBe: 0
     dimension: consistency
     severity: error
@@ -210,8 +211,10 @@ schema:
     description: >-
       Sector of the entity, taken from the narrowest sectoral register it appears
       in: CCP (ESMA CCP list), INUN (EIOPA insurance undertaking), ORPI (EIOPA IORP),
-      CB/CDTI/OFI/MMF or MFI (ECB MFI list, by category), or IF (ECB investment
-      fund register). Empty for an entity no register names.
+      CB/CDTI/OFI/MMF or MFI (ECB MFI list, by category), CDTI (FDIC insured
+      institution, PRA bank or building society), IFRM (PRA designated investment
+      firm), or IF (ECB investment fund register). Empty for an entity no register
+      names.
     customProperties:
     - property: kind
       value: code
@@ -234,6 +237,7 @@ schema:
         - OFI
         - MMF
         - MFI
+        - IFRM
         - IF
       mustBe: 0
       dimension: conformity
@@ -245,8 +249,9 @@ schema:
     semanticType: dimension
     description: >-
       Refinement of sector offered by the register that set it: the type of CCP
-      (EUCCP, T1CCP, T2CCP) for CCPs, or UCIT/AIFD/INVF by UCITS compliance for
-      funds whose sector comes from the ECB fund register.
+      (EUCCP, T1CCP, T2CCP) for CCPs, UCIT/AIFD/INVF by UCITS compliance for
+      funds whose sector comes from the ECB fund register, or USCI (FDIC) and UKCI
+      (PRA) for credit institutions whose sector comes from those lists.
     customProperties:
     - property: kind
       value: code
@@ -256,7 +261,7 @@ schema:
       vendor: fincommons
     quality:
     - name: subsector_is_known
-      description: The subsector is one the list of CCPs or the fund register gives.
+      description: The subsector is one the list of CCPs, the fund register or the lists of the PRA and the FDIC give.
       type: library
       metric: invalidValues
       arguments:
@@ -267,6 +272,8 @@ schema:
         - UCIT
         - AIFD
         - INVF
+        - UKCI
+        - USCI
       mustBe: 0
       dimension: conformity
       severity: error

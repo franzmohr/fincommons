@@ -328,7 +328,7 @@ def update_bronze_ecb_investment_fund(config_path):
     return import_registers(
         common.path_landing_ecb_investment_fund(config_path),
         common.path_bronze_ecb_investment_fund(config_path),
-        EXCEL_EXTENSIONS, lambda path: pandas.read_excel(path, sheet_name=0),
+        EXCEL_EXTENSIONS, read_as_text,
         end_of_investment_fund_period, dated_by_period, "ECB_IF",
     )
 
@@ -664,6 +664,140 @@ def date_undated_ccp_lists(config_path):
     return renamed
 
 
+# PRA
+# --------------------------------------------------------------------------
+
+
+def read_pra_list(path):
+    """One of the PRA's lists of firms, one row per firm, every column as text.
+
+    A list is a csv file of several tables under headings of their own --
+    the banks incorporated in the UK, those incorporated elsewhere that take
+    deposits through a branch in the UK, and so on -- each with a header row
+    of ``Firm Name``, ``FRN`` and an LEI. The LEI of a branch is that of its
+    head office, under the header ``Head Office LEI``. The tables are read
+    into one, with the LEI in ``LEI`` and the heading a firm stands under in
+    ``Section``, so that what the list says about a firm is kept.
+    """
+    import csv
+
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        lines = list(csv.reader(handle))
+    lines = [[c.strip() for c in line] for line in lines]
+    lines = [cells for cells in lines if any(cells)]
+
+    def is_header(cells):
+        return cells is not None and cells[:2] == ["Firm Name", "FRN"]
+
+    rows, section, header = [], None, None
+    for position, cells in enumerate(lines):
+        filled = [c for c in cells if c]
+        if is_header(cells):
+            header = cells
+            continue
+        # One filled cell is a heading outside a table, and within one only
+        # where the header of the next table follows it; otherwise it is a
+        # firm whose FRN and LEI are both missing.
+        following = lines[position + 1] if position + 1 < len(lines) else None
+        if len(filled) == 1 and cells[0] and (header is None or is_header(following)):
+            # A heading: the publisher, the notes, the title and the tables.
+            section, header = cells[0], None
+            continue
+        if header is None or not cells[0]:
+            continue
+        record = dict(zip(header, cells))
+        lei = record.get("LEI") or record.get("Head Office LEI") or None
+        rows.append({"Firm Name": record["Firm Name"], "FRN": record.get("FRN") or None,
+                     "LEI": lei, "Section": section})
+    if not rows:
+        raise ValueError(f"{path!r} holds no firm under a header of 'Firm Name' and 'FRN'")
+    return pandas.DataFrame(rows, columns=["Firm Name", "FRN", "LEI", "Section"]) \
+        .astype("string")
+
+
+def update_bronze_pra_bank(config_path):
+    """Update the PRA's list of banks in the Bronze layer.
+
+    Imports the lists stored by :func:`fincommons.entitymasterdata.landing.download_pra`,
+    or by hand, as ``YYYYMMDD.csv`` under the day the list describes; see
+    :func:`read_pra_list`.
+
+    Returns
+    -------
+    int
+        Number of lists imported.
+    """
+    return import_registers(
+        common.path_landing_pra_bank(config_path), common.path_bronze_pra_bank(config_path),
+        CSV_EXTENSIONS, read_pra_list, reference_date_from_file_name, dated_by_period,
+        "PRA_BANK",
+    )
+
+
+def update_bronze_pra_building_society(config_path):
+    """Update the PRA's list of building societies in the Bronze layer.
+
+    As :func:`update_bronze_pra_bank`.
+
+    Returns
+    -------
+    int
+        Number of lists imported.
+    """
+    return import_registers(
+        common.path_landing_pra_building_society(config_path),
+        common.path_bronze_pra_building_society(config_path),
+        CSV_EXTENSIONS, read_pra_list, reference_date_from_file_name, dated_by_period,
+        "PRA_BUILDING_SOCIETY",
+    )
+
+
+def update_bronze_pra_investment_firm(config_path):
+    """Update the PRA's list of designated investment firms in the Bronze layer.
+
+    As :func:`update_bronze_pra_bank`.
+
+    Returns
+    -------
+    int
+        Number of lists imported.
+    """
+    return import_registers(
+        common.path_landing_pra_investment_firm(config_path),
+        common.path_bronze_pra_investment_firm(config_path),
+        CSV_EXTENSIONS, read_pra_list, reference_date_from_file_name, dated_by_period,
+        "PRA_INVESTMENT_FIRM",
+    )
+
+
+# FDIC
+# --------------------------------------------------------------------------
+
+
+def read_fdic_list(path):
+    """The FDIC's list of institutions as the download stores it, every column as text."""
+    return pandas.read_csv(path, dtype="string", keep_default_na=False, na_values=[""])
+
+
+def update_bronze_fdic(config_path):
+    """Update the FDIC's list of insured institutions in the Bronze layer.
+
+    Imports the lists stored by :func:`fincommons.entitymasterdata.landing.download_fdic`
+    as ``YYYYMMDD.csv`` under the day of the download.
+
+    Returns
+    -------
+    int
+        Number of lists imported.
+    """
+    return import_registers(
+        common.path_landing_fdic_institution(config_path),
+        common.path_bronze_fdic_institution(config_path),
+        CSV_EXTENSIONS, read_fdic_list, reference_date_from_file_name, dated_by_period,
+        "FDIC",
+    )
+
+
 def update_from_landing_to_bronze(config_path):
     """Entity master data: import the registers into the Bronze layer.
 
@@ -698,23 +832,49 @@ def _update_from_landing_to_bronze(config_path, outcome):
     record of the stage states what the run actually brought in. A run that
     imported nothing at all, because the landing zone was never filled, is
     otherwise indistinguishable from one that imported every register.
+
+    A register that fails to import is logged and the others are imported
+    all the same, since a download of EIOPA or ESMA cannot be repeated for a
+    day gone by; the run then raises, naming every register that failed.
     """
-    imported = 0
-
-    # ECB data
-    imported += update_bronze_ecb_investment_fund(config_path)
-    imported += update_bronze_ecb_mfi(config_path)
-    imported += update_bronze_ecb_fvc(config_path)
-    imported += update_bronze_ecb_psri(config_path)
-
-    # EIOPA data
-    imported += update_bronze_eiopa_insurance_undertaking(config_path)
-    imported += update_bronze_eiopa_iorp(config_path)
-
-    # ESMA data
-    imported += update_bronze_esma_ccp(config_path)
-
+    # A lake set up before a register was added lacks its folders.
+    common.create_directory_tree(config_path)
+    imports = (
+        # ECB data
+        ("ECB_IF", update_bronze_ecb_investment_fund),
+        ("ECB_MFI", update_bronze_ecb_mfi),
+        ("ECB_FVC", update_bronze_ecb_fvc),
+        ("ECB_PSRI", update_bronze_ecb_psri),
+        # EIOPA data
+        ("EIOPA_IC", update_bronze_eiopa_insurance_undertaking),
+        ("EIOPA_IORP", update_bronze_eiopa_iorp),
+        # ESMA data
+        ("ESMA_CCP", update_bronze_esma_ccp),
+        # PRA data
+        ("PRA_BANK", update_bronze_pra_bank),
+        ("PRA_BUILDING_SOCIETY", update_bronze_pra_building_society),
+        ("PRA_INVESTMENT_FIRM", update_bronze_pra_investment_firm),
+        # FDIC data
+        ("FDIC", update_bronze_fdic),
+    )
+    imported, failed = 0, []
+    for source, update in imports:
+        try:
+            imported += update(config_path)
+        except Exception:
+            failed.append(source)
+            logger.error(
+                "The register could not be imported, the others are",
+                exc_info=True,
+                extra=context(module="entitymasterdata", layer="bronze", source=source),
+            )
     outcome["imported"] = imported
+    if failed:
+        outcome["failed"] = ", ".join(failed)
+        raise RuntimeError(
+            f"{len(failed)} register(s) could not be imported into the Bronze "
+            f"layer: {', '.join(failed)}; the others were. See the log for why."
+        )
 
 
 #: What this module offers. Importing the registers of the landing zone into
@@ -735,6 +895,8 @@ __all__ = [
     "landing_files",
     "read_as_text",
     "read_eiopa_register",
+    "read_fdic_list",
+    "read_pra_list",
     "reference_date_from_file_name",
     "update_bronze_ecb_fvc",
     "update_bronze_ecb_investment_fund",
@@ -743,6 +905,10 @@ __all__ = [
     "update_bronze_eiopa_insurance_undertaking",
     "update_bronze_eiopa_iorp",
     "update_bronze_esma_ccp",
+    "update_bronze_fdic",
+    "update_bronze_pra_bank",
+    "update_bronze_pra_building_society",
+    "update_bronze_pra_investment_firm",
     "update_from_landing_to_bronze",
     "write_parquet",
 ]

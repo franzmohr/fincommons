@@ -6,8 +6,61 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Added
+
+- `entitymasterdata` reads two registers beyond the Union. The PRA's lists
+  of banks, building societies and designated investment firms in the UK
+  (`download_pra`, `read_pra_list`, `update_bronze_pra_bank`,
+  `update_bronze_pra_building_society`, `update_bronze_pra_investment_firm`)
+  and the FDIC's list of insured institutions in the United States
+  (`download_fdic`, `read_fdic_list`, `update_bronze_fdic`). Banks, building
+  societies and FDIC institutions get the sector `CDTI` with the subsector
+  `UKCI` or `USCI`, designated investment firms the new sector `IFRM`. They
+  rank below the ECB's list of MFIs, the FDIC above the PRA, since the PRA's
+  list carries the London branches of banks of the Union and of the United
+  States under the LEI of their head office. `update_entitymasterdata` and `update_from_landing_to_bronze` run
+  them with the other registers, and `combine_registers` takes them as the
+  optional `pra_bank`, `pra_building_society`, `pra_investment_firm` and
+  `fdic`. Both updates create the folders of the new registers in a lake set
+  up before them, and the downloads create the folder they write into.
+
 ### Fixed
 
+- `entitymasterdata.rebuild_entitymasterdata_history` continues a rebuild
+  that stopped, as its docstring said it would: where the first day it is given
+  is the last day the history holds or after it, the days are applied to it.
+  It began the history again from the first of them instead, which wiped
+  everything before. A rebuild whose days begin after the history's first
+  day but before its last, as after an update overtook a rebuild that
+  stopped, is refused rather than cut the history short; a rebuild over
+  every snapshot always begins afresh.
+- `entitymasterdata.gleif_from_history`, and so `entities_as_of` and a
+  rebuild, read GLEIF for a day before its history was begun as the records
+  in force on its first day. It took the first version of every record,
+  which brought in LEIs and relationships that only appeared later.
+- `entitymasterdata.update_from_landing_to_bronze` imports every register
+  even when one fails, and then raises, naming those that failed. A failure
+  stopped the registers after it, whose EIOPA and ESMA lists cannot be
+  downloaded again for a day gone by.
+- The ECB's lists of investment funds are imported with every column as
+  text, as the other ECB lists are. A column mixing numbers and text was
+  refused by pyarrow, and an identifier could be read as a number.
+- A third-country CCP takes the Tier on its own line of ESMA's list, the
+  nearest one, not the last within reach, which with rows close together
+  could be the next row's.
+- `gleif.apply_publication` refuses a full copy with no records where the
+  history has records in force, instead of closing every one of them
+  (`gleif.check_full_copy`). `update_gleif` checks both levels before it
+  applies either, so that one refused level does not leave the other a
+  publication ahead.
+- `gleif.bronze.import_file` refuses a file that lacks a column of
+  `SOURCE_COLUMNS` which the latest full copy before it delivered (the
+  latest delta, for the deletions only a delta carries), except the deletions
+  a full copy of Level 2 does not carry (`gleif.bronze.MAY_BE_MISSING`). A
+  renamed header became an empty column, which would have opened a new
+  version of every record. A column GLEIF had not yet published when the
+  file was written is left empty, with a warning, so that a history begun
+  years back can still be read.
 - `gleif.applied_publication` searches the whole log of a level for its last
   tag instead of the latest 20 commits. A vacuum writes two commits and the
   daily job vacuums after every run, so about eight runs without a new
@@ -15,7 +68,21 @@ release may change the public API, which `tests/test_public_api.py` lists.
   then have begun the history again from `start_date` and merged that full
   copy over the history that stands. Where the log has been cleaned up past
   the last tag, the newest publication a version was written by is returned,
-  rather than `None`.
+  rather than `None`. Where the levels disagree that way,
+  `gleif.standing_publication` carries on from the later of them, and
+  refuses where one level has no history at all, as
+  applying a full copy again onto a level that has gone past it would close
+  and reopen every entity that came after.
+- `gleif.plan_publications` takes a full copy only from a publication that
+  offers the full file of both levels. One lacking a file was chosen again
+  on every run and failed to download each time. Where only the next day's
+  delta is missing -- a later publication has deltas again -- that day's
+  full copy is read rather than the later publication, which lost the day.
+- `gleif.download_publication` removes a download cut short instead of
+  leaving the partial file in the landing zone.
+- `entitymasterdata.normalised_lei` removes the apostrophe a spreadsheet
+  marks a cell as text with, which one LEI of the PRA's list of banks
+  carried.
 
 ## 0.9.12
 

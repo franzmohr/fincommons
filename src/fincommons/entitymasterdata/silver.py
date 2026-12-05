@@ -1,7 +1,7 @@
 """Entity master data: the combined table in the Silver layer.
 
-GLEIF says who a legal entity is; the registers of the ECB, EIOPA and ESMA say
-what it does. The Silver layer puts the two together, in the manner of Lenoci
+GLEIF says who a legal entity is; the registers of the ECB, EIOPA, ESMA, the
+PRA and the FDIC say what it does. The Silver layer puts the two together, in the manner of Lenoci
 and Letizia (2021): the LEI is the key, GLEIF Level 1 supplies the name and the
 country, the sectoral registers supply the sector, and GLEIF Level 2 supplies
 the ultimate parent and, for a fund, the company that manages it. Only a
@@ -239,9 +239,12 @@ def normalised_lei(column):
     the list of CCPs of September 2026 carried six LEIs with a trailing space,
     which left KDPW_CCP and Euronext Clearing Athens without a sector, and the
     IORP register three in lower case, which did the same to three pension
-    funds. An LEI holds neither blanks nor lower-case letters, so removing the
-    one and raising the other changes no LEI that was well-formed. What is
-    left empty becomes null, the absence of an LEI rather than a key.
+    funds. A spreadsheet also marks a cell as text with a leading
+    apostrophe, which the PRA's list of banks of December 2026 kept in one
+    LEI. An LEI holds neither blanks, apostrophes nor lower-case letters, so
+    removing the first two and raising the last changes no LEI that was
+    well-formed. What is left empty becomes null, the absence of an LEI
+    rather than a key.
 
     Parameters
     ----------
@@ -251,7 +254,7 @@ def normalised_lei(column):
     # \p{Z} catches the non-breaking space a spreadsheet leaves, which \s
     # does not.
     cleaned = func.upper(
-        func.regexp_replace(func.col(column).cast("string"), r"[\s\p{Z}]", "")
+        func.regexp_replace(func.col(column).cast("string"), r"[\s\p{Z}']", "")
     )
     return func.when(cleaned != "", cleaned)
 
@@ -746,12 +749,58 @@ def normalise_esma_ccp(data):
         .transform(lambda data: text_columns(data, ["lei", "sector", "subsector"]))
 
 
+def _normalise_with_sector(data, source, sector, subsector=None):
+    """The entities of a register that says one sector of all of them."""
+    return data.transform(with_silver_names) \
+        .transform(lambda data: with_normalised_lei(data, source)) \
+        .filter(func.col("lei").isNotNull()) \
+        .withColumn("sector", func.lit(sector)) \
+        .withColumn("subsector", func.lit(subsector).cast("string")) \
+        .transform(lambda data: text_columns(data, ["lei", "sector", "subsector"]))
+
+
+def normalise_pra_bank(data):
+    """The banks of one PRA list of banks: credit institutions, ``CDTI``, ``UKCI``.
+
+    The subsector ``UKCI`` tells a credit institution the PRA lists apart from
+    one the ECB lists, whose subsector is empty, so that a count of credit
+    institutions over time does not jump when the PRA's lists begin.
+
+    A bank incorporated outside the UK stands on the list for its branch in
+    the UK, under the LEI of its head office, which is the entity that holds
+    the authorisation and so the one described.
+    """
+    return _normalise_with_sector(data, "PRA_BANK", "CDTI", "UKCI")
+
+
+def normalise_pra_building_society(data):
+    """The building societies of one PRA list: credit institutions, ``CDTI``, ``UKCI``."""
+    return _normalise_with_sector(data, "PRA_BUILDING_SOCIETY", "CDTI", "UKCI")
+
+
+def normalise_pra_investment_firm(data):
+    """The firms of the PRA's list of designated investment firms: ``IFRM``."""
+    return _normalise_with_sector(data, "PRA_INVESTMENT_FIRM", "IFRM")
+
+
+def normalise_fdic(data):
+    """The institutions the FDIC insures: credit institutions, ``CDTI``, ``USCI``.
+
+    Every class of institution the FDIC insures takes deposits -- commercial
+    banks, savings banks and savings associations, and the insured branches
+    of foreign banks -- so every one is a credit institution. An institution
+    the FDIC knows no LEI of is not taken in, as in every register.
+    """
+    return _normalise_with_sector(data, "FDIC", "CDTI", "USCI")
+
+
 # Combining the registers
 # --------------------------------------------------------------------------
 
 
 def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
-                      mic_lei=None):
+                      mic_lei=None, pra_bank=None, pra_building_society=None,
+                      pra_investment_firm=None, fdic=None):
     """Combine the registers into the public entity master data, one row per LEI.
 
     The arguments are the registers as the ``normalise_`` functions of this
@@ -772,6 +821,10 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
     mic_lei: pyspark.sql.DataFrame, optional
         :func:`normalise_gleif_mic_lei`. Where it is left out ``mic`` is empty
         for every entity, so the table has the same shape either way.
+    pra_bank, pra_building_society, pra_investment_firm, fdic: pyspark.sql.DataFrame, optional
+        :func:`normalise_pra_bank`, :func:`normalise_pra_building_society`,
+        :func:`normalise_pra_investment_firm` and :func:`normalise_fdic`. A
+        register left out contributes nothing.
     """
     # The fund register makes two different kinds of statement, and only one of
     # them is contested. The sector is a claim about what the entity is, which
@@ -817,7 +870,22 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
         .unionByName(inun.withColumn("_source_rank", func.lit(2)), allowMissingColumns=True) \
         .unionByName(orpi.withColumn("_source_rank", func.lit(3)), allowMissingColumns=True) \
         .unionByName(mfi.withColumn("_source_rank", func.lit(4)), allowMissingColumns=True) \
-        .unionByName(invfund.withColumn("_source_rank", func.lit(5)), allowMissingColumns=True)
+        .unionByName(invfund.withColumn("_source_rank", func.lit(7)), allowMissingColumns=True)
+    # The registers of the PRA and the FDIC rank just below the list of MFIs:
+    # like it, each says what kind of institution its entities are, and they
+    # cover other jurisdictions, so an entity stands in two of them mostly
+    # where a bank of the Union has a branch in the UK, under the LEI of its
+    # head office. The ECB's description of it wins then, being the one of
+    # its home, and the narrower where it is not a credit institution. For
+    # the same reason the FDIC ranks above the PRA: an American bank with a
+    # branch in London stands in both, and is an American bank (USCI).
+    for register, rank in ((fdic, 5), (pra_bank, 6), (pra_building_society, 6),
+                           (pra_investment_firm, 6)):
+        if register is not None:
+            sector = sector.unionByName(
+                register.select("lei", "sector", "subsector")
+                .withColumn("_source_rank", func.lit(rank)),
+                allowMissingColumns=True)
 
     # The rank settles which register describes the entity. Within one register
     # it settles nothing, and a register can carry an LEI twice: a central
@@ -892,6 +960,12 @@ SNAPSHOT_REGISTERS = {
     "orpi": (common.path_bronze_eiopa_iorp, normalise_eiopa_iorp),
     "mfi": (common.path_bronze_ecb_mfi, normalise_ecb_mfi),
     "invfund": (common.path_bronze_ecb_investment_fund, normalise_ecb_investment_fund),
+    "pra_bank": (common.path_bronze_pra_bank, normalise_pra_bank),
+    "pra_building_society": (common.path_bronze_pra_building_society,
+                             normalise_pra_building_society),
+    "pra_investment_firm": (common.path_bronze_pra_investment_firm,
+                            normalise_pra_investment_firm),
+    "fdic": (common.path_bronze_fdic_institution, normalise_fdic),
 }
 
 
@@ -905,6 +979,10 @@ REGISTER_COLUMNS = {
     "orpi": ["lei", "sector"],
     "mfi": ["lei", "sector"],
     "invfund": ["lei", "sector", "subsector", "if_policy", "if_type", "if_ucits_compl"],
+    "pra_bank": ["lei", "sector", "subsector"],
+    "pra_building_society": ["lei", "sector", "subsector"],
+    "pra_investment_firm": ["lei", "sector", "subsector"],
+    "fdic": ["lei", "sector", "subsector"],
 }
 
 #: What each register is, for the warning that it is missing.
@@ -914,6 +992,10 @@ REGISTER_NAMES = {
     "orpi": "EIOPA's register of IORPs",
     "mfi": "the ECB's list of MFIs",
     "invfund": "the ECB's list of investment funds",
+    "pra_bank": "the PRA's list of banks",
+    "pra_building_society": "the PRA's list of building societies",
+    "pra_investment_firm": "the PRA's list of designated investment firms",
+    "fdic": "the FDIC's list of insured institutions",
 }
 
 
@@ -1137,15 +1219,11 @@ def gleif_from_history(spark, config_path, day=None):
             begun = datetime.strptime(begun, "%Y%m%d-%H%M").date()
             as_of = max(day, begun)
             read_as_of = as_of if read_as_of is None else max(read_as_of, as_of)
-            if day < begun:
-                # Before the history began, each record as it was begun with:
-                # its first version, whatever day that version starts.
-                first = Window.partitionBy(*gleif_history.KEYS[level]) \
-                    .orderBy(func.col(gleif_history.VALID_FROM))
-                current = versions.withColumn("_rank", func.row_number().over(first)) \
-                    .where(func.col("_rank") == 1).drop("_rank")
-            else:
-                current = gleif_history.records_as_of(versions, as_of)
+            # Before the history began, the state it was begun with: the
+            # records in force on its first day. Not the first version of
+            # every record, which would take in LEIs and relationships that
+            # only appeared later.
+            current = gleif_history.records_as_of(versions, as_of)
         frames.append(current)
 
     entities, relationships = frames
@@ -1579,7 +1657,15 @@ def rebuild_entitymasterdata_history(spark, config_path, days = None):
     stands by the next :func:`update_silver_entitymasterdata`.
 
     A run that stops leaves the history carried forward to the last day it
-    applied, which a second run with the remaining days continues from.
+    applied, which a second run with the remaining days continues from:
+    where the first of ``days`` is the last day the history holds or after
+    it, they are applied to it rather than begun afresh (the last day again
+    replaces what it recorded). A rebuild over all of the snapshots, with
+    ``days`` left out, always begins the history again, as does one whose
+    first day is on or before the first day the history holds. Other days
+    that begin in between are refused, since begun afresh they would drop every version before them --
+    a rebuild that stopped and was overtaken by an update before it was
+    re-run, say.
 
     Parameters
     ----------
@@ -1604,6 +1690,7 @@ def rebuild_entitymasterdata_history(spark, config_path, days = None):
     """
     ref = common.ref_silver_public(config_path)
     check_history_table(spark, ref, "public")
+    every_snapshot = days is None
     days = sorted({history.as_date(d) for d in (history_days(config_path)
                                                 if days is None else days)})
     if not days:
@@ -1618,14 +1705,36 @@ def rebuild_entitymasterdata_history(spark, config_path, days = None):
         config_path=config_path,
         days=len(days),
     ) as outcome:
-        # The history begins again: the first day is written over what stood
-        # before, and its commit is then the latest tagged one, which the
-        # last day applied is read from. The versions replaced stay readable
-        # by Delta's time travel until they are vacuumed.
+        # A run that stopped is continued: days that all come after the last
+        # one applied are carried on from it. Otherwise the history begins
+        # again: the first day is written over what stood before, and its
+        # commit is then the latest tagged one, which the last day applied is
+        # read from. The versions replaced stay readable by Delta's time
+        # travel until they are vacuumed.
+        from ..addressing import read_delta
+
+        last = applied_day(spark, ref, "public")
+        continued = not every_snapshot and last is not None and days[0] >= last
+        if last is not None and not continued and not every_snapshot:
+            # Days that begin after the history does but before its last day
+            # cannot be applied to it, and begun afresh they would drop every
+            # version before them: a rebuild that stopped and was overtaken by
+            # an update, re-run with the days it had left.
+            first = read_delta(spark, ref).agg(func.min(history.VALID_FROM)).first()[0]
+            if first is not None and days[0] > first:
+                raise ValueError(
+                    f"The public history runs from {first.isoformat()} to "
+                    f"{last.isoformat()}, and the rebuild would begin it again on "
+                    f"{days[0].isoformat()}, dropping what came before. Rebuild over "
+                    f"every snapshot (days left out), or give days from "
+                    f"{first.isoformat()} on."
+                )
+        outcome["continued"] = continued
         steps = []
         for position, day in enumerate(days):
             build, _ = entities_as_of(spark, config_path, day)
-            step = apply_day(spark, ref, "public", build, day, begin=position == 0)
+            step = apply_day(spark, ref, "public", build, day,
+                             begin=position == 0 and not continued)
             steps.append({"day": day, **step})
             logger.info(
                 "Applied a day to the public history",
@@ -1878,10 +1987,14 @@ def update_entitymasterdata(spark, config_path, gleif_start_date = None,
 
 def _update_entitymasterdata(spark, config_path, gleif_start_date, file_format):
     """Do the work of :func:`update_entitymasterdata`."""
+    # The folders of registers added since the lake was set up, which the
+    # downloads and the imports would otherwise find missing.
+    common.create_directory_tree(config_path)
     # GLEIF, from fincommons.gleif: begun there where it is missing, read as
     # it stands otherwise.
     take_gleif(spark, config_path, gleif_start_date)
-    # The list of CCPs and the registers of the ECB and EIOPA are the downloads
+    # The list of CCPs and the registers of the ECB, EIOPA, the PRA and the
+    # FDIC are the downloads
     # that run without being asked for, so an environment without access to
     # them -- a cluster without internet access, a host that is down, a page
     # that has changed -- must not stop the update. The Bronze layer keeps the
@@ -1896,6 +2009,9 @@ def _update_entitymasterdata(spark, config_path, gleif_start_date, file_format):
         (download_eiopa_insurance_undertaking, "EIOPA_IC",
          "EIOPA's register of insurance undertakings"),
         (download_eiopa_iorp, "EIOPA_IORP", "EIOPA's register of IORPs"),
+        (download_pra, "PRA", "The PRA's lists of banks, building societies "
+                              "and investment firms"),
+        (download_fdic, "FDIC", "The FDIC's list of insured institutions"),
     )
     for download, source, register in unasked:
         try:
@@ -1961,6 +2077,10 @@ __all__ = [
     "normalise_eiopa_insurance_undertaking",
     "normalise_eiopa_iorp",
     "normalise_esma_ccp",
+    "normalise_fdic",
+    "normalise_pra_bank",
+    "normalise_pra_building_society",
+    "normalise_pra_investment_firm",
     "gleif_from_history",
     "gleif_history_held",
     "require_gleif_history",

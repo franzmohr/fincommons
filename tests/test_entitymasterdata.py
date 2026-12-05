@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime
 import io
+import json
 import logging
 import os
 import shutil
@@ -429,6 +430,8 @@ def test_the_update_carries_on_when_the_list_of_ccps_cannot_be_downloaded(
     monkeypatch.setattr(silver, "download_ecb_investment_fund", unreachable)
     monkeypatch.setattr(silver, "download_ecb_fvc", unreachable)
     monkeypatch.setattr(silver, "download_ecb_psri", unreachable)
+    monkeypatch.setattr(silver, "download_pra", unreachable)
+    monkeypatch.setattr(silver, "download_fdic", unreachable)
     monkeypatch.setattr(silver, "update_from_landing_to_bronze",
                         lambda config_path: stages.append("bronze"))
     monkeypatch.setattr(silver, "update_silver_entitymasterdata_public",
@@ -442,7 +445,7 @@ def test_the_update_carries_on_when_the_list_of_ccps_cannot_be_downloaded(
     assert stages == ["gleif", "bronze", "public", "main"]
     failed = [r.getMessage() for r in caplog.records
               if "could not be downloaded" in r.getMessage()]
-    assert len(failed) == 7
+    assert len(failed) == 9
 
 
 def test_the_response_is_closed_when_the_download_fails(monkeypatch, data_lake):
@@ -608,6 +611,20 @@ def test_a_recognised_ccp_keeps_its_tier_and_a_recognition_again_counts():
         "213800QL3V1PYPQMLU38": {"current": True, "tier": "1"},
         "F226TOH6YD6XJB17KS62": {"current": True, "tier": "2"},
     }
+
+
+def test_a_ccp_takes_the_tier_on_its_own_line_when_rows_are_close():
+    """With single-line rows 10 points apart, the Tier of the next row is
+    within reach of an LEI too; the one on its own line is the nearest."""
+    close = pdf([(60, 520, "Table"), (84, 520, "1:"),
+                 (95, 520, "List of CCPs established in a third country"),
+                 (285, 500, "549300ZD7BBOVZFVHK49"), (700, 500, "Tier 2"),
+                 (285, 490, "F226TOH6YD6XJB17KS62"), (700, 490, "Tier 1")])
+
+    ccps = em.ccps_from_pdf(close)
+
+    assert ccps["549300ZD7BBOVZFVHK49"]["tier"] == "2"
+    assert ccps["F226TOH6YD6XJB17KS62"]["tier"] == "1"
 
 
 def test_the_list_of_ccps_holds_the_current_ccps_of_both_lists(monkeypatch):
@@ -1355,6 +1372,23 @@ def test_an_mfi_postcode_is_kept_as_the_register_writes_it(data_lake):
     assert written["POSTAL"].tolist() == ["00187", "1012 AB", "1010"]
 
 
+def test_a_list_of_investment_funds_is_imported_as_text(data_lake):
+    """A column mixing numbers and text, as a postcode does, is refused by
+    pyarrow unless it is read as text, and an identifier read as a number
+    loses what makes it one."""
+    frame = pandas.DataFrame({"LEI": ["LEI1", "LEI2"], "Postal Code": [1010, "1012 AB"],
+                              "ID": [12345, "AT0001"]})
+    frame.to_excel(os.path.join(em.path_landing_ecb_investment_fund(data_lake),
+                                "IF_2026_03.xlsx"), index=False)
+
+    assert em.update_bronze_ecb_investment_fund(data_lake) == 1
+
+    folder = em.path_bronze_ecb_investment_fund(data_lake)
+    written = pandas.read_parquet(os.path.join(folder, os.listdir(folder)[0]))
+    assert written["Postal Code"].tolist() == ["1010", "1012 AB"]
+    assert written["ID"].tolist() == ["12345", "AT0001"]
+
+
 def test_the_registers_are_imported_in_one_call(data_lake):
     write_ecb_investment_fund(data_lake, ["LEI1"])
     write_ecb_mfi(data_lake, [("LEI2", "Credit Institution")])
@@ -1388,6 +1422,311 @@ def test_the_import_carries_on_when_the_list_of_ccps_was_not_downloaded(data_lak
     assert len(os.listdir(em.path_bronze_ecb_mfi(data_lake))) == 1
 
 
+def test_a_register_that_fails_to_import_does_not_keep_the_others_out(
+        monkeypatch, data_lake):
+    """EIOPA and ESMA cannot be downloaded again for a day gone by, so the
+    registers after one that fails are imported all the same, and the run
+    then says which failed."""
+    from fincommons.entitymasterdata import bronze
+
+    write_ecb_investment_fund(data_lake, ["LEI1"])
+    write_ecb_mfi(data_lake, [("LEI2", "Credit Institution")])
+    write_eiopa(data_lake, ["LEI3"])
+    write_iorp(data_lake, [])
+    write_ccp(data_lake, [("LEI4", "CCP", "EUCCP")])
+    def broken(config_path):
+        raise ValueError("a workbook that cannot be read")
+    monkeypatch.setattr(bronze, "update_bronze_ecb_investment_fund", broken)
+
+    with pytest.raises(RuntimeError, match="ECB_IF"):
+        em.update_from_landing_to_bronze(data_lake)
+
+    assert os.listdir(em.path_bronze_ecb_investment_fund(data_lake)) == []
+    for folder in [
+        em.path_bronze_ecb_mfi(data_lake),
+        em.path_bronze_eiopa_insurance_undertaking(data_lake),
+        em.path_bronze_esma_ccp(data_lake),
+    ]:
+        assert len(os.listdir(folder)) == 1
+
+
+# The PRA and the FDIC
+# --------------------------------------------------------------------------
+
+
+def pra_csv(title, tables, quoted=True):
+    """A PRA list as the Bank of England publishes it: notes, a title with its
+    day, and tables of firms under headings of their own. ``tables`` is a list
+    of (heading, LEI header, rows of (name, FRN, LEI))."""
+    q = (lambda v: f'"{v}"') if quoted else (lambda v: v)
+    lines = ['﻿"BANK OF ENGLAND (PRA)",,',
+             '"This document provides a list of Authorised Firms.",,', ",,",
+             f'"{title}",,', ",,"]
+    for heading, lei_header, rows in tables:
+        lines += [f'"{heading}",,', ",,", ",".join(q(c) for c in ("Firm Name", "FRN", lei_header))]
+        lines += [",".join(q(c) for c in row) for row in rows]
+        lines.append(",,")
+    return "\n".join(lines) + "\n"
+
+
+BANKS_DEC = pra_csv("List of PRA-regulated Banks as at  01 December 2026", [
+    ("Banks incorporated in the UK authorised to accept deposits", "LEI",
+     [("Alpha Bank Plc", "149025", "LEI1"), ("Beta Bank Limited", "1004742", "")]),
+    ("Banks incorporated outside the UK authorised to accept deposits through a branch in the UK",
+     "Head Office LEI", [("Gamma Bank AG", "204567", "LEI2")]),
+])
+
+
+def write_pra(config_path, kind, text, day="20261201"):
+    folder = {"bank": em.path_landing_pra_bank,
+              "building_society": em.path_landing_pra_building_society,
+              "investment_firm": em.path_landing_pra_investment_firm}[kind](config_path)
+    with open(os.path.join(folder, f"{day}.csv"), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def write_fdic(config_path, rows, day="20261205"):
+    frame = pandas.DataFrame(rows, columns=["CERT", "NAME", "LEI"])
+    frame.to_csv(os.path.join(em.path_landing_fdic_institution(config_path), f"{day}.csv"),
+                 index=False)
+
+
+def test_a_pra_list_is_read_table_by_table_with_the_lei_of_a_branch_its_head_office(tmp_path):
+    path = tmp_path / "20261201.csv"
+    path.write_text(BANKS_DEC, encoding="utf-8")
+
+    frame = em.read_pra_list(str(path))
+
+    assert frame["Firm Name"].tolist() == ["Alpha Bank Plc", "Beta Bank Limited", "Gamma Bank AG"]
+    assert frame["LEI"].tolist()[0] == "LEI1" and pandas.isna(frame["LEI"].tolist()[1])
+    assert frame["LEI"].tolist()[2] == "LEI2"
+    assert frame["Section"].tolist()[2].startswith("Banks incorporated outside the UK")
+    assert frame["FRN"].tolist() == ["149025", "1004742", "204567"]
+
+
+def test_an_older_pra_list_without_quotes_is_read_the_same(tmp_path):
+    path = tmp_path / "20260201.csv"
+    path.write_text(pra_csv("List of PRA-regulated Banks as at 01 February 2026", [
+        ("Banks incorporated in the UK authorised to accept deposits", "LEI",
+         [("Alpha Bank Plc", "149025", "LEI1")])], quoted=False), encoding="utf-8")
+
+    assert em.read_pra_list(str(path))["LEI"].tolist() == ["LEI1"]
+
+
+def test_the_day_a_pra_list_describes_is_read_off_its_title():
+    assert em.pra_reference_date(BANKS_DEC) == datetime.date(2026, 12, 1)
+    with pytest.raises(ValueError, match="as at"):
+        em.pra_reference_date("Firm Name,FRN,LEI")
+
+
+PRA_PAGE = (
+    '<a href="/-/media/pra/2026/banks-list-2611.csv">Nov</a>'
+    '<a href="/-/media/pra/2026/banks-list-2612.csv?la=en">Dec</a>'
+    '<a href="/-/media/pra/2026/building-societies-list-2612.csv">BS</a>'
+    '<a href="/-/media/pra/2025/list-of-designated-firms.csv">DIF</a>'
+    '<a href="/-/media/pra/2026/insurers-list-2612.csv">Insurers</a>'
+)
+
+
+def serve_pra(monkeypatch, files):
+    """The page of the PRA, and the lists it links: a URL's ending maps to its
+    text, and a list that is not there is a 404."""
+    fetched = []
+
+    def get(url, **options):
+        assert options["timeout"] and options["headers"]["User-Agent"]
+        fetched.append(url)
+        if url == em.PRA_LISTS_URL:
+            return FakePage(PRA_PAGE)
+        for ending, text in files.items():
+            if url.endswith(ending):
+                return FakePage(text)
+        return FakePage("not found", status=404)
+
+    monkeypatch.setattr("fincommons.entitymasterdata.landing.requests.get", get)
+    return fetched
+
+
+def test_the_pra_lists_not_yet_held_are_stored_under_their_day(monkeypatch, data_lake):
+    nov = BANKS_DEC.replace("01 December 2026", "01 November 2026")
+    bs = pra_csv("List of PRA-regulated Building Societies as at 01 December 2026", [
+        ("Building Societies incorporated in the UK", "LEI", [("Delta BS", "206026", "LEI3")])])
+    dif = pra_csv("List of PRA-regulated Designated Investment Firms as at 01 August 2026", [
+        ("", "LEI", [("Epsilon International", "124431", "LEI4")])])
+    fetched = serve_pra(monkeypatch, {"banks-list-2611.csv": nov,
+                                      "banks-list-2612.csv": BANKS_DEC,
+                                      "list-of-designated-firms.csv": dif})
+    # November is held already; the list of building societies is linked but
+    # not served.
+    os.makedirs(em.path_bronze_pra_bank(data_lake), exist_ok=True)
+    open(os.path.join(em.path_bronze_pra_bank(data_lake), "2026-11-01.parquet"), "w").close()
+
+    stored = em.download_pra(data_lake)
+
+    assert sorted(os.path.relpath(p, em.path_landing_pra(data_lake)) for p in stored) == [
+        os.path.join("bank", "20261201.csv"),
+        os.path.join("investment_firm", "20260801.csv")]
+    assert not any(url.endswith("banks-list-2611.csv") for url in fetched)
+    assert not any("insurers" in url for url in fetched)
+
+    em.update_from_landing_to_bronze(data_lake)
+    assert em.download_pra(data_lake) == []
+
+
+class FakeApi(FakePage):
+    def __init__(self, body):
+        super().__init__(json.dumps(body))
+        self.body = body
+
+    def json(self):
+        return self.body
+
+
+def serve_fdic(monkeypatch, institutions, total=None, page=2):
+    calls = []
+
+    def get(url, **options):
+        assert url == em.FDIC_INSTITUTIONS_URL and options["params"]["filters"] == "ACTIVE:1"
+        calls.append(options["params"]["offset"])
+        start = options["params"]["offset"]
+        rows = institutions[start:start + page]
+        return FakeApi({"meta": {"total": len(institutions) if total is None else total},
+                        "data": [{"data": r} for r in rows]})
+
+    monkeypatch.setattr("fincommons.entitymasterdata.landing.requests.get", get)
+    monkeypatch.setattr(em.landing, "FDIC_PAGE", page)
+    return calls
+
+
+def test_the_fdic_institutions_are_downloaded_page_by_page_under_the_day(
+        monkeypatch, data_lake):
+    monkeypatch.setattr(em.landing, "FDIC_MINIMUM", 3)
+    institutions = [{"CERT": 1, "NAME": "One Bank", "LEI": "LEI1", "FED_RSSD": "11"},
+                    {"CERT": 2, "NAME": "Two Bank", "LEI": "", "FED_RSSD": "22"},
+                    {"CERT": 3, "NAME": "Three Bank", "LEI": None, "FED_RSSD": "33"}]
+    calls = serve_fdic(monkeypatch, institutions)
+
+    path = em.download_fdic(data_lake, today=datetime.date(2026, 12, 5))
+
+    assert calls == [0, 2]
+    assert os.path.basename(path) == "20261205.csv"
+    frame = em.read_fdic_list(path)
+    assert frame["CERT"].tolist() == ["1", "2", "3"]
+    assert frame["LEI"].tolist()[0] == "LEI1" and frame["LEI"].isna().tolist()[1:] == [True, True]
+
+
+def test_an_fdic_answer_with_too_few_institutions_stores_nothing(monkeypatch, data_lake):
+    serve_fdic(monkeypatch, [{"CERT": 1, "NAME": "One Bank", "LEI": "LEI1"}])
+
+    with pytest.raises(ValueError, match="fewer than"):
+        em.download_fdic(data_lake, today=datetime.date(2026, 12, 5))
+    assert os.listdir(em.path_landing_fdic_institution(data_lake)) == []
+
+
+def test_a_pra_list_that_is_not_one_does_not_keep_the_others_out(monkeypatch, data_lake):
+    """The page has linked months it does not serve, and a server can answer
+    such a link with a page of its own and a success status."""
+    serve_pra(monkeypatch, {"banks-list-2611.csv": "<html>Page not found</html>",
+                            "banks-list-2612.csv": BANKS_DEC})
+
+    with pytest.raises(ValueError, match="banks-list-2611.csv"):
+        em.download_pra(data_lake)
+
+    assert os.listdir(em.path_landing_pra_bank(data_lake)) == ["20261201.csv"]
+
+
+def test_an_mfi_of_another_category_keeps_it_over_a_pra_or_fdic_bank(spark, data_lake):
+    """The ECB's description of an institution of the Union wins over that
+    of the list of its UK branch."""
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["Alpha"], ["DE"])
+    write_gleif_level_2(spark, data_lake, [])
+    write_ecb_mfi(data_lake, [("LEI1", "Money Market Fund")])
+    write_pra(data_lake, "bank", BANKS_DEC)
+    write_fdic(data_lake, [("1", "Alpha Bank", "LEI1")])
+    em.update_from_landing_to_bronze(data_lake)
+
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+
+    row = entity(public(spark, data_lake), "LEI1")
+    assert row.sector == "MMF" and pandas.isna(row.subsector)
+
+
+def test_a_lake_set_up_before_the_pra_and_the_fdic_gets_their_folders(data_lake):
+    """The folders of a register added since the lake was set up are created
+    by the import, which would otherwise fail on every one of them."""
+    import shutil
+
+    for path in (em.path_landing_pra, em.path_landing_fdic,
+                 em.path_bronze_pra, em.path_bronze_fdic):
+        shutil.rmtree(path(data_lake))
+
+    em.update_from_landing_to_bronze(data_lake)
+
+    assert os.path.isdir(em.path_landing_pra_bank(data_lake))
+    assert os.path.isdir(em.path_bronze_fdic_institution(data_lake))
+
+
+def test_an_american_bank_with_a_london_branch_is_an_american_bank(spark, data_lake):
+    """The PRA lists a branch under the LEI of its head office, so a bank the
+    FDIC insures can stand on both lists; the FDIC, its home, describes it."""
+    write_gleif_level_1(spark, data_lake, ["LEI2"], ["Gamma"], ["US"])
+    write_gleif_level_2(spark, data_lake, [])
+    write_pra(data_lake, "bank", BANKS_DEC)
+    write_fdic(data_lake, [("1", "Gamma Bank", "LEI2")])
+    em.update_from_landing_to_bronze(data_lake)
+
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+
+    row = entity(public(spark, data_lake), "LEI2")
+    assert (row.sector, row.subsector) == ("CDTI", "USCI")
+
+
+def test_a_pra_list_with_a_firm_lacking_frn_and_lei_keeps_the_rows_after_it(tmp_path):
+    """A firm row with only its name filled is not a heading."""
+    path = tmp_path / "list.csv"
+    path.write_text(pra_csv("List of PRA-regulated Banks as at 01 December 2026", [
+        ("Banks incorporated in the UK authorised to accept deposits", "LEI",
+         [("Alpha Bank Plc", "", ""), ("Aleph Bank Plc", "", ""),
+          ("Beta Bank Limited", "1004742", "LEI2"), ("Bet Bank Plc", "", "")]),
+        ("Banks incorporated outside the UK", "Head Office LEI",
+         [("Gamma Bank AG", "204567", "LEI3")])]),
+        encoding="utf-8")
+
+    table = em.read_pra_list(str(path))
+
+    assert list(table["Firm Name"]) == [
+        "Alpha Bank Plc", "Aleph Bank Plc", "Beta Bank Limited", "Bet Bank Plc", "Gamma Bank AG"]
+    assert table["Section"].iloc[-1] == "Banks incorporated outside the UK"
+
+
+def test_the_banks_of_the_pra_and_the_fdic_are_credit_institutions(spark, data_lake):
+    """A UK bank and a US bank are credit institutions, a designated investment
+    firm an investment firm, and the head office of a branch in the UK that the
+    ECB lists as an MFI keeps the ECB's description, which is the same."""
+    write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5", "LEI6"],
+                        ["Alpha", "Gamma", "Delta", "Epsilon", "Zeta", "Eta"],
+                        ["GB", "DE", "GB", "GB", "US", "US"])
+    write_gleif_level_2(spark, data_lake, [])
+    write_ecb_mfi(data_lake, [("LEI2", "Credit Institution")])
+    write_pra(data_lake, "bank", BANKS_DEC)
+    write_pra(data_lake, "building_society", pra_csv(
+        "List of PRA-regulated Building Societies as at 01 December 2026", [
+            ("Building Societies incorporated in the UK", "LEI", [("Delta BS", "206026", "LEI3")])]))
+    write_pra(data_lake, "investment_firm", pra_csv(
+        "List of PRA-regulated Designated Investment Firms as at 01 August 2026", [
+            ("", "LEI", [("Epsilon International", "124431", "LEI4")])]), day="20260801")
+    write_fdic(data_lake, [("1", "Zeta Bank", "LEI5"), ("2", "Theta Bank", "")])
+    em.update_from_landing_to_bronze(data_lake)
+
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+
+    table = em.history.current_records(em.connect_to_entitymasterdata(spark, data_lake, "public"))
+    assert {row.lei: (row.sector, row.subsector) for row in table.collect()} == {
+        "LEI1": ("CDTI", "UKCI"), "LEI2": ("CDTI", None), "LEI3": ("CDTI", "UKCI"),
+        "LEI4": ("IFRM", None), "LEI5": ("CDTI", "USCI"), "LEI6": (None, None),
+    }
+
+
 # The public entity master data
 # --------------------------------------------------------------------------
 
@@ -1406,7 +1745,7 @@ def test_without_any_register_the_table_is_built_from_gleif_alone(spark, data_la
     assert entity(frame, "LEI1")["name"] == "One"
     assert pandas.isna(entity(frame, "LEI1").sector)
     missing = [r for r in caplog.records if "never been imported" in r.getMessage()]
-    assert sorted(r.ctx["register"] for r in missing) == ["ccp", "inun", "invfund", "mfi", "orpi"]
+    assert sorted(r.ctx["register"] for r in missing) == sorted(em.SNAPSHOT_REGISTERS)
 
 
 def test_a_register_never_imported_is_left_out_and_named(spark, data_lake, caplog):
@@ -1418,7 +1757,10 @@ def test_a_register_never_imported_is_left_out_and_named(spark, data_lake, caplo
         em.update_silver_entitymasterdata_public(spark, data_lake)
 
     assert entity(public(spark, data_lake), "LEI1")["name"] == "Entity LEI1"
-    missing = [r for r in caplog.records if "never been imported" in r.getMessage()]
+    # The registers beyond the Union are not among those populated() writes.
+    beyond = {"pra_bank", "pra_building_society", "pra_investment_firm", "fdic"}
+    missing = [r for r in caplog.records if "never been imported" in r.getMessage()
+               and r.ctx["register"] not in beyond]
     assert [r.ctx["register"] for r in missing] == ["ccp"]
     assert "ESMA" in missing[0].ctx["source"]
 
@@ -1590,6 +1932,31 @@ def test_a_register_carrying_an_lei_twice_answers_the_same_way_either_way(spark,
 
     assert row.sector == "CCP"
     assert row.subsector == "EUCCP"
+
+
+def test_gleif_before_its_history_began_holds_what_stood_on_its_first_day(
+        spark, data_lake):
+    """An LEI issued, and a relationship begun, after the history was begun
+    are not read into a day before it."""
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["Alpha"], ["AT"])
+    write_gleif_level_2(spark, data_lake, [("LEI1", "LEI2", "IS_ULTIMATELY_CONSOLIDATED_BY")])
+    later = "20261110-0000"
+    apply_gleif(spark, data_lake, "level_1", [
+        {"LEI": "LEI3", "Entity.LegalName": "Gamma", "Entity.LegalAddress.Country": "DE",
+         "Registration.LastUpdateDate": "2026-11-09T10:00:00Z"}], label=later, kind="delta")
+    apply_gleif(spark, data_lake, "level_2", [
+        {"Relationship.StartNode.NodeID": "LEI3",
+         "Relationship.EndNode.NodeID": "LEI1",
+         "Relationship.RelationshipType": "IS_ULTIMATELY_CONSOLIDATED_BY",
+         "Relationship.RelationshipStatus": "ACTIVE",
+         "Registration.LastUpdateDate": "2026-11-09T10:00:00Z"}], label=later, kind="delta")
+
+    entities, relationships, read_as_of = em.gleif_from_history(
+        spark, data_lake, day=datetime.date(2026, 6, 30))
+
+    assert sorted(r.lei for r in entities.collect()) == ["LEI1"]
+    assert [r["Relationship.StartNode.NodeID"] for r in relationships.collect()] == ["LEI1"]
+    assert read_as_of == datetime.date(2026, 7, 24)
 
 
 def registers_of(spark, data_lake, file_of=None):
@@ -2336,6 +2703,15 @@ def test_an_lei_in_lower_case_still_finds_its_entity(spark, data_lake):
     assert entity(public(spark, data_lake), FUND).sector == "ORPI"
 
 
+def test_the_apostrophe_a_spreadsheet_marks_text_with_is_removed(spark, data_lake):
+    """The PRA's list of banks of December 2026 carried one LEI so."""
+    registers(spark, data_lake, [KDPW], mfi=[("'" + KDPW, "Credit Institution")])
+
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+
+    assert entity(public(spark, data_lake), KDPW).sector == "CDTI"
+
+
 def test_a_non_breaking_space_is_removed_as_well(spark, data_lake):
     """What a spreadsheet leaves behind, and what trim does not remove."""
     registers(spark, data_lake, [KDPW], mfi=[(" " + KDPW, "Credit Institution")])
@@ -2788,6 +3164,35 @@ def test_a_rebuild_replaces_the_history_there_was(spark, data_lake):
     assert em.applied_day(spark, em.ref_silver_public(data_lake), "public") == \
         max(em.history_days(data_lake))
     assert versions_of(spark, data_lake, "public", "LEI2")[0][1] == min(em.history_days(data_lake))
+
+
+def test_a_rebuild_that_stopped_is_continued_with_the_remaining_days(spark, data_lake):
+    """The second run is given the days the first did not reach, and carries
+    the history on from where it stopped rather than beginning it again."""
+    registers_on_two_days(spark, data_lake)
+    days = sorted(em.history_days(data_lake))
+    first, rest = [d for d in days if d < NOV], [d for d in days if d >= NOV]
+
+    em.rebuild_entitymasterdata_history(spark, data_lake, days=first)
+    em.rebuild_entitymasterdata_history(spark, data_lake, days=rest)
+
+    assert versions_of(spark, data_lake, "public", "LEI2")[0][1] == days[0]
+    assert [v[0] for v in versions_of(spark, data_lake, "public", "LEI1")] == [None, "INUN"]
+
+
+def test_a_rebuild_overtaken_by_an_update_is_refused_rather_than_cut_short(
+        spark, data_lake):
+    """An update applied today after the rebuild stopped; re-run with the days
+    it had left, the rebuild would begin the history again from them and
+    drop everything before."""
+    registers_on_two_days(spark, data_lake)
+    days = sorted(em.history_days(data_lake))
+    em.rebuild_entitymasterdata_history(spark, data_lake, days=[d for d in days if d < NOV])
+    em.update_silver_entitymasterdata_public(spark, data_lake, day=datetime.date(2026, 12, 1))
+
+    with pytest.raises(ValueError, match="dropping what came before"):
+        em.rebuild_entitymasterdata_history(spark, data_lake, days=[d for d in days if d >= NOV])
+    assert versions_of(spark, data_lake, "public", "LEI2")[0][1] == days[0]
 
 
 def test_what_the_history_held_on_a_day_is_what_the_snapshots_combine_into(spark, data_lake):

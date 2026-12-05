@@ -175,10 +175,13 @@ def plan_publications(publications, start_date, applied=None, months=1,
         raise ValueError(f"the step between two full copies is a month or more, got {months}")
     by_when = {p.when: p for p in publications}
     ordered = sorted(publications, key=lambda p: p.when)
+    # A full copy is only taken from a publication that offers one of each
+    # level; one that lacks a file would be chosen again on every run.
+    complete = [p for p in ordered if set(p.full) == set(common.LEVELS)]
     plan = []
 
     if applied is None:
-        first = next((p for p in ordered if p.day >= start_date), None)
+        first = next((p for p in complete if p.day >= start_date), None)
         if first is None:
             return []
         plan.append((first, common.FULL))
@@ -187,25 +190,44 @@ def plan_publications(publications, start_date, applied=None, months=1,
         current = datetime.strptime(applied, "%Y%m%d-%H%M")
 
     latest = ordered[-1].when if ordered else current
+    bridging = False
     while current < latest:
         following = by_when.get(current + timedelta(days=1))
         if following is not None and set(following.delta) == set(common.LEVELS):
             weekly = (full_weekday is not None
-                      and following.when.weekday() == full_weekday)
+                      and following.when.weekday() == full_weekday
+                      and set(following.full) == set(common.LEVELS))
             plan.append((following, common.FULL if weekly else common.DELTA))
             current = following.when
+            bridging = False
             continue
         # No delta of the next day: a full copy. A step further on while that
         # step falls before the first publication of the same hour that has
         # deltas, and that publication once it does, from which the deltas
         # carry the history on. Where the publication of that hour is not out
         # yet, the history waits for it rather than moving to another hour.
-        later = [p for p in ordered if p.when > current]
+        later = [p for p in complete if p.when > current]
         if not later:
             break
         with_deltas = next((p for p in later
                             if p.when.time() == current.time()
                             and set(p.delta) == set(common.LEVELS)), None)
+        # Where the deltas run and only the next day's delta is missing, that
+        # day's full copy bridges the gap, rather than one further on: the
+        # day would otherwise be lost, its changes dated a day late. Only once
+        # a later publication has deltas, though: the newest one may simply
+        # not have its deltas yet, and is waited for.
+        # A day bridged that way has no deltas itself; the deltas still run.
+        standing = by_when.get(current)
+        running = bridging or (standing is not None
+                               and set(standing.delta) == set(common.LEVELS))
+        if (running and following is not None and following in later
+                and with_deltas is not None):
+            plan.append((following, common.FULL))
+            current = following.when
+            bridging = True
+            continue
+        bridging = False
         step = datetime.combine(_add_months(current.date(), months), current.time())
         if with_deltas is not None and with_deltas.when <= step:
             target = with_deltas
@@ -264,21 +286,26 @@ def download_publication(config_path, publication, kind, session=None,
         if os.path.exists(target):
             continue
         partial = target + ".partial"
-        with session.get(urls[level], stream=True, timeout=timeout) as response:
-            response.raise_for_status()
-            # GLEIF's server sends the archives with a gzip transfer encoding,
-            # which the raw stream keeps unless told to undo it: copied as it
-            # comes, the file is the zip gzipped once more.
-            response.raw.decode_content = True
-            with open(partial, "wb") as out:
-                shutil.copyfileobj(response.raw, out, length=1 << 20)
-        if not zipfile.is_zipfile(partial):
-            os.remove(partial)
-            raise ValueError(
-                f"the {kind} file of {level} of {publication.label} that GLEIF "
-                f"sent is not a zip archive: {urls[level]}"
-            )
-        os.replace(partial, target)
+        try:
+            with session.get(urls[level], stream=True, timeout=timeout) as response:
+                response.raise_for_status()
+                # GLEIF's server sends the archives with a gzip transfer
+                # encoding, which the raw stream keeps unless told to undo it:
+                # copied as it comes, the file is the zip gzipped once more.
+                response.raw.decode_content = True
+                with open(partial, "wb") as out:
+                    shutil.copyfileobj(response.raw, out, length=1 << 20)
+            if not zipfile.is_zipfile(partial):
+                raise ValueError(
+                    f"the {kind} file of {level} of {publication.label} that GLEIF "
+                    f"sent is not a zip archive: {urls[level]}"
+                )
+            os.replace(partial, target)
+        finally:
+            # A download cut short leaves nothing behind, a full copy being
+            # half a gigabyte.
+            if os.path.exists(partial):
+                os.remove(partial)
         logger.info("Downloaded", extra=context(module="gleif", layer="landing",
                                          file=os.path.basename(target)))
     return paths
