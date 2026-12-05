@@ -4,6 +4,19 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Fixed
+
+- `gleif.applied_publication` searches the whole log of a level for its last
+  tag instead of the latest 20 commits. A vacuum writes two commits and the
+  daily job vacuums after every run, so about eight runs without a new
+  publication would have pushed the tag out of reach: `update_gleif` would
+  then have begun the history again from `start_date` and merged that full
+  copy over the history that stands. Where the log has been cleaned up past
+  the last tag, the newest publication a version was written by is returned,
+  rather than `None`.
+
 ## 0.9.12
 
 ### Added
