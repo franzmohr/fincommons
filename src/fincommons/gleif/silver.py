@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+from pyspark.sql import functions as F
+
 from ..compute import cache, uncache
 from . import common, history
 from .bronze import import_file, read_bronze, bronze_files
@@ -44,29 +46,40 @@ logger = logging.getLogger(__name__)
 #: The prefix of the ``userMetadata`` of a commit that applied a publication.
 COMMIT_TAG_PREFIX = "gleif-silver"
 
-#: How many of the latest commits are searched for the last tag. A level is
-#: written by one commit per publication and by nothing else.
-TAG_COMMITS = 20
-
-
 def commit_tag(level, label, kind):
     """The ``userMetadata`` of the commit that applied one publication."""
     return f"{COMMIT_TAG_PREFIX}-{level}:{label}:{kind}"
 
 
 def applied_publication(spark, config_path, level):
-    """The label of the last publication applied to a level, or ``None``."""
+    """The label of the last publication applied to a level, or ``None``.
+
+    The whole log is searched for the newest tag, not a window of the latest
+    commits: besides the merge and its tag, a level is written by Delta's
+    upkeep, a vacuum among them (two commits each), and a run that applies
+    nothing still vacuums. A window would lose the tag after a week or so
+    without a new publication, and the history would then be begun again
+    from ``start_date`` over the one that stands.
+
+    Where no tag is found in a table that holds versions -- its log was
+    cleaned up past the last tag, which Delta does after
+    ``delta.logRetentionDuration`` -- the newest publication any version was
+    written by is returned instead. It is at most the one last applied, and
+    applying again what was applied after it changes nothing.
+
+    ``None`` only where the level has no history yet.
+    """
     ref = common.ref_silver(config_path, level)
     if not delta_table_exists(spark, ref):
         return None
-    commits = (delta_table(spark, ref).history(TAG_COMMITS)
-               .select("version", "userMetadata").collect())
     prefix = f"{COMMIT_TAG_PREFIX}-{level}:"
-    for commit in sorted(commits, key=lambda c: c["version"], reverse=True):
-        tag = commit["userMetadata"]
-        if tag and tag.startswith(prefix):
-            return tag.split(":")[1]
-    return None
+    tagged = (delta_table(spark, ref).history()
+              .where(F.col("userMetadata").startswith(prefix))
+              .orderBy(F.col("version").desc())
+              .select("userMetadata").first())
+    if tagged is not None:
+        return tagged["userMetadata"].split(":")[1]
+    return read_delta(spark, ref).agg(F.max(history.PUBLICATION)).first()[0]
 
 
 def incoming_records(spark, path, level, label):

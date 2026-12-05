@@ -508,6 +508,45 @@ def test_a_run_that_died_between_merge_and_tag_is_resumed(monkeypatch, spark, la
     assert silver.applied_publication(spark, lake, "level_1") == "20261201-0000"
 
 
+def test_the_last_publication_is_found_however_many_commits_follow_it(spark, lake):
+    """A vacuum writes two commits and a run that applies nothing still
+    vacuums, so a week without a publication buries the last tag under more
+    commits than a window of the latest ones would search; begun again from
+    start_date, the history would be rewritten from it."""
+    from fincommons.addressing import label_commit
+    from fincommons.gleif import silver
+
+    for label, kind, rows in MERGED:
+        path = level_1_bronze(spark, lake, label, kind, rows)
+        silver.apply_publication(spark, lake, "level_1", label, kind, path)
+    ref = common.ref_silver(lake, "level_1")
+    for upkeep in range(30):
+        label_commit(spark, ref, f"upkeep-{upkeep}")
+
+    assert silver.applied_publication(spark, lake, "level_1") == MERGED[-1][0]
+
+
+def test_a_history_whose_tags_are_gone_stands_at_its_newest_publication(
+        monkeypatch, spark, lake):
+    """Delta cleans its log up after a month; with no tag left, the newest
+    publication a version was written by is where the history stands. That
+    can be before the last one applied -- the last full copy here only
+    closed a version, which keeps the publication that wrote it -- and what
+    follows it is applied again, which changes nothing."""
+    from fincommons.gleif import silver
+
+    monkeypatch.setattr(silver, "commit_tag", lambda *args: "untagged")
+    paths = []
+    for label, kind, rows in MERGED:
+        paths.append(level_1_bronze(spark, lake, label, kind, rows))
+        silver.apply_publication(spark, lake, "level_1", label, kind, paths[-1])
+
+    assert silver.applied_publication(spark, lake, "level_1") == MERGED[1][0]
+    label, kind, _ = MERGED[2]
+    silver.apply_publication(spark, lake, "level_1", label, kind, paths[2])
+    assert versions(common.connect_to_gleif(spark, lake, "level_1")) == MERGED_VERSIONS
+
+
 def parquet_files(lake, level="level_1"):
     path = common.ref_silver(lake, level).path
     return sorted(n for n in os.listdir(path) if n.endswith(".parquet"))
