@@ -43,6 +43,21 @@ def connect_to_exchangerate(spark, config_path):
     return read_silver(spark, ref_silver_exchangerate_table(config_path))
 
 
+def latest_ref_date(spark, config_path):
+    """The most recent ``ref_date`` of the exchange rate table, or None if it is empty.
+
+    Parameters
+    ----------
+    spark: pyspark.sql.session.SparkSession
+        An active Spark session.
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    """
+    latest = connect_to_exchangerate(spark, config_path) \
+        .agg(func.max("ref_date")).first()[0]
+    return None if latest is None else str(latest)
+
+
 def convert2ccy(data, config_path, date, amount, currency, target, spark = None):
     """Converts a column of amounts into the target currency.
 
@@ -535,6 +550,10 @@ def update_exchangerate(spark, config_path, rebase = None, use_bis = False,
         the Silver layer into a catalogue takes a change of the configuration
         file alone; see :func:`update_silver_exchangerate`.
 
+    The closing ``update_exchangerate finished`` line of the log carries
+    ``latest_ref_date``, the most recent day the table reaches; see
+    :func:`latest_ref_date`.
+
     Examples
     --------
     >>> update_exchangerate("path/to/configuration/file")
@@ -546,8 +565,11 @@ def update_exchangerate(spark, config_path, rebase = None, use_bis = False,
         module="exchangerate",
         config_path=config_path,
         file_format=file_format,
-    ):
+    ) as outcome:
         _update_exchangerate(spark, config_path, rebase, use_bis, file_format)
+        # The newest day the table reaches, on the closing line of the run,
+        # so that a log says how far the rates go without opening the table.
+        outcome["latest_ref_date"] = latest_ref_date(spark, config_path)
 
 
 def _update_exchangerate(spark, config_path, rebase, use_bis, file_format):
