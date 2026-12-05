@@ -50,8 +50,10 @@ At a glance:
    from pyspark.sql import SparkSession
    from delta import configure_spark_with_delta_pip
 
+   # The standard specification: four cores and 16 GB of memory.
    builder = SparkSession.builder \
                        .master("local[4]") \
+                       .config("spark.driver.memory", "10g") \
                        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension") \
                        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
    spark = configure_spark_with_delta_pip(builder).getOrCreate()
@@ -63,10 +65,10 @@ At a glance:
 
    # 1. Download the full file and the delta files of a short window.
    firds.update_landing_import(config_path, start_date = "2026-11-01", end_date = "2026-11-10")
-   # 2. Read them into the Bronze layer.
-   firds.update_from_landing_to_bronze(spark, config_path)
-   # 3. Build the historical database `main`.
-   firds.update_from_bronze_to_silver_main(spark, config_path)
+   # 2. Read them into the Bronze layer, four files at a time.
+   firds.update_from_landing_to_bronze(spark, config_path, workers = 4)
+   # 3. Build the historical database `main`, twenty dates at a time.
+   firds.update_from_bronze_to_silver_main(spark, config_path, batch = 20)
    # 4. Derive the one-row-per-ISIN table `compact`.
    firds.update_from_silver_main_to_silver_compact(spark, config_path)
 
@@ -80,7 +82,9 @@ the cleaned tables analyses read. The four steps are the daily run, in that
 order, and each is safe to call again: what a run has to do is read from the
 data lake rather than passed to it. For a session with memory, scratch
 directory and logging settled, use the script under
-[Running it on a schedule](#running-it-on-a-schedule).
+[Running it on a schedule](#running-it-on-a-schedule). Both are sized for the
+[standard specification](#the-standard-specification-four-cores-and-16-gb),
+four cores and 16 GB.
 
 ## What you get
 
@@ -260,7 +264,8 @@ spark_schema(load_contract("fincommons.firds.silver.main"))
 ### The production script
 
 No module of the package opens a session; this one is the caller's. The
-script below is the daily job:
+script below is the daily job, sized for the
+[standard specification](#the-standard-specification-four-cores-and-16-gb):
 
 ```python
 # Path to the configuration file naming the paths of the data lake
@@ -285,9 +290,11 @@ from pyspark.sql import SparkSession
 from delta import configure_spark_with_delta_pip
 
 builder = SparkSession.builder \
-                    .master("local[8]") \
+                    .master("local[4]") \
                     .appName("fincommons") \
-                    .config("spark.driver.memory", "32g") \
+                    .config("spark.driver.memory", "10g") \
+                    .config("spark.driver.bindAddress", "127.0.0.1") \
+                    .config("spark.driver.host", "127.0.0.1") \
                     .config("spark.local.dir", "/data/spark-tmp") \
                     .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension") \
                     .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
@@ -314,8 +321,8 @@ firds.create_directory_tree(config_path)
 
 # The four steps, in this order
 firds.update_landing_import(config_path, start_date = "2026-01-01")
-firds.update_from_landing_to_bronze(spark, config_path)
-firds.update_from_bronze_to_silver_main(spark, config_path)
+firds.update_from_landing_to_bronze(spark, config_path, workers = 4)
+firds.update_from_bronze_to_silver_main(spark, config_path, batch = 20)
 firds.update_from_silver_main_to_silver_compact(spark, config_path)
 
 # Routine upkeep, after the weekly compaction of Friday's delta file: a week
@@ -330,8 +337,9 @@ if datetime.date.today().weekday() == 5:
 
 Four things about the session are easy to get wrong without being told so:
 
-1. **The cores and the heap are one decision** (`local[8]` and
-   `spark.driver.memory`).
+1. **The cores and the heap are one decision** (`local[4]` and
+   `spark.driver.memory`); see
+   [the standard specification](#the-standard-specification-four-cores-and-16-gb).
 2. **The scratch directory** defaults to a `/tmp` that is often a tmpfs; set
    `spark.local.dir`.
 3. **The Python workers** are launched with whatever `python3` is on the PATH.
@@ -384,6 +392,50 @@ firds.compact_silver_main(spark, config_path)
 firds.vacuum_silver_main(spark, config_path, retention_hours = 0)
 firds.update_from_silver_main_to_silver_compact(spark, config_path)
 ```
+
+### The standard specification: four cores and 16 GB
+
+The scripts on this page are sized for a machine of four cores and 16 GB,
+run in local mode or as a Databricks single node, and that is the
+specification the pipeline is tuned and measured on. Its settings:
+
+* **The session** (local mode): `local[4]` and a heap of 10 GB, which leaves
+  the operating system and Python their share of the 16 GB. The driver is
+  bound to the loopback address, so that a change of network during a run
+  does not cut the session off from itself. On Databricks the platform builds
+  the session and sets the driver's heap, about 8 GB on a node of 16 GB; pass
+  the arguments alone.
+* **Bronze, `workers = 4`:** four files at a time, one per core.
+* **`main`, `batch = 20`:** twenty dates per merge, in the daily run as in a
+  backfill; a backfill adds `compact = 40`.
+
+What the settings rest on, measured on 5 December 2026 in a session of four
+cores, at a heap of 10 GB and again at 8 GB, with no more than five seconds of
+garbage collection in any run:
+
+* **Bronze.** 64 files, 765 MB zipped (the 34 parts of a full file and 30
+  November delta files), took 405 s with one worker, 298 s with two and 225 s
+  with four (220 s at 8 GB). A file is read by one task, so four workers are
+  what keep four cores busy, and memory stayed under 1 GB however many ran.
+* **`main`.** Every merge scans the whole history to find the versions in
+  force, about 80 s on four cores against the 283 million versions of
+  December 2026, whatever the number of records it changes. A batch shares
+  that scan among its dates. Applied to the full history, late-November dates
+  took 110 s each one at a time, 33 s in batches of five, 25 s in batches of
+  ten and 18 s in a batch of eighteen (19 s at 8 GB). A normal day brings one
+  date, so the daily run gains only after a pause, which it then catches up at
+  the batch's pace.
+
+On another machine, keep `workers` at the number of cores. The batch is
+bounded by the heap, since its records are cached while it is planned; at 8 GB
+and more twenty dates fit, and a smaller heap wants a smaller batch.
+
+More cores help less than the four-core figures suggest. On eight cores with
+a heap of 16 GB the single date took 87 s, batches of ten and eighteen 20 s and
+16 s per date, and the Bronze sample 156 s with eight workers: 1.2 to 1.4 times
+faster for twice the cores. Some 64 s of a single date and some 14 s per date
+of a batch do not divide among cores at all, so beyond about eight cores a
+larger machine gains little.
 
 ## How it works
 
@@ -579,8 +631,8 @@ the merge, the append, the compaction -- fills its row groups to
   driver of 14 gigabytes ran out of memory on the first batch after one.
 * Groups already written keep their size until a compaction rewrites their
   file. A history built before this release still holds them, and a run over
-  it that runs out of memory is lighter on fewer cores (`local[4]`) until the
-  next compaction has rewritten it.
+  it that runs out of memory is lighter on fewer cores (`local[2]` instead of
+  the standard `local[4]`) until the next compaction has rewritten it.
 
 ### When a run stops
 
@@ -726,7 +778,7 @@ pytest tests/ -k firds
   `clear_late_day`, `record_history_from` and `update_metadata_maxdate` and the
   handbook say which applies.
 * **A backfill runs out of memory** → row groups written before this release
-  are large → run on fewer cores (`local[4]`) until the next compaction has
+  are large → run on fewer cores (`local[2]`) until the next compaction has
   rewritten them; keep `batch` and `workers` within the driver heap.
 * **The run ignored the session settings** → a session already existed and
   took none of them → stop it and build it again; the production script checks
