@@ -86,6 +86,17 @@ def test_two_days_whose_deltas_are_missing_are_each_read_from_their_full_copy():
         ("20261103-0000", common.FULL), ("20261104-0000", common.DELTA)]
 
 
+def test_a_run_resumed_on_a_bridged_day_bridges_the_next_one_too():
+    publications = [publication(datetime(2026, 11, 3), deltas=False),
+                    publication(datetime(2026, 11, 4), deltas=False),
+                    publication(datetime(2026, 11, 5))]
+
+    plan = plan_publications(publications, date(2026, 11, 1), "20261103-0000", 1, None)
+
+    assert [(p.label, kind) for p, kind in plan] == [
+        ("20261104-0000", common.FULL), ("20261105-0000", common.DELTA)]
+
+
 def test_a_full_copy_is_taken_only_from_a_publication_offering_both_levels():
     """A publication whose full file of one level is missing would fail to
     download on every run, holding the history up for good."""
