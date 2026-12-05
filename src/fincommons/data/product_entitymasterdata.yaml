@@ -17,7 +17,7 @@ description:
   purpose: >-
     Who the counterparties of a report are: one row per legal entity with its
     name, country, sector, ultimate parent and fund manager, combined from
-    GLEIF and the registers of the ECB, EIOPA and ESMA, with an organisation's
+    GLEIF and the registers of the ECB, EIOPA, ESMA, the PRA and the FDIC, with an organisation's
     own list in front of them where it keeps one.
 outputPorts:
   - name: silver_public

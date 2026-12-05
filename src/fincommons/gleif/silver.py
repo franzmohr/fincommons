@@ -31,7 +31,7 @@ from pyspark.sql import functions as F
 
 from ..compute import cache, uncache
 from . import common, history
-from .bronze import import_file, read_bronze, bronze_files
+from .bronze import import_file, read_bronze
 from .landing import (FULL_WEEKDAY, download_publication, list_publications,
                       plan_publications)
 from ..addressing import (VACUUM_RETENTION_HOURS, delta_table,
@@ -64,22 +64,81 @@ def applied_publication(spark, config_path, level):
     Where no tag is found in a table that holds versions -- its log was
     cleaned up past the last tag, which Delta does after
     ``delta.logRetentionDuration`` -- the newest publication any version was
-    written by is returned instead. It is at most the one last applied, and
-    applying again what was applied after it changes nothing.
+    written by is returned instead. It is at most the one last applied:
+    a publication that only closed versions stamps none. See
+    :func:`standing_publication` for how an update carries on from it.
 
     ``None`` only where the level has no history yet.
     """
     ref = common.ref_silver(config_path, level)
     if not delta_table_exists(spark, ref):
         return None
+    tagged = tagged_publication(spark, ref, level)
+    if tagged is not None:
+        return tagged
+    return read_delta(spark, ref).agg(F.max(history.PUBLICATION)).first()[0]
+
+
+def tagged_publication(spark, ref, level):
+    """The label of the newest tagged commit of a level's table, or ``None``."""
     prefix = f"{COMMIT_TAG_PREFIX}-{level}:"
     tagged = (delta_table(spark, ref).history()
               .where(F.col("userMetadata").startswith(prefix))
               .orderBy(F.col("version").desc())
               .select("userMetadata").first())
-    if tagged is not None:
-        return tagged["userMetadata"].split(":")[1]
-    return read_delta(spark, ref).agg(F.max(history.PUBLICATION)).first()[0]
+    return None if tagged is None else tagged["userMetadata"].split(":")[1]
+
+
+def standing_publication(spark, config_path):
+    """The publication both levels stand at, which an update carries on from.
+
+    Where every level that has a history carries a tag, they have to name the
+    same publication. Where one has lost its tags, its log cleaned up past
+    them, the label each is read as is a lower bound (see
+    :func:`applied_publication`), and a level that last only closed versions
+    reads earlier than the other. The later of the two is taken. Applying
+    again what the other level already holds is not harmless: a full copy
+    older than the history closes every entity it does not list yet, and the
+    publications after it open each of them again, a day later. A run
+    applies both levels or, where a check refuses a publication, neither, so
+    the later label is where both normally stand; were one left behind by a
+    run that died between them, it would miss at most the days to the next
+    full copy, which lists every record.
+
+    Raises
+    ------
+    RuntimeError
+        Where the tags of the two levels name different publications, or
+        where one level has a history and the other none while the tags are
+        gone: the one without has to begin from a full copy first.
+    """
+    applied, untagged = {}, False
+    for level in common.LEVELS:
+        ref = common.ref_silver(config_path, level)
+        if delta_table_exists(spark, ref) and tagged_publication(spark, ref, level) is None:
+            untagged = True
+        applied[level] = applied_publication(spark, config_path, level)
+    if untagged:
+        held = [v for v in applied.values() if v is not None]
+        if held and len(held) != len(applied):
+            missing = [k for k, v in applied.items() if v is None]
+            raise RuntimeError(
+                f"the GLEIF history of {', '.join(missing)} has not begun, while "
+                f"the other level stands at {max(held)}. Begin it from a full "
+                f"copy with apply_publication, or move the other level aside "
+                f"to begin both again."
+            )
+        return max(held) if held else None
+    if len(set(applied.values())) != 1:
+        # One level was carried further than the other by a run that died
+        # between them; the one behind is brought level first.
+        behind = min((v or "", k) for k, v in applied.items())[1]
+        raise RuntimeError(
+            f"the levels of the GLEIF history stand at different "
+            f"publications: {applied}. Apply the missing publication to "
+            f"{behind} with apply_publication before updating."
+        )
+    return applied["level_1"]
 
 
 def incoming_records(spark, path, level, label):
@@ -91,6 +150,33 @@ def incoming_records(spark, path, level, label):
         records = history.level_2_from_bronze(bronze, common.RELATIONSHIP_GROUPS)
     published = datetime.strptime(label, "%Y%m%d-%H%M").date()
     return history.prepare_incoming(records, level, label, published)
+
+
+def check_full_copy(spark, current, level, label, kind, path):
+    """Refuse a full copy with no records where the history has records in force.
+
+    A full copy closes every record it does not list. One that lists none is
+    a file cut short or a source gone wrong, not GLEIF ending every LEI, and
+    once tagged it would not be applied again. The Bronze table is asked
+    rather than the records prepared from it, which would sort the whole
+    copy to say it is empty.
+
+    Raises
+    ------
+    ValueError
+        Naming the Bronze table to delete, so that the publication is
+        downloaded and imported again.
+    """
+    if kind != common.FULL or not read_bronze(spark, path).isEmpty():
+        return
+    if current is None or current.where(F.col(history.VALID_TO).isNull()).isEmpty():
+        return
+    raise ValueError(
+        f"the full copy {label} of {level} holds no records, and the history "
+        f"has records in force; it would close every one of them. Delete the "
+        f"Bronze table {path} and the file of the publication in the landing "
+        f"zone, so that the next update downloads and imports it again."
+    )
 
 
 def apply_publication(spark, config_path, level, label, kind, path):
@@ -124,6 +210,7 @@ def apply_publication(spark, config_path, level, label, kind, path):
 
     current = read_delta(spark, ref)
     latest = history.latest_records(current)
+    check_full_copy(spark, current, level, label, kind, path)
     changes = cache(history.plan_changes(latest, incoming, level,
                                          full=kind == common.FULL))
     try:
@@ -201,18 +288,7 @@ def update_gleif(spark, config_path, start_date, months=1, until=None,
     common.create_directory_tree(config_path)
     with pipeline_run(logger, "update_gleif", module="gleif", layer="silver",
                       config_path=config_path) as outcome:
-        applied = {level: applied_publication(spark, config_path, level)
-                   for level in common.LEVELS}
-        if len(set(applied.values())) != 1:
-            # One level was carried further than the other by a run that died
-            # between them; the one behind is brought level first.
-            behind = min((v or "", k) for k, v in applied.items())[1]
-            raise RuntimeError(
-                f"the levels of the GLEIF history stand at different "
-                f"publications: {applied}. Apply the missing publication to "
-                f"{behind} with apply_publication before updating."
-            )
-        last = applied["level_1"]
+        last = standing_publication(spark, config_path)
         since = (datetime.strptime(last, "%Y%m%d-%H%M").date()
                  if last else start_date)
         publications = list_publications(since, session=session)
@@ -224,10 +300,19 @@ def update_gleif(spark, config_path, start_date, months=1, until=None,
         for publication, kind in plan:
             paths = download_publication(config_path, publication, kind,
                                          session=session)
+            bronze = {level: import_file(spark, config_path, paths[level])
+                      for level in common.LEVELS}
+            # Both levels are checked before either is applied, so that a full
+            # copy refused for one does not leave the other a publication
+            # ahead of it.
             for level in common.LEVELS:
-                bronze = import_file(spark, config_path, paths[level])
+                ref = common.ref_silver(config_path, level)
+                current = read_delta(spark, ref) if delta_table_exists(spark, ref) else None
+                check_full_copy(spark, current, level, publication.label, kind,
+                                bronze[level])
+            for level in common.LEVELS:
                 counts = apply_publication(spark, config_path, level,
-                                           publication.label, kind, bronze)
+                                           publication.label, kind, bronze[level])
                 logger.info("Applied", extra=context(
                     module="gleif", layer="silver", level=level,
                     publication=publication.label, kind=kind, **counts))
@@ -319,12 +404,15 @@ __all__ = [
     "COMMIT_TAG_PREFIX",
     "applied_publication",
     "apply_publication",
+    "check_full_copy",
     "commit_tag",
     "entities_as_of",
     "incoming_records",
     "latest_entities",
     "latest_relationships",
     "relationships_as_of",
+    "standing_publication",
+    "tagged_publication",
     "update_gleif",
     "vacuum_gleif",
 ]

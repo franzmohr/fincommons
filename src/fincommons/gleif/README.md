@@ -239,7 +239,7 @@ Both are kept as they were read with the version.
 - The tag names the publication in the commit's `userMetadata`, e.g. `gleif-silver-level_1:20261126-0000:delta`, and the last tagged commit says how far the history has been carried. A run that died is resumed by applying the next publication after it.
 - The tag is a commit of its own -- an append of no rows -- because a merge cannot carry one on Databricks serverless compute, which does not let a session set the setting Delta takes it from. The first full copy carries its tag on the write that begins the history.
 - A run that died between a merge and its tag leaves the publication applied but not recorded, and the next run applies it again. That changes nothing: every record of the publication already stands in the history with the same hash, every version it closes is closed and every one it opens is open, so the second application plans no change.
-- The two levels are carried forward together, one publication at a time, so that on any day the entities and the relationships describe the same publication. A run that finds them at different publications stops and says which is behind (see [Troubleshooting](#troubleshooting)).
+- The two levels are carried forward together, one publication at a time, so that on any day the entities and the relationships describe the same publication. A run that finds their tags at different publications stops and says which is behind (see [Troubleshooting](#troubleshooting)). Where the tags are gone, the log cleaned up past them, the later of the two publications the levels were written by is carried on from.
 
 The rules a history is built by are in `history`, as transformations of data frames independent of the storage, as the FIRDS rules are; the tests set the merge against them.
 
@@ -317,9 +317,11 @@ All are available as `gleif.<name>` after `from fincommons import gleif`.
 | `plan_publications(publications, start_date, applied=None, months=1, full_weekday=6)` | The publications to read, in order, and whether each as a full copy. |
 | `download_publication(config_path, publication, kind, session=None)` | Download both levels' files of one publication into the landing zone. |
 | `landing_name(publication, level, kind)`, `parse_landing_name(name)` | The name a landing file is stored under, and the label, level and kind read back off it. |
-| `import_file(spark, config_path, path)` | Import one landing file into the Bronze layer; returns the Bronze path. |
+| `import_file(spark, config_path, path)` | Import one landing file into the Bronze layer; returns the Bronze path. Refuses a file that lacks a column the latest full copy before it delivered (`check_missing_columns`, `MAY_BE_MISSING`). |
 | `apply_publication(spark, config_path, level, label, kind, path)` | Apply one Bronze table to the history of a level in one commit, and tag it as applied. |
 | `applied_publication(spark, config_path, level)` | The label of the last publication applied to a level, or `None`. |
+| `standing_publication(spark, config_path)` | The publication both levels stand at, which `update_gleif` carries on from; raises where their tags disagree, or where the tags are gone and one level has no history. |
+| `check_full_copy(spark, current, level, label, kind, path)` | Refuse an empty full copy where the history has records in force; `update_gleif` checks both levels before applying either. |
 | `list_mic_lei_files(session=None)`, `download_mic_lei_file(config_path, file, session=None)` | The MIC-to-LEI files GLEIF holds, and the download of one. |
 | `import_mic_lei_file(config_path, path)`, `write_mic_lei_history(spark, config_path)` | Import one landing file into the Bronze layer; rebuild and write the history. |
 | `path_landing`, `path_bronze`, `ref_silver` (by level); `path_landing_mic_lei`, `path_bronze_mic_lei`, `ref_silver_mic_lei` | Where the files and tables live. |
@@ -329,7 +331,7 @@ All are available as `gleif.<name>` after `from fincommons import gleif`.
 
 What the columns of each table hold is stated by its data contract in the Open Data Contract Standard: `data/contract_gleif_silver_entities.yaml`, `data/contract_gleif_silver_relationships.yaml` and `data/contract_gleif_silver_mic_lei.yaml`, which [`data/product_gleif.yaml`](../data/product_gleif.yaml) names as the module's output ports. They are the one place the columns are described, and the column catalogue reads them from there (`fincommons.describe_column`). A contract states the key of its table -- the LEI, the two LEIs and the type of the relationship, or the MIC, and `valid_from` -- and which columns a version always has.
 
-The handbook has a chapter on the module, [`docs/handbook/01-gleif.tex`](../../../docs/handbook/01-gleif.tex).
+The handbook has a chapter on the module, [`docs/handbook/gleif.qmd`](../../../docs/handbook/gleif.qmd).
 
 ## Troubleshooting
 
@@ -345,6 +347,10 @@ The handbook has a chapter on the module, [`docs/handbook/01-gleif.tex`](../../.
                           gleif.import_file(spark, "paths.yaml", path))
   ```
 
+- **"... lacks ... of the columns of ... GLEIF may have renamed them".** A file lacks a column the latest full copy before it held values in. Check GLEIF's current header against `common.SOURCE_COLUMNS`; where GLEIF renamed a column, the package needs the new name before the file can be imported.
+- **"... holds none of the columns of ...".** The landing file is not a GLEIF file -- cut short, or a page saved under its name. Delete it; the next update downloads it again.
+- **"the full copy ... holds no records".** Delete the Bronze table and the landing file the error names; the next update downloads and imports the publication again.
+- **"the GLEIF history of ... has not begun".** The log of the other level has been cleaned up past its tags, so the two cannot be lined up. Begin the missing level from a full copy with `apply_publication`, or move both histories aside and begin again with `update_gleif`.
 - **"the history of ... has to begin with a full copy".** A level's history can only be begun from a full copy, never a delta.
 - **A relationship GLEIF dropped is still open.** The deltas did not report the deletion; the next weekly full copy closes it, the day before that publication. Setting `full_weekday=None` turns the weekly copy off and leaves such records open.
 - **`conformity_flag` differs from GLEIF's current file.** The flag is not part of the hash and its changes are not carried by the deltas, so it stays as read with the version.

@@ -8,7 +8,7 @@ This module builds one table that does so, following the approach of `Lenoci
 and Letizia (2021)
 <https://link.springer.com/chapter/10.1007/978-3-030-66891-4_6>`_: GLEIF says
 who the entity is and how it is related to other entities, and the registers of
-the ECB, EIOPA and ESMA say what it does.
+the ECB, EIOPA, ESMA, the PRA and the FDIC say what it does.
 
 The pipeline runs in four stages:
 

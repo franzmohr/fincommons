@@ -275,7 +275,7 @@ schema:
     semanticType: dimension
     description: >-
       Sector of the entity, as the public table gives it -- CCP, INUN, ORPI, CB,
-      CDTI, OFI, MMF, MFI or IF, from the narrowest sectoral register the entity
+      CDTI, OFI, MMF, MFI, IFRM or IF, from the narrowest sectoral register the entity
       appears in -- or the SECTOR of the proprietary list for an entity the list
       describes. Empty for an entity neither describes.
     customProperties:
@@ -292,8 +292,9 @@ schema:
     semanticType: dimension
     description: >-
       Refinement of sector offered by the register that set it -- the type of CCP
-      (EUCCP, T1CCP, T2CCP) for CCPs, or UCIT/AIFD/INVF by UCITS compliance for
-      funds whose sector comes from the ECB fund register -- or the SUBSECTOR of
+      (EUCCP, T1CCP, T2CCP) for CCPs, UCIT/AIFD/INVF by UCITS compliance for
+      funds whose sector comes from the ECB fund register, or USCI/UKCI for banks
+      from the lists of the FDIC and the PRA -- or the SUBSECTOR of
       the proprietary list for an entity the list describes.
     customProperties:
     - property: kind

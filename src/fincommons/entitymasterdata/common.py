@@ -3,7 +3,8 @@
 The paths of the landing zone, the Bronze layer and the Silver layer are read
 from the configuration file, so that the same code runs against a local
 directory tree and against a Unity Catalog volume on Databricks. The module
-draws on four publishers, each of which gets a directory of its own in both the
+draws on the registers of five publishers -- the ECB, EIOPA, ESMA, the PRA
+and the FDIC -- each of which gets a directory of its own in both the
 landing zone and the Bronze layer, so that a file is always traceable to the
 register it came from.
 
@@ -66,6 +67,28 @@ def path_landing_esma_ccp(config_path):
 
 
 
+def path_landing_pra(config_path):
+    return os.path.join(path_landing_base(config_path), "pra")
+
+def path_landing_pra_bank(config_path):
+    return os.path.join(path_landing_pra(config_path), "bank")
+
+def path_landing_pra_building_society(config_path):
+    return os.path.join(path_landing_pra(config_path), "building_society")
+
+def path_landing_pra_investment_firm(config_path):
+    return os.path.join(path_landing_pra(config_path), "investment_firm")
+
+
+
+def path_landing_fdic(config_path):
+    return os.path.join(path_landing_base(config_path), "fdic")
+
+def path_landing_fdic_institution(config_path):
+    return os.path.join(path_landing_fdic(config_path), "institution")
+
+
+
 
 
 
@@ -111,6 +134,29 @@ def path_bronze_esma(config_path):
 
 def path_bronze_esma_ccp(config_path):
     return os.path.join(path_bronze_esma(config_path), "ccp")
+
+
+
+def path_bronze_pra(config_path):
+    return os.path.join(path_bronze_base(config_path), "pra")
+
+def path_bronze_pra_bank(config_path):
+    return os.path.join(path_bronze_pra(config_path), "bank")
+
+def path_bronze_pra_building_society(config_path):
+    return os.path.join(path_bronze_pra(config_path), "building_society")
+
+def path_bronze_pra_investment_firm(config_path):
+    return os.path.join(path_bronze_pra(config_path), "investment_firm")
+
+
+
+def path_bronze_fdic(config_path):
+    return os.path.join(path_bronze_base(config_path), "fdic")
+
+def path_bronze_fdic_institution(config_path):
+    return os.path.join(path_bronze_fdic(config_path), "institution")
+
 
 def path_bronze_internal_entitymasterdata(config_path):
     """Folder the proprietary entity master data is picked up from.
@@ -312,6 +358,12 @@ def create_directory_tree(config_path):
                    path_landing_eiopa_iorp(config_path),
                    path_landing_esma(config_path),
                    path_landing_esma_ccp(config_path),
+                   path_landing_pra(config_path),
+                   path_landing_pra_bank(config_path),
+                   path_landing_pra_building_society(config_path),
+                   path_landing_pra_investment_firm(config_path),
+                   path_landing_fdic(config_path),
+                   path_landing_fdic_institution(config_path),
                    path_bronze_base(config_path),
                    path_bronze_ecb(config_path),
                    path_bronze_ecb_investment_fund(config_path),
@@ -323,6 +375,12 @@ def create_directory_tree(config_path):
                    path_bronze_eiopa_iorp(config_path),
                    path_bronze_esma(config_path),
                    path_bronze_esma_ccp(config_path),
+                   path_bronze_pra(config_path),
+                   path_bronze_pra_bank(config_path),
+                   path_bronze_pra_building_society(config_path),
+                   path_bronze_pra_investment_firm(config_path),
+                   path_bronze_fdic(config_path),
+                   path_bronze_fdic_institution(config_path),
                    path_bronze_internal_entitymasterdata(config_path)]
 
     # A Silver layer in the catalogue is a schema, which is provisioned where
@@ -393,6 +451,12 @@ __all__ = [
     "path_bronze_eiopa_iorp",
     "path_bronze_esma",
     "path_bronze_esma_ccp",
+    "path_bronze_fdic",
+    "path_bronze_fdic_institution",
+    "path_bronze_pra",
+    "path_bronze_pra_bank",
+    "path_bronze_pra_building_society",
+    "path_bronze_pra_investment_firm",
     "path_bronze_internal_entitymasterdata",
     "path_landing_base",
     "path_landing_ecb",
@@ -405,6 +469,12 @@ __all__ = [
     "path_landing_eiopa_iorp",
     "path_landing_esma",
     "path_landing_esma_ccp",
+    "path_landing_fdic",
+    "path_landing_fdic_institution",
+    "path_landing_pra",
+    "path_landing_pra_bank",
+    "path_landing_pra_building_society",
+    "path_landing_pra_investment_firm",
     "path_silver_base",
     "path_silver_compact",
     "path_silver_main",

@@ -8,7 +8,9 @@ lists of MFIs, investment funds, FVCs and PSRIs are linked from its pages
 under names that change with each list, which are read off the pages; and
 EIOPA's registers of insurance undertakings and of IORPs are exported by a
 form on their pages, which :func:`download_eiopa_register` sends as the
-page's "CSV" link would. A register can still be placed into the landing
+page's "CSV" link would. The PRA's lists of banks, building societies and
+designated investment firms are csv files linked from its page, and the
+FDIC's institutions are read from its API. A register can still be placed into the landing
 zone by hand, as the module README describes, where a download does not
 work. Nothing here removes a file from the landing zone: that is
 the business of the Bronze layer, which does it once the file has been read.
@@ -236,11 +238,14 @@ def ccps_from_pdf(content):
                         break
             if lei is None:
                 continue
-            tier = None
+            # The Tier on the LEI's line: the nearest label within reach of
+            # it, since the label of the next row can be within reach too.
+            tier, nearest = None, None
             for piece in pieces:
                 match = re.fullmatch(r"Tier\s*([12])", piece[0])
-                if match and abs(piece[2] - y) < 1.5 * size:
-                    tier = match.group(1)
+                distance = abs(piece[2] - y)
+                if match and distance < 1.5 * size and (nearest is None or distance < nearest):
+                    tier, nearest = match.group(1), distance
             current = not _struck(x, y, size, bars)
             known = ccps.setdefault(lei, {"current": False, "tier": None})
             if current:
@@ -799,9 +804,258 @@ def download_ecb_mfi(config_path):
     return name
 
 
+# PRA
+# --------------------------------------------------------------------------
+
+#: The page of the Bank of England that links the PRA's lists of the firms it
+#: regulates, as csv files under names that change with each list.
+PRA_LISTS_URL = ("https://www.bankofengland.co.uk/prudential-regulation/"
+                 "authorisations/which-firms-does-the-pra-regulate")
+
+#: The PRA's lists this module reads, by the kind of firm: the pattern of the
+#: name the list is linked under, and the folder of the landing zone it is
+#: stored in. The monthly lists of banks and of building societies are named
+#: after their month, ``banks-list-2612.csv``; the list of designated
+#: investment firms is not dated in its name and is replaced when it changes.
+#: The lists of insurers and of credit unions are not read: they carry no LEI,
+#: which is what the registers are joined to GLEIF on.
+PRA_LISTS = {
+    "bank": (r"banks-list-(\d{4})\.csv", common.path_landing_pra_bank,
+             common.path_bronze_pra_bank),
+    "building_society": (r"building-societies-list-(\d{4})\.csv",
+                         common.path_landing_pra_building_society,
+                         common.path_bronze_pra_building_society),
+    "investment_firm": (r"list-of-designated-firms()\.csv",
+                        common.path_landing_pra_investment_firm,
+                        common.path_bronze_pra_investment_firm),
+}
+
+#: The date a PRA list states it describes, ``as at 01 December 2026``.
+_PRA_AS_AT = re.compile(r"as at\s+(\d{1,2}\s+[A-Za-z]+\s+\d{4})")
+
+
+def pra_reference_date(text):
+    """The day a PRA list describes, from the line that states it.
+
+    Raises
+    ------
+    ValueError
+        Where the list states no such day, which is no list the module knows.
+    """
+    match = _PRA_AS_AT.search(text)
+    if match is None:
+        raise ValueError("the file states no 'as at' date, it is not a PRA list")
+    return datetime.datetime.strptime(" ".join(match.group(1).split()), "%d %B %Y").date()
+
+
+def download_pra(config_path):
+    """Download the PRA's lists of banks, building societies and investment firms.
+
+    The page :data:`PRA_LISTS_URL` is read for the lists it links, and every
+    list the Bronze layer does not hold yet is stored in the landing zone as
+    ``YYYYMMDD.csv``, under the day the list says it describes ("as at"),
+    which the Bronze import reads as the reference date. A monthly list whose
+    month the Bronze layer already holds is not fetched again; the list of
+    designated investment firms, which has no month in its name, is fetched
+    and stored only where its day is new. The page links the lists of the
+    past year, so a first run brings in a year of them.
+
+    Parameters
+    ----------
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+
+    Returns
+    -------
+    list of str
+        The paths of the lists stored.
+    """
+    page = _page(PRA_LISTS_URL)
+    links = re.findall(r'href="([^"?]*\.csv)[^"]*"', page)
+    stored, failed = [], []
+    for kind, (pattern, landing_of, bronze_of) in PRA_LISTS.items():
+        landing, bronze = landing_of(config_path), bronze_of(config_path)
+        held = set(os.listdir(bronze)) if os.path.isdir(bronze) else set()
+        found = [(href, re.search(pattern, href)) for href in links]
+        found = sorted({(href, m.group(1)) for href, m in found if m})
+        if not found:
+            failed.append(f"{kind}: the page links none")
+            continue
+        for href, yymm in found:
+            if yymm and any(name.startswith(f"20{yymm[:2]}-{yymm[2:]}") for name in held):
+                continue
+            url = urljoin(PRA_LISTS_URL, href)
+            try:
+                with requests.get(url, headers={"User-Agent": USER_AGENT},
+                                  timeout=TIMEOUT) as answer:
+                    if answer.status_code == 404:
+                        # The page has linked a list it does not serve; the others
+                        # are fetched all the same.
+                        logger.warning(
+                            "A list the page links is not there",
+                            extra=context(module="entitymasterdata", layer="landing",
+                                          source=f"PRA_{kind.upper()}", url=url),
+                        )
+                        continue
+                    if answer.status_code >= 400:
+                        # Any other refusal is recorded, and the lists after it
+                        # are fetched; the next run tries this one again.
+                        failed.append(f"{kind}: {url} answered {answer.status_code}")
+                        logger.error(
+                            "A list the page links could not be downloaded",
+                            extra=context(module="entitymasterdata", layer="landing",
+                                          source=f"PRA_{kind.upper()}", url=url,
+                                          status=answer.status_code),
+                        )
+                        continue
+                    content = answer.content
+            except requests.RequestException as error:
+                # A list that cannot be reached is recorded like one refused,
+                # and the lists after it are fetched.
+                failed.append(f"{kind}: {url}: {error}")
+                logger.error(
+                    "A list the page links could not be downloaded",
+                    extra=context(module="entitymasterdata", layer="landing",
+                                  source=f"PRA_{kind.upper()}", url=url),
+                )
+                continue
+            text = content.decode("utf-8-sig", "replace")
+            # A list that is not one -- a page served under its name -- is
+            # logged and passed over, so that the lists after it are fetched.
+            try:
+                if not re.search(r'^"?Firm Name"?,"?FRN"?', text, re.M):
+                    raise ValueError("the answer is not a PRA list of firms")
+                day = pra_reference_date(text)
+            except ValueError as error:
+                failed.append(f"{os.path.basename(href)}: {error}")
+                logger.error(
+                    "A list the page links could not be read, the others are fetched",
+                    extra=context(module="entitymasterdata", layer="landing",
+                                  source=f"PRA_{kind.upper()}", url=url, error=str(error)),
+                )
+                continue
+            target = os.path.join(landing, f"{day:%Y%m%d}.csv")
+            if f"{day:%Y-%m-%d}.parquet" in held or os.path.exists(target):
+                continue
+            logger.info(
+                "Downloading register into the landing zone",
+                extra=context(module="entitymasterdata", layer="landing",
+                              source=f"PRA_{kind.upper()}", file=os.path.basename(target)),
+            )
+            _store(content, target)
+            stored.append(target)
+    if failed:
+        raise ValueError(
+            f"{len(failed)} PRA list(s) could not be downloaded from {PRA_LISTS_URL}, "
+            f"the others were: {'; '.join(failed)}. The Bank of England may have "
+            "changed the page; a list can still be stored in the landing zone by "
+            "hand, as the module README describes."
+        )
+    return stored
+
+
+# FDIC
+# --------------------------------------------------------------------------
+
+#: The FDIC's API of the institutions it insures.
+FDIC_INSTITUTIONS_URL = "https://api.fdic.gov/banks/institutions"
+
+#: The fields of an institution the download keeps: its certificate number,
+#: name and LEI, the RSSD ID the Federal Reserve knows it by and that of its
+#: holding company, its class and charter, and where it is.
+FDIC_FIELDS = ["CERT", "NAME", "LEI", "FED_RSSD", "RSSDHCR", "NAMEHCR", "BKCLASS",
+               "CHARTER", "CHRTAGNT", "REGAGNT", "SPECGRPN", "STALP", "CITY",
+               "ESTYMD"]
+
+#: How many institutions are asked for at once; the API answers at most 10,000.
+FDIC_PAGE = 10000
+
+#: Fewer active institutions than this is an answer gone wrong rather than a
+#: banking system: the FDIC insured some 4,200 in December 2026.
+FDIC_MINIMUM = 3000
+
+
+def download_fdic(config_path, today=None):
+    """Download the institutions the FDIC insures into the landing zone.
+
+    The active institutions are read from the FDIC's API,
+    :data:`FDIC_INSTITUTIONS_URL`, with the fields :data:`FDIC_FIELDS`, and
+    stored as ``YYYYMMDD.csv`` under the day of the download, which the
+    Bronze import reads as the reference date. The API answers the state of
+    today only, so the files kept are the only record of how the list
+    changed, as for EIOPA's registers. A second download on the same day
+    replaces the first.
+
+    Parameters
+    ----------
+    config_path: str
+        Path to the configuration file, where paths are specified. This must be a yaml-file.
+    today: datetime.date, optional
+        The day the list is stored under. The present where left out.
+
+    Returns
+    -------
+    str
+        The path of the list stored.
+
+    Raises
+    ------
+    ValueError
+        Where the API answers with fewer than :data:`FDIC_MINIMUM`
+        institutions, or with fewer than it says it holds.
+    """
+    import csv
+
+    today = today or datetime.date.today()
+    target = os.path.join(common.path_landing_fdic_institution(config_path),
+                          f"{today:%Y%m%d}.csv")
+    logger.info(
+        "Downloading register into the landing zone",
+        extra=context(module="entitymasterdata", layer="landing",
+                      source="FDIC", file=os.path.basename(target)),
+    )
+    rows, total = [], None
+    while total is None or len(rows) < total:
+        with requests.get(
+            FDIC_INSTITUTIONS_URL,
+            params={"filters": "ACTIVE:1", "fields": ",".join(FDIC_FIELDS),
+                    "limit": FDIC_PAGE, "offset": len(rows), "sort_by": "CERT",
+                    "sort_order": "ASC", "format": "json"},
+            headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT,
+        ) as answer:
+            answer.raise_for_status()
+            body = answer.json()
+        try:
+            total = int(body["meta"]["total"])
+        except (KeyError, TypeError) as error:
+            raise ValueError(f"The FDIC answered without a total: {body!r:.300}") from error
+        try:
+            page = [entry["data"] for entry in body.get("data") or []]
+        except (KeyError, TypeError) as error:
+            raise ValueError(f"The FDIC answered in an unknown form: {body!r:.300}") from error
+        if not page:
+            break
+        rows += page
+    if len(rows) < max(total or 0, FDIC_MINIMUM):
+        raise ValueError(
+            f"{FDIC_INSTITUTIONS_URL} answered with {len(rows)} institutions of "
+            f"{total}, fewer than the {FDIC_MINIMUM} an answer must hold; nothing "
+            "is stored."
+        )
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=FDIC_FIELDS, extrasaction="ignore",
+                            quoting=csv.QUOTE_ALL)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: "" if row.get(k) is None else str(row[k]) for k in FDIC_FIELDS})
+    _store(buffer.getvalue().encode("utf-8"), target)
+    return target
+
+
 def _store(content, target):
     """Write a file into the landing zone under a temporary name, then its own."""
     partial = target + PARTIAL_SUFFIX
+    os.makedirs(os.path.dirname(target), exist_ok=True)
     try:
         with open(partial, "wb") as handle:
             handle.write(content)
@@ -825,6 +1079,14 @@ __all__ = [
     "PARTIAL_SUFFIX",
     "TIMEOUT",
     "ccps_from_pdf",
+    "FDIC_FIELDS",
+    "FDIC_INSTITUTIONS_URL",
+    "FDIC_MINIMUM",
+    "PRA_LISTS",
+    "PRA_LISTS_URL",
+    "download_fdic",
+    "download_pra",
+    "pra_reference_date",
     "download_ecb_fvc",
     "download_ecb_investment_fund",
     "download_ecb_lists",

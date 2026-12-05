@@ -1,6 +1,6 @@
 # Entity master data
 
-Module `entitymasterdata` builds one table that says who the counterparties of a report are: for every legal entity identifier (LEI), the entity's name, country, sector, ultimate parent, fund manager and the markets it operates -- as it stands, and as it stood on any day since its history was begun. A report such as EMIR, SECR or SFTR identifies a counterparty by a code alone; join this table on the LEI to ask which sector is exposed, which group a set of entities belongs to, or which country a position sits in. The approach is based on [Lenoci and Letizia (2021)](https://link.springer.com/chapter/10.1007/978-3-030-66891-4_6): GLEIF says who an entity is and how it is related to other entities, and the registers of the ECB, EIOPA and ESMA say what it does.
+Module `entitymasterdata` builds one table that says who the counterparties of a report are: for every legal entity identifier (LEI), the entity's name, country, sector, ultimate parent, fund manager and the markets it operates -- as it stands, and as it stood on any day since its history was begun. A report such as EMIR, SECR or SFTR identifies a counterparty by a code alone; join this table on the LEI to ask which sector is exposed, which group a set of entities belongs to, or which country a position sits in. The approach is based on [Lenoci and Letizia (2021)](https://link.springer.com/chapter/10.1007/978-3-030-66891-4_6): GLEIF says who an entity is and how it is related to other entities, and the registers of the ECB, EIOPA, ESMA, the PRA and the FDIC say what it does.
 
 **At a glance**
 
@@ -8,7 +8,7 @@ Module `entitymasterdata` builds one table that says who the counterparties of a
 - **GLEIF is received, not downloaded:** this module keeps no copy of GLEIF. It reads the histories of `fincommons.gleif`, and where one has not been built, `update_entitymasterdata` has that module build it; once it exists, carrying it forward is `fincommons.gleif`'s job.
 - **Update:** `update_entitymasterdata` downloads every register but GLEIF on each run; run it daily or whenever the registers change.
 - **Tables written:** in the Silver layer (the cleaned tables analyses read), `compact` (the entity master data set as it stands, one row per entity), and two histories of one row per version of an entity: `main` (the entity master data set) and `public` (the public sources alone).
-- **Needs:** network access to GLEIF, the ECB, EIOPA and ESMA (no credentials), and a Spark session with Delta. The two histories are Delta tables; `compact` is parquet by default, Delta on request or where the Silver layer is in a catalogue.
+- **Needs:** network access to GLEIF, the ECB, EIOPA, ESMA, the Bank of England and the FDIC (no credentials), and a Spark session with Delta. The two histories are Delta tables; `compact` is parquet by default, Delta on request or where the Silver layer is in a catalogue.
 
 ## Quick start
 
@@ -57,7 +57,7 @@ em.connect_to_entitymasterdata(spark, config_path) \
     .select("lei", "name", "country", "sector", "ultimate_parent_lei", "mic").show(5)
 ```
 
-The first run downloads every ECB list of PSRIs since 2014 and the current lists and registers of the ECB, EIOPA and ESMA. Where the GLEIF histories have not been built yet, it has [`fincommons.gleif`](../gleif/README.md#quick-start) begin them from yesterday's publication, which means one full golden copy of each level (Level 1 is about half a gigabyte zipped) and the MIC-to-LEI file. Pass `gleif_start_date` to begin the history further back; GLEIF's publications are then read back to that day, which takes longer.
+The first run downloads every ECB list of PSRIs since 2014, the current lists and registers of the ECB, EIOPA and ESMA and of the FDIC, and the PRA's lists of the past year. Where the GLEIF histories have not been built yet, it has [`fincommons.gleif`](../gleif/README.md#quick-start) begin them from yesterday's publication, which means one full golden copy of each level (Level 1 is about half a gigabyte zipped) and the MIC-to-LEI file. Pass `gleif_start_date` to begin the history further back; GLEIF's publications are then read back to that day, which takes longer.
 
 **About the session.**
 
@@ -135,6 +135,8 @@ How a build is set against a history, and what that makes of an entity that chan
 | EIOPA insurance undertakings | `INUN` |
 | EIOPA IORPs | `ORPI` |
 | ECB MFIs | `CB`, `CDTI`, `OFI` or `MMF`, after the category of the register, and `MFI` where the category is not one of the four |
+| PRA banks and building societies, FDIC insured institutions | `CDTI`, with `UKCI` (PRA) or `USCI` (FDIC) as `subsector`; below the ECB MFIs, the FDIC above the PRA |
+| PRA designated investment firms | `IFRM`, at the rank of the PRA's other lists |
 | ECB investment funds | `IF`, with `UCIT`, `AIFD` or `INVF` as `subsector` after what the register says about UCITS compliance |
 
 An entity on more than one register takes the sector of the one higher in this table; see [Sectors and which register wins](#sectors-and-which-register-wins). An entity no register covers has an empty `sector`.
@@ -149,7 +151,7 @@ An entity on more than one register takes the sector of the one higher in this t
 What the columns of the three tables hold, and what a reader may rely on, is stated by their data contracts in the Open Data Contract Standard, `data/contract_entitymasterdata_silver_public.yaml`, `data/contract_entitymasterdata_silver_main.yaml` and `data/contract_entitymasterdata_silver_compact.yaml`, which `data/product_entitymasterdata.yaml` names as the output ports of the module, the public history first since the main one is built from it. They are the one place the columns are described -- `fincommons.describe_column("sector", dataset="entitymasterdata")` reads its answer from there -- and the tests hold `PUBLIC_HISTORY_COLUMNS`, `MAIN_HISTORY_COLUMNS` and `COLUMNS` to them.
 
 - **Both histories** are keyed by their key and `valid_from`, and their contracts hold them to one version per key and day, at most one version in force and exactly one latest version per key, and versions of a key that neither end before they begin nor overlap.
-- **The public history** is held besides to a `sector` and a `subsector` from the vocabulary under [Sectors](#sectors), and a subsector only for a CCP or a fund.
+- **The public history** is held besides to a `sector` and a `subsector` from the vocabulary under [Sectors](#sectors), and a subsector only for a CCP, a fund or a bank of the PRA's or the FDIC's list.
 - **The main history** is held to the two catch-all entities being in force. Its sectors are not checked, because a proprietary list may describe an entity in a vocabulary of its own.
 - **`compact`** is keyed by `id`, the running number of the build, and its contract holds it to ids running from one without gaps, one row per LEI where there is one, and the two catch-all entities. `lei` is no key of it, since an entity of the proprietary list may have none.
 - **Measured:** built on 27 November 2026 from the registers then in the Bronze layer and the GLEIF history, the public table held 3,508,564 entities and the main one 3,508,566, and every rule held. That was the table of one row per entity that `compact` now is; the histories have not been measured on the full registers yet.
@@ -253,7 +255,7 @@ em.update_entitymasterdata(spark, config_path)
 ```
 
 - **GLEIF is received, not downloaded.** A GLEIF history that is held is read as it stands and not carried forward, so run [`gleif.update_gleif` and `gleif.update_gleif_mic_lei`](../gleif/README.md#running-it-on-a-schedule) first, as above, so that this module reads their newest state. A history that has not been built is begun by `fincommons.gleif` from `gleif_start_date`, yesterday by default; its failure stops the update, since the table cannot be built without GLEIF. A MIC-to-LEI history that cannot be built is logged and leaves `mic` empty.
-- **Every other register is downloaded on each run:** the list of CCPs and the registers of the ECB and EIOPA.
+- **Every other register is downloaded on each run:** the list of CCPs and the registers of the ECB, EIOPA, the PRA and the FDIC.
 - **Their download failures do not stop it.** A register whose download fails is logged as an error and the update carries on with the register the Bronze layer already holds -- so a cluster without internet access, a host that is down or a page that has changed does not stop the update.
 - **`file_format`** is passed on to `compact`, so its storage format is chosen here as well; the histories are Delta tables. The tables are checked before anything is downloaded, so that a format `compact` refuses, or a table written before the histories, does not surface only after the downloads.
 - **A run carries each history forward to the day it runs on.** A second run on the same day replaces what the first recorded rather than adding to it, so a run can simply be repeated. Run it once a day at most where a version should mean a day; a register downloaded on a Friday that changed on the Tuesday is a version of the Friday.
@@ -275,6 +277,10 @@ The registers stored by hand as workbooks have to be saved as `.xlsx`. The legac
 | EIOPA insurance undertakings | `download_eiopa_insurance_undertaking` | `eiopa/insurance_undertaking` | `<YYYYMMDD>.csv` |
 | EIOPA IORPs | `download_eiopa_iorp` | `eiopa/iorp` | `<YYYYMMDD>.csv` |
 | ESMA CCPs | `download_esma_ccp` | `esma/ccp` | `YYYYMMDD.csv` |
+| PRA banks | `download_pra` | `pra/bank` | `YYYYMMDD.csv` (the day the list is "as at") |
+| PRA building societies | `download_pra` | `pra/building_society` | `YYYYMMDD.csv` |
+| PRA designated investment firms | `download_pra` | `pra/investment_firm` | `YYYYMMDD.csv` |
+| FDIC insured institutions | `download_fdic` | `fdic/institution` | `YYYYMMDD.csv` |
 
 The folders are below the `landing` path of the `entitymasterdata` section.
 
@@ -383,6 +389,30 @@ The tables are read for where their text stands, not for their words alone:
 
 The list used to be taken from a reviewed copy kept by hand on GitHub. Reading ESMA's lists added six CCPs that copy lacked: CCP.RO Bucharest, authorised in July 2026, and CDS Clearing, Nasdaq Dubai, Dubai Clear, Dubai Commodities Clearing and the Clearing Corporation of India, recognised -- or recognised again -- since it was last updated. A list kept by hand can still be stored as `YYYYMMDD.csv` in `{landing zone of entitymasterdata}/esma/ccp`.
 
+#### 1.5 PRA data: banks, building societies and investment firms
+
+```python
+em.download_pra(config_path)
+```
+
+**The Bank of England publishes the firms the PRA regulates as csv files linked from [one page](https://www.bankofengland.co.uk/prudential-regulation/authorisations/which-firms-does-the-pra-regulate), `PRA_LISTS_URL`.** The lists of banks and of building societies come out monthly, under names that carry the month (`banks-list-2612.csv`); the list of designated investment firms is replaced when it changes. Since June 2025 these three carry the LEI of each firm, which is what the module joins them to GLEIF on. The lists of insurers and of credit unions carry none, and are not read.
+
+* **A list is stored under the day it says it describes**, its "as at" line, as `YYYYMMDD.csv`. The page links the lists of the past year, so a first run brings in a year of them; a list whose month the Bronze layer already holds is not fetched again.
+* **A list holds several tables**, each under a heading of its own: the banks incorporated in the UK, those incorporated elsewhere that take deposits through a UK branch, those of Gibraltar, and those of the EEA in supervised run-off. The Bronze import reads them into one, with the heading in `Section`. A bank with a UK branch stands under the LEI of its head office, which is the entity that holds the authorisation and so the one described.
+* **A link the page has but the Bank does not serve** is logged as a warning and the other lists are fetched all the same.
+
+Banks and building societies get the sector `CDTI` with the subsector `UKCI`, designated investment firms `IFRM`.
+
+#### 1.6 FDIC data: insured institutions
+
+```python
+em.download_fdic(config_path)
+```
+
+**The FDIC's [BankFind API](https://api.fdic.gov/banks/docs/), `FDIC_INSTITUTIONS_URL`, lists every institution the FDIC insures, with its LEI where the FDIC knows one and the RSSD ID the Federal Reserve knows it by.** The active institutions are stored as `YYYYMMDD.csv` under the day of the download, with the fields `FDIC_FIELDS`. The API answers today's state only, so the files kept are the only record of how the list changed, as for EIOPA's registers. An answer with fewer than `FDIC_MINIMUM` institutions (3,000; the FDIC insured some 4,200 in December 2026) is refused.
+
+Every class of institution the FDIC insures takes deposits, so every one gets the sector `CDTI`, with the subsector `USCI`. In December 2026 the FDIC knew the LEI of 2,281 of its 4,197 active institutions; the others, mostly small community banks, are not in the table, as an entity without an LEI never is. The Federal Reserve's National Information Center publishes a wider set, holding companies included, but its bulk download is behind a CAPTCHA, so it cannot be fetched by a pipeline.
+
 ### 2 The Bronze layer
 
 **`update_from_landing_to_bronze` brings every register the landing zone holds into parquet, one entry per register and reference date, and removes a file from the landing zone only once it has been written.**
@@ -391,7 +421,7 @@ The list used to be taken from a reviewed copy kept by hand on GitHub. Reading E
 em.update_from_landing_to_bronze(config_path)
 ```
 
-A file that cannot be read stops the run and stays where it is, rather than leaving a gap in the Bronze layer that nothing points at. Every register is small enough to be read without a Spark session; GLEIF, the one that is not, does not pass through this module's Bronze layer at all.
+A file that cannot be read stays where it is, rather than leaving a gap in the Bronze layer that nothing points at, and stops the import of its own register. The other registers are imported all the same, since EIOPA's and ESMA's lists cannot be downloaded again for a day gone by; the run then raises, naming every register that failed. Every register is small enough to be read without a Spark session; GLEIF, the one that is not, does not pass through this module's Bronze layer at all.
 
 ### 3 The public table
 
@@ -412,7 +442,7 @@ What each source supplies:
 
 #### How an LEI is written
 
-**Every register is joined on the lei as text, so an lei is first written the way GLEIF writes it:** blanks removed -- the non-breaking space a spreadsheet leaves among them -- and letters in upper case. An lei holds neither, so this changes no lei that was well-formed, and it is what the registers need: the ESMA list of CCPs of September 2026 carried six LEIs with a trailing space and the EIOPA IORP register three in lower case, which, joined as they stand, leave two central counterparties and three pension funds without a sector. An lei that still does not look like one -- eighteen letters or digits and two check digits -- is kept, but named in a warning with the register it came from, because it will not match GLEIF.
+**Every register is joined on the lei as text, so an lei is first written the way GLEIF writes it:** blanks removed -- the non-breaking space a spreadsheet leaves among them -- as is the apostrophe a spreadsheet marks text with, and letters in upper case. An lei holds none of these, so this changes no lei that was well-formed, and it is what the registers need: the ESMA list of CCPs of September 2026 carried six LEIs with a trailing space and the EIOPA IORP register three in lower case, which, joined as they stand, leave two central counterparties and three pension funds without a sector. An lei that still does not look like one -- eighteen letters or digits and two check digits -- is kept, but named in a warning with the register it came from, because it will not match GLEIF.
 
 #### Sectors and which register wins
 
@@ -500,7 +530,7 @@ An entity of the list without an LEI that is given one later begins anew under i
 - **A day is applied in one Delta commit,** which rewrites the history whole and names the day in its `userMetadata` -- `entitymasterdata-silver-public:2026-11-28` -- so that the last day applied is read off the table even where nothing changed on it.
 - **A table of one row per entity is refused.** A `public` or `main` table stored as parquet, or as Delta without `valid_from`, is what the module wrote before it kept a history. The update refuses it rather than beginning a history over it that would say nothing of the snapshots the Bronze layer still holds: move it aside and run `rebuild_entitymasterdata_history`, then `update_silver_entitymasterdata`.
 
-**`rebuild_entitymasterdata_history` builds the public history from every snapshot the Bronze layer holds,** one commit per day: each reference date of a snapshot of any register, combined by `entities_as_of` with GLEIF as its history stood on that day. It replaces the history there is, so it is the way to begin a history over snapshots collected before it, or to take in a day before the last one applied; the versions replaced stay readable by Delta's time travel until they are vacuumed. `main` is not rebuilt -- the proprietary list keeps no past of its own -- and is carried forward from where it stands by the next update. GLEIF's history changes on more days than the Bronze layer holds snapshots of, so `days` can add the days in between.
+**`rebuild_entitymasterdata_history` builds the public history from every snapshot the Bronze layer holds,** one commit per day: each reference date of a snapshot of any register, combined by `entities_as_of` with GLEIF as its history stood on that day. Over every snapshot (`days` left out) it replaces the history there is, so it is the way to begin a history over snapshots collected before it, or to take in a day before the last one applied. Given `days` that all come on or after the last day applied, it continues the history from there, which is how a rebuild that stopped is finished; `days` that begin after the history's first day but before its last are refused, since begun afresh from them the history would lose what came before; the versions replaced stay readable by Delta's time travel until they are vacuumed. `main` is not rebuilt -- the proprietary list keeps no past of its own -- and is carried forward from where it stands by the next update. GLEIF's history changes on more days than the Bronze layer holds snapshots of, so `days` can add the days in between.
 
 ```python
 em.rebuild_entitymasterdata_history(spark, config_path)
@@ -568,7 +598,7 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 | `update_entitymasterdata(spark, config_path, gleif_start_date=None, file_format=None)` | The whole pipeline: GLEIF from `fincommons.gleif`, downloads, Bronze import, the two histories carried forward to today, `compact`. |
 | `connect_to_entitymasterdata(spark, config_path, table="compact")` | Open `"compact"`, `"main"` or `"public"`. |
 | `entities_on(spark, config_path, day, table="main")` | The version of every entity that held on `day`, from the history `"main"` or `"public"`. |
-| `rebuild_entitymasterdata_history(spark, config_path, days=None)` | Build the public history afresh from every snapshot of the Bronze layer, or from `days`; returns what each day did. |
+| `rebuild_entitymasterdata_history(spark, config_path, days=None)` | Build the public history afresh from every snapshot of the Bronze layer, or from `days`, continuing it where the first of them is its last day or after; returns what each day did. |
 | `entities_as_of(spark, config_path, day)` | The public entity master data as the registers stood on `day`, combined afresh from the Bronze layer; returns the frame and the snapshot each register was read from. |
 | `sector_counts_over_time(spark, config_path, dates=None)` | The entities per sector, subsector and investment policy on every date, as two pandas frames. |
 | `write_sector_counts(spark, config_path)` | Write those counts for the sector report. |
@@ -582,6 +612,8 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 | `download_ecb_investment_fund`, `download_ecb_mfi`, `download_ecb_fvc`, `download_ecb_psri` | The ECB's lists (each takes `config_path`). |
 | `download_eiopa_insurance_undertaking`, `download_eiopa_iorp` | EIOPA's registers (each takes `config_path`). |
 | `download_esma_ccp(config_path)` | ESMA's lists of CCPs. |
+| `download_pra(config_path)` | The PRA's lists of banks, building societies and designated investment firms not yet held. |
+| `download_fdic(config_path, today=None)` | The institutions the FDIC insures, under the day of the download. |
 | `update_from_landing_to_bronze(config_path)` | Import everything the landing zone holds into the Bronze layer. |
 | `update_silver_entitymasterdata_public(spark, config_path, day=None)` | Carry the public history forward to `day`, today where left out. |
 | `update_silver_entitymasterdata(spark, config_path, file_format=None, day=None)` | Carry the history of the entity master data set forward to `day`, and write `compact`. |
@@ -645,6 +677,7 @@ pytest tests/test_entitymasterdata.py
 
 ## Troubleshooting
 
+- **Two runs at once.** An update and a rebuild, or two updates, must not write the public history at the same time: a day is applied by reading the history and writing it back whole, and a commit the other run makes in between is overwritten without an error. Run them one after the other; a history mixed that way is repaired only by `rebuild_entitymasterdata_history` over every snapshot.
 - **The Bronze import stops on a file it cannot read, on every run.** A file that cannot be read stays in the landing zone by design -- often an error page stored from a stale link by hand. Remove it from the landing zone; then download from a fresh link.
 - **A register saved by hand is ignored, with a warning.** Only `.xlsx` workbooks (and `.csv` where the register comes as one) are read, not `.xls`. Save it again as `.xlsx`.
 - **The build raises `FileNotFoundError` naming `fincommons.gleif`.** The GLEIF history has not been built, or `paths.yaml` has no `gleif` section. Add the section and run `update_entitymasterdata`, which begins the history, or `gleif.update_gleif`.

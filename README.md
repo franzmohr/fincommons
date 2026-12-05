@@ -37,7 +37,7 @@ approaches for handling basic data pipelines.
 | `firds` | look up the reference data of any instrument traded on an EU venue (ESMA's FIRDS): download, import, and the historical database ESMA's instructions describe | [firds](src/fincommons/firds/README.md) |
 | `sts` | analyse ESMA's public register of the securitisations notified as simple, transparent and standardised: the notifications, their tranches, their parties, the claims they make against the criteria, and what has happened to them | [sts](src/fincommons/sts/README.md) |
 | `gleif` | keep a day-by-day history of who every LEI belongs to and who owns whom, and which entity operates which market | [gleif](src/fincommons/gleif/README.md) |
-| `entitymasterdata` | resolve a counterparty code into who the entity is and what it does: GLEIF, and the registers of the ECB, EIOPA and ESMA | [entitymasterdata](src/fincommons/entitymasterdata/README.md) |
+| `entitymasterdata` | resolve a counterparty code into who the entity is and what it does: GLEIF, and the registers of the ECB, EIOPA, ESMA, the PRA and the FDIC | [entitymasterdata](src/fincommons/entitymasterdata/README.md) |
 | `famafrenchdata` | work with the Kenneth R. French Data Library: the Fama-French factors, the portfolios they are built from and the breakpoints of the sorts, every file in one table | [famafrenchdata](src/fincommons/famafrenchdata/README.md) |
 | `financialreport` | read the XBRL-tagged periodic reports of listed issuers, one sub-module per regime -- `esef` for the European Single Electronic Format, `sec` for the inline XBRL mandate of the Securities and Exchange Commission, `edinet` for Japan -- and `combined`, which puts them side by side. Each stands on its own; the namespace imports none of them | [overview](src/fincommons/financialreport/README.md): [esef](src/fincommons/financialreport/esef/README.md), [sec](src/fincommons/financialreport/sec/README.md), [edinet](src/fincommons/financialreport/edinet/README.md), [combined](src/fincommons/financialreport/combined/README.md) |
 | `addressing`, `storage`, `log`, `layout`, `schemas`, `columns`, `contracts`, `spreadsheet` | the infrastructure the modules share: locations from `paths.yaml`, how a Silver table rebuilt in full is read and written as parquet or Delta, logging, the file layout of tables, declared schemas, the catalogue of what a column holds, data contracts, and tables written out as OpenDocument spreadsheets | [shared infrastructure](src/fincommons/README.md) |
@@ -456,7 +456,7 @@ a description of the entity.
 The module builds one table that does so, following [Lenoci and Letizia
 (2021)](https://link.springer.com/chapter/10.1007/978-3-030-66891-4_6): GLEIF
 says who the entity is and how it is related to other entities, and the
-registers of the ECB, EIOPA and ESMA say what it does.
+registers of the ECB, EIOPA, ESMA, the PRA and the FDIC say what it does.
 
 | Column | Meaning |
 |--------|---------|

@@ -31,6 +31,75 @@ def publication(when, deltas=True):
     return Publication(when, full, delta)
 
 
+def test_a_day_whose_delta_is_missing_is_read_from_its_full_copy():
+    """Skipped, the day's changes would be dated a day late."""
+    publications = [publication(datetime(2026, 11, 1)),
+                    publication(datetime(2026, 11, 2), deltas=False),
+                    publication(datetime(2026, 11, 3))]
+
+    plan = plan_publications(publications, date(2026, 11, 1), None, 1, None)
+
+    assert [(p.label, kind) for p, kind in plan] == [
+        ("20261101-0000", common.FULL), ("20261102-0000", common.FULL),
+        ("20261103-0000", common.DELTA)]
+
+
+def test_the_newest_publication_without_its_deltas_yet_is_waited_for():
+    """Its deltas may not be attached yet; a full copy would cost half a
+    gigabyte for nothing."""
+    publications = [publication(datetime(2026, 11, 2)),
+                    publication(datetime(2026, 11, 3), deltas=False)]
+
+    assert plan_publications(publications, date(2026, 11, 1), "20261102-0000", 1, None) == []
+
+
+def test_a_history_is_not_begun_from_a_publication_lacking_a_full_file():
+    lacking = publication(datetime(2026, 11, 1), deltas=False)
+    lacking = Publication(lacking.when, {"level_1": lacking.full["level_1"]}, {})
+    publications = [lacking, publication(datetime(2026, 11, 2), deltas=False)]
+
+    plan = plan_publications(publications, date(2026, 11, 1), None, 1, None)
+
+    assert [(p.label, kind) for p, kind in plan] == [("20261102-0000", common.FULL)]
+
+
+def test_a_sunday_lacking_a_full_file_is_read_from_its_delta():
+    sunday = publication(datetime(2026, 11, 22))
+    sunday = Publication(sunday.when, {"level_1": sunday.full["level_1"]}, sunday.delta)
+    publications = [publication(datetime(2026, 11, 21)), sunday]
+
+    plan = plan_publications(publications, date(2026, 11, 21))
+
+    assert labels(plan) == [("20261121-0000", common.FULL), ("20261122-0000", common.DELTA)]
+
+
+def test_two_days_whose_deltas_are_missing_are_each_read_from_their_full_copy():
+    publications = [publication(datetime(2026, 11, 1)),
+                    publication(datetime(2026, 11, 2), deltas=False),
+                    publication(datetime(2026, 11, 3), deltas=False),
+                    publication(datetime(2026, 11, 4))]
+
+    plan = plan_publications(publications, date(2026, 11, 1), None, 1, None)
+
+    assert [(p.label, kind) for p, kind in plan] == [
+        ("20261101-0000", common.FULL), ("20261102-0000", common.FULL),
+        ("20261103-0000", common.FULL), ("20261104-0000", common.DELTA)]
+
+
+def test_a_full_copy_is_taken_only_from_a_publication_offering_both_levels():
+    """A publication whose full file of one level is missing would fail to
+    download on every run, holding the history up for good."""
+    lacking = publication(datetime(2026, 12, 1), deltas=False)
+    lacking = Publication(lacking.when, {"level_1": lacking.full["level_1"]}, {})
+    publications = [publication(datetime(2026, 11, 1), deltas=False), lacking,
+                    publication(datetime(2026, 12, 2), deltas=False)]
+
+    plan = plan_publications(publications, date(2026, 11, 1), None, 1, None)
+
+    assert [(p.label, kind) for p, kind in plan] == [
+        ("20261101-0000", common.FULL), ("20261202-0000", common.FULL)]
+
+
 def daily(first, last, hours=(0, 8, 16), deltas=True):
     found = []
     day = first
@@ -508,6 +577,103 @@ def test_a_run_that_died_between_merge_and_tag_is_resumed(monkeypatch, spark, la
     assert silver.applied_publication(spark, lake, "level_1") == "20261201-0000"
 
 
+def test_an_empty_full_copy_is_refused_rather_than_closing_every_record(spark, lake):
+    from fincommons.gleif import silver
+
+    for label, kind, rows in MERGED[:2]:
+        path = level_1_bronze(spark, lake, label, kind, rows)
+        silver.apply_publication(spark, lake, "level_1", label, kind, path)
+    before = versions(common.connect_to_gleif(spark, lake, "level_1"))
+    path = level_1_bronze(spark, lake, "20261201-0000", common.FULL, [])
+
+    with pytest.raises(ValueError, match="holds no records"):
+        silver.apply_publication(spark, lake, "level_1", "20261201-0000",
+                                 common.FULL, path)
+    assert versions(common.connect_to_gleif(spark, lake, "level_1")) == before
+    assert silver.applied_publication(spark, lake, "level_1") == MERGED[1][0]
+
+
+def level_2_bronze(spark, lake, label, kind, rows):
+    """A Bronze table of Level 2 from (start, end, type, update)."""
+    columns = common.SOURCE_COLUMNS["level_2"]
+    frame = []
+    for start, end, kind_of, update in rows:
+        row = dict.fromkeys(columns)
+        row.update({"Relationship.StartNode.NodeID": start,
+                    "Relationship.EndNode.NodeID": end,
+                    "Relationship.RelationshipType": kind_of,
+                    "Relationship.RelationshipStatus": "ACTIVE",
+                    "Registration.LastUpdateDate": update})
+        frame.append(tuple(row[c] for c in columns))
+    path = os.path.join(common.path_bronze(lake, "level_2"), f"{label}-{kind}.parquet")
+    (spark.createDataFrame(frame, ", ".join(f"`{c}` string" for c in columns))
+     .write.parquet(path))
+    return path
+
+
+def test_an_empty_full_copy_of_one_level_leaves_both_where_they_stood(
+        monkeypatch, spark, lake):
+    """Both levels are checked before either is applied: Level 1 merged and
+    Level 2 refused would leave the history split between two publications."""
+    from datetime import datetime as moment
+
+    from fincommons.gleif import silver
+
+    begun, label = "20261101-0000", "20261108-0000"
+    silver.apply_publication(spark, lake, "level_1", begun, common.FULL,
+                             level_1_bronze(spark, lake, begun, common.FULL, START[2]))
+    silver.apply_publication(spark, lake, "level_2", begun, common.FULL, level_2_bronze(
+        spark, lake, begun, common.FULL, [("A", "B", "IS_DIRECTLY_CONSOLIDATED_BY",
+                                           "2026-10-01T00:00:00Z")]))
+    paths = {"level_1": level_1_bronze(spark, lake, label, common.FULL, START[2]),
+             "level_2": level_2_bronze(spark, lake, label, common.FULL, [])}
+    publication = landing.Publication(moment(2026, 11, 8), {}, {})
+    monkeypatch.setattr(silver, "list_publications", lambda since, session=None: [publication])
+    monkeypatch.setattr(silver, "plan_publications", lambda *args: [(publication, common.FULL)])
+    monkeypatch.setattr(silver, "download_publication", lambda *args, **kwargs: paths)
+    monkeypatch.setattr(silver, "import_file", lambda spark, config_path, path: path)
+
+    with pytest.raises(ValueError, match="level_2 holds no records"):
+        silver.update_gleif(spark, lake, start_date="2026-11-01")
+
+    assert silver.applied_publication(spark, lake, "level_1") == begun
+    assert silver.applied_publication(spark, lake, "level_2") == begun
+
+
+def test_levels_without_tags_carry_on_from_the_later_of_them(monkeypatch, spark, lake):
+    """With the log cleaned up past the tags, a level whose last publication
+    only closed versions reads earlier than the other; that is no split, and
+    the other level is not taken back to it, since applying a full copy again
+    onto a history that has gone past it would close and reopen what came
+    after."""
+    from fincommons.gleif import silver
+
+    monkeypatch.setattr(silver, "commit_tag", lambda *args: "untagged")
+    for label, kind, rows in MERGED:
+        silver.apply_publication(spark, lake, "level_1", label, kind,
+                                 level_1_bronze(spark, lake, label, kind, rows))
+    silver.apply_publication(spark, lake, "level_2", MERGED[0][0], common.FULL, level_2_bronze(
+        spark, lake, MERGED[0][0], common.FULL,
+        [("A", "B", "IS_DIRECTLY_CONSOLIDATED_BY", "2026-10-01T00:00:00Z")]))
+
+    assert silver.standing_publication(spark, lake) == MERGED[1][0]
+
+
+def test_without_tags_a_level_that_has_not_begun_is_refused(monkeypatch, spark, lake):
+    """Carried on from the other level, the next delta would be applied to it
+    and then refused for the level without a history, which needs a full
+    copy: the levels would part."""
+    from fincommons.gleif import silver
+
+    monkeypatch.setattr(silver, "commit_tag", lambda *args: "untagged")
+    label, kind, rows = MERGED[0]
+    silver.apply_publication(spark, lake, "level_1", label, kind,
+                             level_1_bronze(spark, lake, label, kind, rows))
+
+    with pytest.raises(RuntimeError, match="level_2 has not begun"):
+        silver.standing_publication(spark, lake)
+
+
 def test_the_last_publication_is_found_however_many_commits_follow_it(spark, lake):
     """A vacuum writes two commits and a run that applies nothing still
     vacuums, so a week without a publication buries the last tag under more
@@ -601,8 +767,12 @@ def test_a_history_cannot_begin_with_a_delta(spark, lake):
 def test_a_downloaded_file_is_imported_with_every_column_it_keeps(spark, lake):
     from fincommons.gleif import bronze
 
-    header = ["LEI", "Entity.LegalName", "Entity.LegalAddress.Country", "Unwanted"]
-    text = ",".join(header) + '\nA,"Alpha, ""the"" AG",AT,x\nB,,NA,y\n'
+    rest = [c for c in common.SOURCE_COLUMNS["level_1"]
+            if c not in ("LEI", "Entity.LegalName", "Entity.LegalAddress.Country")]
+    header = ["LEI", "Entity.LegalName", "Entity.LegalAddress.Country", "Unwanted", *rest]
+    empty = "," * len(rest)
+    text = (",".join(f'"{c}"' for c in header)
+            + f'\nA,"Alpha, ""the"" AG",AT,x{empty}\nB,,NA,y{empty}\n')
     folder = common.path_landing(lake, "level_1")
     os.makedirs(folder)
     path = os.path.join(folder, "20261101-0000-gleif-goldencopy-lei2-golden-copy.csv.zip")
@@ -620,6 +790,100 @@ def test_a_downloaded_file_is_imported_with_every_column_it_keeps(spark, lake):
     assert bronze.bronze_files(lake, "level_1") == [("20261101-0000", "full", target)]
 
 
+def gleif_zip(lake, level, name, header, values=None):
+    """A GLEIF file in the landing zone with ``header``, and one row of
+    ``values`` by column name, empty where left out."""
+    folder = common.path_landing(lake, level)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name)
+    values = values or {}
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("x.csv", ",".join(f'"{c}"' for c in header) + "\n"
+                         + ",".join(values.get(c, "") for c in header) + "\n")
+    return path
+
+
+def test_a_file_missing_a_column_the_one_before_delivered_is_refused(spark, lake):
+    """A header GLEIF renamed would otherwise empty that column in every
+    record and open a new version of each."""
+    from fincommons.gleif import bronze
+
+    full = common.SOURCE_COLUMNS["level_1"]
+    bronze.import_file(spark, lake, gleif_zip(
+        lake, "level_1", "20261101-0000-gleif-goldencopy-lei2-golden-copy.csv.zip", full,
+        {"LEI": "A", "Entity.LegalName": "Alpha AG"}))
+    header = [c for c in full if c != "Entity.LegalName"]
+    path = gleif_zip(lake, "level_1",
+                     "20261108-0000-gleif-goldencopy-lei2-golden-copy.csv.zip", header)
+
+    with pytest.raises(ValueError, match="Entity.LegalName"):
+        bronze.import_file(spark, lake, path)
+    assert [f[0] for f in bronze.bronze_files(lake, "level_1")] == ["20261101-0000"]
+
+
+def test_a_delta_missing_a_column_is_set_against_the_last_full_copy(spark, lake):
+    """A delta of a few records can leave a sparse column empty; the delta
+    after it lacking that column has still lost a column GLEIF publishes."""
+    from fincommons.gleif import bronze
+
+    full = common.SOURCE_COLUMNS["level_1"]
+    bronze.import_file(spark, lake, gleif_zip(
+        lake, "level_1", "20261101-0000-gleif-goldencopy-lei2-golden-copy.csv.zip", full,
+        {"LEI": "A", "Entity.LegalName": "Alpha AG"}))
+    bronze.import_file(spark, lake, gleif_zip(
+        lake, "level_1", "20261102-0000-gleif-goldencopy-lei2-last-day.csv.zip", full,
+        {"LEI": "B"}))
+    header = [c for c in full if c != "Entity.LegalName"]
+    path = gleif_zip(lake, "level_1",
+                     "20261103-0000-gleif-goldencopy-lei2-last-day.csv.zip", header)
+
+    with pytest.raises(ValueError, match="Entity.LegalName"):
+        bronze.import_file(spark, lake, path)
+
+
+def test_a_full_copy_of_level_2_may_lack_the_deletions(spark, lake):
+    """The deletions are only reported by a delta: a full copy lacks them
+    even after a delta that delivered some, and a delta lacking them after
+    one that did is refused."""
+    from fincommons.gleif import bronze
+
+    full = common.SOURCE_COLUMNS["level_2"]
+    without = [c for c in full if c != "DeletedAt"]
+    bronze.import_file(spark, lake, gleif_zip(
+        lake, "level_2", "20261101-0000-gleif-goldencopy-rr-last-day.csv.zip", full,
+        {"Relationship.StartNode.NodeID": "A", "DeletedAt": "2026-10-31T10:00:00Z"}))
+    copy = bronze.import_file(spark, lake, gleif_zip(
+        lake, "level_2", "20261102-0000-gleif-goldencopy-rr-golden-copy.csv.zip", without))
+
+    assert "DeletedAt" in spark.read.parquet(copy).columns
+    with pytest.raises(ValueError, match="DeletedAt"):
+        bronze.import_file(spark, lake, gleif_zip(
+            lake, "level_2", "20261103-0000-gleif-goldencopy-rr-last-day.csv.zip", without))
+
+
+def test_a_column_not_yet_published_is_left_empty_and_one_dropped_is_refused(
+        spark, lake):
+    """A history begun in 2018 reads copies from before GLEIF added some of
+    its columns; a column the copy before delivered and this one lacks has
+    been renamed or dropped."""
+    from fincommons.gleif import bronze
+
+    old = [c for c in common.SOURCE_COLUMNS["level_1"] if c != "ConformityFlag"]
+    first = gleif_zip(lake, "level_1",
+                      "20180601-0000-gleif-goldencopy-lei2-golden-copy.csv.zip", old)
+    assert "ConformityFlag" in spark.read.parquet(bronze.import_file(spark, lake, first)).columns
+
+    # The next copy carries the column, with a value.
+    bronze.import_file(spark, lake, gleif_zip(
+        lake, "level_1", "20180701-0000-gleif-goldencopy-lei2-golden-copy.csv.zip",
+        common.SOURCE_COLUMNS["level_1"], {"LEI": "A", "ConformityFlag": "CONFORMING"}))
+
+    dropped = gleif_zip(lake, "level_1",
+                        "20180801-0000-gleif-goldencopy-lei2-golden-copy.csv.zip", old)
+    with pytest.raises(ValueError, match="ConformityFlag"):
+        bronze.import_file(spark, lake, dropped)
+
+
 def test_a_download_is_decoded_and_must_be_a_zip(lake):
     """GLEIF sends its archives gzip-encoded; a file that is still not a zip
     once decoded is refused rather than left for the import to fail on."""
@@ -630,11 +894,12 @@ def test_a_download_is_decoded_and_must_be_a_zip(lake):
         z.writestr("x.csv", "LEI\nA\n")
 
     class Raw(io.BytesIO):
+        """The body as GLEIF sends it, gzip-encoded; decoded only when asked."""
         decode_content = False
 
         def read(self, *args):
             data = super().read(*args)
-            return data if self.decode_content else data
+            return gzip.decompress(data) if self.decode_content and data else data
 
     class Response:
         def __init__(self, body):
@@ -658,7 +923,7 @@ def test_a_download_is_decoded_and_must_be_a_zip(lake):
 
     p = publication(datetime(2026, 11, 26))
     paths = landing.download_publication(lake, p, common.FULL,
-                                         session=Session(archive.getvalue()))
+                                         session=Session(gzip.compress(archive.getvalue())))
     assert all(zipfile.is_zipfile(path) for path in paths.values())
 
     with pytest.raises(ValueError, match="not a zip"):
@@ -667,6 +932,39 @@ def test_a_download_is_decoded_and_must_be_a_zip(lake):
                                      session=Session(gzip.compress(b"junk")))
     assert not [n for n in os.listdir(common.path_landing(lake, "level_1"))
                 if n.startswith("20261127")]
+
+
+def test_a_download_cut_short_leaves_nothing_behind(lake):
+    """A full copy is half a gigabyte; a connection that breaks off leaves no
+    partial file in the landing zone."""
+    import requests
+
+    class Raw:
+        decode_content = False
+
+        def read(self, *args):
+            raise requests.ConnectionError("reset by peer")
+
+    class Response:
+        raw = Raw()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+    class Session:
+        def get(self, url, stream, timeout):
+            return Response()
+
+    with pytest.raises(requests.ConnectionError):
+        landing.download_publication(lake, publication(datetime(2026, 11, 28)),
+                                     common.FULL, session=Session())
+    assert not os.listdir(common.path_landing(lake, "level_1"))
 
 
 # The data contracts
