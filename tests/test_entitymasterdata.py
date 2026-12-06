@@ -90,12 +90,17 @@ def apply_gleif(spark, config_path, level, rows, label=GLEIF_PUBLICATION, kind="
     gleif_silver.apply_publication(spark, config_path, level, label, kind, path)
 
 
-def write_gleif_level_1(spark, config_path, lei, legal_name, country):
-    """Begin the Level 1 history of fincommons.gleif with these entities."""
+def write_gleif_level_1(spark, config_path, lei, legal_name, country, category=None):
+    """Begin the Level 1 history of fincommons.gleif with these entities.
+
+    ``category`` gives the entity category of each, GLEIF's
+    ``Entity.EntityCategory``; where it is left out every entity has none.
+    """
+    category = category or [None] * len(lei)
     apply_gleif(spark, config_path, "level_1", [
         {"LEI": l, "Entity.LegalName": name, "Entity.LegalAddress.Country": ctry,
-         "Registration.LastUpdateDate": GLEIF_UPDATE}
-        for l, name, ctry in zip(lei, legal_name, country)])
+         "Entity.EntityCategory": cat, "Registration.LastUpdateDate": GLEIF_UPDATE}
+        for l, name, ctry, cat in zip(lei, legal_name, country, category)])
 
 
 def write_gleif_level_2(spark, config_path, relationships):
@@ -2180,6 +2185,55 @@ def test_a_fund_on_no_other_register_is_described_by_the_fund_register_alone(spa
     assert row.sector == "IF"
     assert row.subsector == "UCIT"
     assert row.if_policy == "Bond funds"
+
+
+def test_a_fund_no_register_describes_takes_its_sector_from_gleif(spark, data_lake):
+    """GLEIF's category of a fund is the fallback below every register: it
+    fills a sector no register gives, under a subsector of its own, and gives
+    way to any register that describes the entity."""
+    write_gleif_level_1(
+        spark, data_lake,
+        ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5"],
+        ["Fund on no register", "Fund on the ECB list", "Pension fund",
+         "Company", "Uncategorised"],
+        ["KY", "AT", "AT", "AT", "AT"],
+        category=["FUND", "FUND", "FUND", "GENERAL", None],
+    )
+    write_gleif_level_2(spark, data_lake, [])
+    write_ccp(data_lake, [])
+    write_eiopa(data_lake, [])
+    write_iorp(data_lake, ["LEI3"])
+    write_ecb_mfi(data_lake, [])
+    write_ecb_investment_fund(data_lake, ["LEI2"])
+    em.update_from_landing_to_bronze(data_lake)
+
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+    frame = public(spark, data_lake)
+
+    assert (entity(frame, "LEI1").sector, entity(frame, "LEI1").subsector) == ("IF", "GLEIF")
+    assert pandas.isna(entity(frame, "LEI1").if_ucits_compl)
+    assert (entity(frame, "LEI2").sector, entity(frame, "LEI2").subsector) == ("IF", "UCIT")
+    assert entity(frame, "LEI3").sector == "ORPI"
+    assert pandas.isna(entity(frame, "LEI3").subsector)
+    for lei in ("LEI4", "LEI5"):
+        assert pandas.isna(entity(frame, lei).sector), lei
+        assert pandas.isna(entity(frame, lei).subsector), lei
+
+
+def test_the_gleif_fallback_is_a_sector_the_contract_knows(spark, data_lake):
+    """The public table with a fund described by GLEIF alone keeps every rule
+    of its contract: GLEIF is a subsector it knows, and one of a fund."""
+    from fincommons import contracts
+
+    write_gleif_level_1(spark, data_lake, ["LEI1"], ["Fund"], ["KY"], category=["FUND"])
+    write_gleif_level_2(spark, data_lake, [])
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+
+    table = em.history_frame(spark, data_lake, "public")
+    assert table.first().subsector == em.GLEIF_FUND_SUBSECTOR
+    results = contracts.check_quality(
+        table, contracts.load_contract("fincommons.entitymasterdata.silver.public"))
+    assert contracts.quality_failures(results) == []
 
 
 def test_an_entity_on_no_fund_register_has_no_fund_characteristics(spark, data_lake):

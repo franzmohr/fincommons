@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.main
 name: main
-version: 2.0.0
+version: 2.1.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -299,7 +299,7 @@ schema:
     description: >-
       Sector of the entity, as the public table gives it -- CCP, INUN, ORPI, CB,
       CDTI, OFI, MMF, MFI, IFRM or IF, from the narrowest sectoral register the entity
-      appears in -- or the SECTOR of the proprietary list for an entity the list
+      appears in, and IF for a fund that only GLEIF categorises as one -- or the SECTOR of the proprietary list for an entity the list
       describes. Empty for an entity neither describes.
     customProperties:
     - property: kind
@@ -316,7 +316,8 @@ schema:
     description: >-
       Refinement of sector offered by the register that set it -- the type of CCP
       (EUCCP, T1CCP, T2CCP) for CCPs, UCIT/AIFD/INVF by UCITS compliance for
-      funds whose sector comes from the ECB fund register -- or the SUBSECTOR of
+      funds whose sector comes from the ECB fund register, GLEIF for a fund whose
+      sector rests on GLEIF's entity category alone -- or the SUBSECTOR of
       the proprietary list for an entity the list describes.
     customProperties:
     - property: kind

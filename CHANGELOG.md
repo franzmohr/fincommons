@@ -6,6 +6,17 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Added
+
+- `entitymasterdata` gives an entity GLEIF categorises as a fund
+  (`Entity.EntityCategory` `FUND`) the sector `IF` with the subsector `GLEIF`
+  where no register describes it. The fallback ranks below every register, so
+  a pension fund on EIOPA's list or a money market fund on the ECB's keeps
+  that sector. The public contract allows the subsector (public and main
+  contracts 2.1.0, compact 1.1.0); a count of the funds on the ECB's list
+  leaves out `subsector = 'GLEIF'`, as the sector report does. The histories
+  take the new sectors in as new versions at their next build.
+
 ### Changed
 
 - `entitymasterdata` gives a credit institution of the PRA's or the FDIC's

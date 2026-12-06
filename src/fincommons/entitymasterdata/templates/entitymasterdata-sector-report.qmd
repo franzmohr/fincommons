@@ -117,7 +117,13 @@ if (!file.exists(counts_file)) {
        "fincommons.entitymasterdata.write_sector_counts(spark, '<paths.yaml>').")
 }
 
+# The report counts what the registers name. A fund whose sector rests on
+# GLEIF's entity category alone (subsector GLEIF) is left out: GLEIF covers
+# every jurisdiction, and for a date before its history began it is read as
+# it stood on the first day, so those funds would swamp the ECB's list and
+# appear in dates before GLEIF said anything about them.
 counts <- read_parquet(counts_file) %>%
+  filter(is.na(subsector) | subsector != "GLEIF") %>%
   mutate(date = as.Date(date)) %>%
   left_join(groups, by = "sector")
 snapshots <- read_parquet(file.path(path_silver, "sector_snapshots.parquet")) %>%
@@ -325,7 +331,7 @@ line_chart(insurers, "label")
 
 ## Investment funds
 
-The ECB publishes its list of investment funds per month or quarter, in one archive per year, so this is the series that reaches furthest back. A fund's subsector says what the list states about UCITS compliance.
+The ECB publishes its list of investment funds per month or quarter, in one archive per year, so this is the series that reaches furthest back. A fund's subsector says what the list states about UCITS compliance. The funds the entity master data set takes from GLEIF's entity category alone, which no register names, are not counted.
 
 ```{r funds-subsector-data}
 funds <- counts %>% filter(sector == "IF")

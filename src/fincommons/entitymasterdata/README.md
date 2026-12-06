@@ -138,8 +138,9 @@ How a build is set against a history, and what that makes of an entity that chan
 | PRA banks and building societies, FDIC insured institutions | `CDTI`, as for a credit institution on the ECB's list; below the ECB MFIs, the FDIC above the PRA |
 | PRA designated investment firms | `IFRM`, at the rank of the PRA's other lists |
 | ECB investment funds | `IF`, with `UCIT`, `AIFD` or `INVF` as `subsector` after what the register says about UCITS compliance |
+| GLEIF Level 1, entity category `FUND` | `IF`, with `GLEIF` as `subsector`, for a fund no register above describes |
 
-An entity on more than one register takes the sector of the one higher in this table; see [Sectors and which register wins](#sectors-and-which-register-wins). An entity no register covers has an empty `sector`.
+An entity on more than one register takes the sector of the one higher in this table; see [Sectors and which register wins](#sectors-and-which-register-wins). An entity no register covers, and GLEIF does not categorise as a fund, has an empty `sector`.
 
 ### How it joins
 
@@ -435,7 +436,7 @@ em.update_silver_entitymasterdata_public(spark, config_path)
 
 What each source supplies:
 
-- **GLEIF Level 1** supplies the row itself, with the name and the country.
+- **GLEIF Level 1** supplies the row itself, with the name and the country, and the sector `IF` of a fund no register describes.
 - **The sectoral registers** supply `sector` and, where they have one, `subsector` (table in [Sectors](#sectors)).
 - **GLEIF Level 2** supplies `ultimate_parent_lei` and `amc`.
 - **GLEIF's MIC-to-LEI mapping** supplies `mic`.
@@ -455,6 +456,8 @@ The insurance register stands above the register of institutions for occupationa
 **`if_policy`, `if_type` and `if_ucits_compl` are not part of this contest.** They are facts about a fund that no other register carries, so they are taken from the fund register whichever register ends up describing the entity. A money market fund is the case this matters for, because it stands on the list of MFIs by definition and that register wins the sector; taken from the winning row, the fund characteristics would be lost along with the row the contest discards.
 
 **`subsector` is part of the contest, and stays the statement of the register that won it.** It is the refinement that register offers, so filling it in from the fund register once another register has taken the sector would pair a sector from one taxonomy with a refinement from another. A fund that loses the sector to another register loses little by that, because whether it is a UCITS -- what the fund register would have contributed as `subsector` -- is what `if_ucits_compl` carries, and its investment policy is in `if_policy`.
+
+**A fund no register describes takes the sector `IF` from GLEIF, with the subsector `GLEIF`.** GLEIF Level 1 gives every entity a category, and `FUND` is one of them; the fallback ranks below every register, so it fills only a sector that would otherwise stay empty. In December 2026, 99.9 per cent of the entities GLEIF Level 2 names a fund manager for (`amc`) were in that category, the rest being mostly pension funds and a few entities that are no fund at all, and 257,073 entities were categorised as funds, 103,555 of them without a manager. It is a broader statement than the ECB's: GLEIF's funds include pension funds and vehicles of every jurisdiction -- most of those the registers do not cover are outside the EEA -- so the subsector keeps them apart. A count of the investment funds the ECB lists excludes `subsector = 'GLEIF'`; a fund that a register does describe, a pension fund on EIOPA's list or a money market fund on the ECB's, keeps that register's sector.
 
 **The `MFI` sector is the fallback for a category the module does not recognise.** A category the ECB relabels, or a list converted by hand in a way that alters the spelling, would otherwise leave the sector empty -- and an empty sector is what an entity no register covers carries, which is the one thing an institution that is on the register is not. The categories that fell through are named in a warning, so the run says where the description is coarser than the register would allow.
 
