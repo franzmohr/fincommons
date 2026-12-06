@@ -14,6 +14,9 @@ release may change the public API, which `tests/test_public_api.py` lists.
   longer allows them (its rule is `a_subsector_refines_a_ccp_or_a_fund`
   again). The sector report counts all credit institutions in one series. A
   history built with them is rebuilt with `update_entitymasterdata(days=None)`.
+- `yfinance` (1.8 or later) is a dependency of fincommons rather than the
+  `marketprice` extra, so a plain install downloads from Yahoo Finance. The
+  extra is kept, empty, so that an install command naming it still works.
 
 ### Fixed
 

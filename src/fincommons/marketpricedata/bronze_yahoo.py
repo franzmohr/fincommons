@@ -84,13 +84,13 @@ YAHOO_BATCH_PAUSE = 5
 def _yfinance():
     """The ``yfinance`` module, imported where it is used.
 
-    Only this source needs yfinance, and the rest of the module does not: the
-    ECB, the FRED and the internal sources all run without it. An import at the
-    top of this file would nevertheless make yfinance a condition of importing
-    ``fincommons.marketpricedata`` at all, because the package imports this
-    module. It is therefore imported by the one function that downloads from
-    Yahoo, and its absence
-    is reported in terms of what the caller was doing rather than as a bare
+    yfinance is a dependency of fincommons, but only this source uses it, so
+    it is imported by the one function that downloads from Yahoo rather than
+    at the top of this file, which the package imports: importing
+    ``fincommons.marketpricedata`` does not load it. Where it is missing all
+    the same -- fincommons installed with ``--no-deps``, say -- the ECB, the
+    FRED and the internal sources still run, and its absence is reported in
+    terms of what the caller was doing rather than as a bare
     ``ModuleNotFoundError`` from an import line they never wrote.
     """
     try:
@@ -98,8 +98,8 @@ def _yfinance():
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError(
             "Downloading from Yahoo Finance needs yfinance, which is not "
-            "installed. Install it with the 'marketprice' extra of the "
-            "package, pip install 'fincommons[marketprice]', or on its own."
+            "installed. It is a dependency of fincommons: reinstall fincommons "
+            "with its dependencies, or pip install 'yfinance>=1.8'."
         ) from exc
     return yfinance
 

@@ -149,7 +149,7 @@ installed from the repository or from a wheel built with `python -m build`.
 | Extra | Adds | Needed for |
 | --- | --- | --- |
 | `local` | PySpark and `delta-spark` | running the pipelines outside a Spark-provided environment |
-| `marketprice` | `yfinance` | downloading from Yahoo Finance in `marketpricedata` (nothing else needs it) |
+| `marketprice` | nothing | kept so that commands naming it still work; `yfinance` is a dependency |
 | `dev` | pytest, PySpark, Delta, `jsonschema` | running the test suite |
 
 Pick the setting you are in:

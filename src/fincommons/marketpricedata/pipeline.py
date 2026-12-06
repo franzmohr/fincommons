@@ -18,10 +18,9 @@ Spark session or parses a command line, so it is the script a scheduler runs
 that turns a count above nought into an exit code.
 
 The Yahoo Finance source is part of the Silver layer but not of the Bronze one.
-Its download is the only one that has to be told how far back to go and the only
-one that needs a package outside the dependencies of fincommons, so
+Its download is the only one that has to be told how far back to go, so
 :func:`update_bronze_yahoo` is called on its own; the Silver stage that reads
-what it left behind needs neither and runs with the rest.
+what it left behind does not and runs with the rest.
 """
 
 import logging
@@ -174,8 +173,7 @@ def update_bronze_yahoo_layer(spark, config_path, min_date=YAHOO_FIRST_DATE):
     """Downloads the five Yahoo Finance sources into the Bronze layer.
 
     They are kept apart from :func:`update_bronze_layer` because they are the
-    only sources that need a package outside the dependencies of fincommons,
-    so a data lake can be brought up to date without yfinance installed at all.
+    only sources that have to be told how far back to go.
     :func:`update_marketpricedata` calls both.
 
     Parameters

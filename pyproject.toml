@@ -64,6 +64,11 @@ dependencies = [
     # the joint reverse stress test of fincommons.marketpricedata.reverse_stress
     # searches the most plausible scenario with scipy's SLSQP
     "scipy>=1.10",
+    # the Yahoo Finance sources of fincommons.marketpricedata; 1.8 is the
+    # oldest release the lake runs on, older ones call
+    # DataFrame.set_index(inplace=True), which pandas 3.1 deprecates with a
+    # Pandas4Warning on every ticker batch
+    "yfinance>=1.8",
 ]
 
 [project.urls]
@@ -76,12 +81,9 @@ Changelog = "https://github.com/franzmohr/fincommons/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 # Everything needed to run outside a Spark-provided environment.
 local = ["pyspark>=4.0", "delta-spark>=4.0"]
-# Downloading from Yahoo Finance is the only thing in the package that needs
-# yfinance; the ECB, the New York Fed and the internal sources of
-# fincommons.marketpricedata run without it. See its README. 1.8 is the oldest
-# release the lake runs on; older ones call DataFrame.set_index(inplace=True),
-# which pandas 3.1 deprecates with a Pandas4Warning on every ticker batch.
-marketprice = ["yfinance>=1.8"]
+# yfinance is a dependency now; the extra is kept, empty, so that an install
+# command naming it still works.
+marketprice = []
 # jsonschema validates the shipped data contracts against the JSON schemas of
 # their standards; 4.18 is the first release resolving references through
 # the referencing library the 2019-09 schemas rely on.
