@@ -164,6 +164,21 @@ MFI_SECTOR_OTHER = "MFI"
 #: consolidates it today.
 ACTIVE_RELATIONSHIP = "ACTIVE"
 
+#: The category GLEIF Level 1 gives an entity that is a fund
+#: (``Entity.EntityCategory``).
+GLEIF_FUND_CATEGORY = "FUND"
+
+#: The subsector of a fund whose sector rests on GLEIF alone.
+#:
+#: GLEIF says that an entity is a fund, which is what the fallback below the
+#: registers takes from it: such an entity is given the sector ``IF`` where no
+#: register describes it. That is a weaker statement than the ECB's, which
+#: lists the entity as an investment fund of the euro area, and it is a broader
+#: one: GLEIF's funds include pension funds and vehicles of other jurisdictions
+#: that no register here covers. The subsector keeps the two apart, so that a
+#: count of investment funds can be restricted to what the fund register says.
+GLEIF_FUND_SUBSECTOR = "GLEIF"
+
 
 def latest_bronze_file(folder):
     """Return the path of the most recent file in a folder of the Bronze layer.
@@ -810,7 +825,10 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
     Parameters
     ----------
     gleif_1: pyspark.sql.DataFrame
-        :func:`normalise_gleif_level_1`.
+        :func:`normalise_gleif_level_1`. Where it carries ``entity_category``,
+        an entity GLEIF categorises as a fund and no register describes is
+        given the sector ``IF`` with the subsector
+        :data:`GLEIF_FUND_SUBSECTOR`.
     relationships: pyspark.sql.DataFrame
         :func:`normalise_gleif_level_2`.
     ccp, inun, orpi, mfi, invfund: pyspark.sql.DataFrame
@@ -870,6 +888,20 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
         .unionByName(orpi.withColumn("_source_rank", func.lit(3)), allowMissingColumns=True) \
         .unionByName(mfi.withColumn("_source_rank", func.lit(4)), allowMissingColumns=True) \
         .unionByName(invfund.withColumn("_source_rank", func.lit(7)), allowMissingColumns=True)
+    # Below every register: an entity GLEIF categorises as a fund is an
+    # investment fund where no register says what it is. 99.9 per cent of the
+    # entities GLEIF Level 2 names a fund manager for were in that category in
+    # December 2026, and a register that does describe one -- a pension fund on
+    # EIOPA's list, a money market fund on the ECB's -- outranks this. Its own
+    # subsector marks the sector as resting on GLEIF; see GLEIF_FUND_SUBSECTOR.
+    if "entity_category" in gleif_1.columns:
+        sector = sector.unionByName(
+            gleif_1.filter(func.col("entity_category") == GLEIF_FUND_CATEGORY)
+            .select("lei",
+                    func.lit("IF").alias("sector"),
+                    func.lit(GLEIF_FUND_SUBSECTOR).alias("subsector"),
+                    func.lit(8).alias("_source_rank")),
+            allowMissingColumns=True)
     # The registers of the PRA and the FDIC rank just below the list of MFIs:
     # like it, each says what kind of institution its entities are, and they
     # cover other jurisdictions, so an entity stands in two of them mostly
@@ -1233,6 +1265,7 @@ def gleif_from_history(spark, config_path, day=None):
         func.col("legal_name").alias("name"),
         func.col("legal_address_country").alias("country"),
         func.lit(dated if day is None else read_as_of).cast("date").alias("ref_date"),
+        "entity_category",
     )
     relationships = relationships.select(
         func.col("start_lei").alias("Relationship.StartNode.NodeID"),
@@ -2072,6 +2105,8 @@ __all__ = [
     "SILVER_NAMES",
     "mfi_sector",
     "normalise_ecb_investment_fund",
+    "GLEIF_FUND_CATEGORY",
+    "GLEIF_FUND_SUBSECTOR",
     "normalise_ecb_mfi",
     "normalise_eiopa_insurance_undertaking",
     "normalise_eiopa_iorp",

@@ -26,18 +26,18 @@ outputPorts:
       The history of the entity master data from public sources alone, one row
       per version of an LEI.
     contractId: fincommons.entitymasterdata.silver.public
-    version: 2.0.0
+    version: 2.1.0
   - name: silver_main
     type: table
     description: >-
       The history of the entity master data set, the proprietary list in front
       of the public data, one row per version of an entity.
     contractId: fincommons.entitymasterdata.silver.main
-    version: 2.0.0
+    version: 2.1.0
   - name: silver_compact
     type: table
     description: >-
       The entity master data set as it stands, one row per entity: the versions
       in force of the main table.
     contractId: fincommons.entitymasterdata.silver.compact
-    version: 1.0.0
+    version: 1.1.0

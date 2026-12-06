@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.public
 name: public
-version: 2.0.0
+version: 2.1.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -112,7 +112,8 @@ schema:
   - name: a_subsector_refines_a_ccp_or_a_fund
     description: >-
       Only the list of CCPs and the register of investment funds offer a subsector,
-      so a row of any other sector has none.
+      and the fallback to GLEIF's category of a fund one of its own, so a row of
+      any other sector has none.
     type: sql
     query: >-
       SELECT COUNT(*) FROM ${table} WHERE subsector IS NOT NULL AND (sector IS NULL
@@ -212,8 +213,9 @@ schema:
       in: CCP (ESMA CCP list), INUN (EIOPA insurance undertaking), ORPI (EIOPA IORP),
       CB/CDTI/OFI/MMF or MFI (ECB MFI list, by category), CDTI (FDIC insured
       institution, PRA bank or building society), IFRM (PRA designated investment
-      firm), or IF (ECB investment fund register). Empty for an entity no register
-      names.
+      firm), or IF (ECB investment fund register). An entity no register names
+      but GLEIF categorises as a fund (Entity.EntityCategory FUND) is IF as well,
+      with the subsector GLEIF. Empty for any other entity no register names.
     customProperties:
     - property: kind
       value: code
@@ -249,7 +251,8 @@ schema:
     description: >-
       Refinement of sector offered by the register that set it: the type of CCP
       (EUCCP, T1CCP, T2CCP) for CCPs, UCIT/AIFD/INVF by UCITS compliance for
-      funds whose sector comes from the ECB fund register. Empty for every other
+      funds whose sector comes from the ECB fund register, and GLEIF for a fund
+      whose sector rests on GLEIF's entity category alone. Empty for every other
       sector.
     customProperties:
     - property: kind
@@ -260,7 +263,9 @@ schema:
       vendor: fincommons
     quality:
     - name: subsector_is_known
-      description: The subsector is one the list of CCPs or the fund register gives.
+      description: >-
+        The subsector is one the list of CCPs or the fund register gives, or
+        GLEIF for a fund no register describes.
       type: library
       metric: invalidValues
       arguments:
@@ -271,6 +276,7 @@ schema:
         - UCIT
         - AIFD
         - INVF
+        - GLEIF
       mustBe: 0
       dimension: conformity
       severity: error
