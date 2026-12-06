@@ -1905,16 +1905,17 @@ def test_no_reference_date_falls_between_two_downloads(data_lake):
 
 
 def test_the_absence_of_yfinance_is_reported_in_terms_of_the_download(monkeypatch):
-    """The import is deferred so that the rest of the module runs without the
-    package. What the caller then sees has to say what they were doing and what
-    to install, rather than naming an import line they never wrote."""
+    """The import is deferred so that the rest of the module runs where the
+    package is missing all the same. What the caller then sees has to say what
+    they were doing and what to install, rather than naming an import line they
+    never wrote."""
     monkeypatch.setitem(sys.modules, "yfinance", None)
 
     with pytest.raises(ImportError) as failure:
         bronze_yahoo._yfinance()
 
     assert "yfinance" in str(failure.value)
-    assert "marketprice" in str(failure.value)
+    assert "pip install 'yfinance>=1.8'" in str(failure.value)
 
 
 def test_the_mapping_table_is_shipped_with_the_package():

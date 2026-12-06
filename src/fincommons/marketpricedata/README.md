@@ -10,14 +10,14 @@ Market data used in analysis has to come from somewhere that is dated, traceable
 * **Vendor data (Bloomberg, Refinitiv, Datastream):** the package ships a workbook for each terminal that asks for every series the public sources lack: the OIS pillars of the zero curves, interbank rates, spot gold and silver, index levels and dividend yields, bond futures and implied volatilities. Refresh a workbook in the terminal and save it, under any name, into the module's **landing zone** (the optional `landing` entry of `paths.yaml`): `update_marketpricedata` reads every workbook there into the proprietary file `bronze/internal/marketpricedata_internal.csv` and merges it. Without a landing zone, `write_internal_file` writes that file as a step of its own. See [Filling the file from Bloomberg or Refinitiv](#filling-the-file-from-bloomberg-or-refinitiv) and, for a scheduled job, [Keeping the file up to date](#keeping-the-file-up-to-date).
 * **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat. Run the vendor import first where a workbook was refreshed.
 * **Tables written:** the combined Silver table `marketpricedata` (columns `ref_date`, `instr_id`, `value`; one row per instrument and reference date) and `dse_corporate_actions` (one row per corporate action of a Dhaka share). The Silver layer holds the cleaned tables that analyses read; the Bronze layer holds each publisher's downloads, unchanged.
-* **Needs:** network access (no credentials), Spark with **Delta** (the `local` extra off-cluster), and the `yfinance` package for the Yahoo Finance sources (the `marketprice` extra).
+* **Needs:** network access (no credentials), and Spark with **Delta** (the `local` extra off-cluster). The `yfinance` package the Yahoo Finance sources use is a dependency of fincommons.
 
 ## Quick start
 
 1. Install the package with the extras for a local run:
 
    ```bash
-   pip install 'fincommons[local,marketprice]'
+   pip install 'fincommons[local]'
    ```
 
 2. Give the configuration file (`paths.yaml`) a `marketpricedata` section with the keys `bronze` and `silver`:
@@ -393,7 +393,7 @@ mp.update_silver_layer(spark, config_path)
 
 A publisher that is unreachable on a given morning should not stop the others from being brought up to date, so a source that fails is set aside with its traceback and the run carries on. That is the `ERROR` level of `fincommons.log`: a unit of work failed by design, not the run. Each function returns the outcome of its stage, whose `failed` entry counts the sources that were set aside and whose `failed_sources` entry names them, so a caller can act on a partial run without reading the log back. Configure logging with `fincommons.log.configure()` to see the tracebacks.
 
-**The Yahoo Bronze stages are not part of `update_bronze_layer`.** They are the only downloads that have to be told how far back to go and the only ones that need a package outside the dependencies of the project, so they are run by `update_bronze_yahoo_layer`, which `update_marketpricedata` calls between the two. A missing `yfinance` is therefore not reported by a failing import of `update_bronze_layer` and does not stop the rest of it. Their Silver stages need neither and are part of `update_silver_layer`.
+**The Yahoo Bronze stages are not part of `update_bronze_layer`.** They are the only downloads that have to be told how far back to go, so they are run by `update_bronze_yahoo_layer`, which `update_marketpricedata` calls between the two. Their Silver stages need neither and are part of `update_silver_layer`.
 
 ## How it works
 
@@ -639,13 +639,7 @@ mp.update_bronze_yahoo(spark, config_path, min_date = "2024-01-01")
 
 `min_date` only applies to the first run. After that the start date is read off the partitions in the Bronze layer, and a run that has nothing left to fetch logs that the Bronze layer is current and stops.
 
-The download itself needs the `yfinance` package, which comes with the `marketprice` extra:
-
-```bash
-pip install 'fincommons[marketprice]'
-```
-
-It is an extra and not a dependency because it is the only thing in the package that needs it, and the module imports and runs without it: the import is deferred to the one function that downloads from Yahoo, so the ECB, the New York Fed and the internal sources are unaffected. The Silver stage needs none of it and runs with the rest of the layer.
+The download itself uses the `yfinance` package, a dependency of fincommons. It is imported only by the one function that downloads from Yahoo, so importing `fincommons.marketpricedata` does not load it, and an environment where it is missing all the same -- fincommons installed with `--no-deps`, say -- runs the ECB, the New York Fed and the internal sources and says what to install when it reaches Yahoo. The Silver stage needs none of it and runs with the rest of the layer.
 
 **Keep yfinance's cache on a local disk.** yfinance keeps a small SQLite database of each ticker's time zone in the user's cache directory (`~/.cache/py-yfinance` on Linux), and downloads a batch with several threads that all write to it. Where the home directory is on a network drive, SQLite's locking often fails there, and the tickers whose thread found the database locked come back without prices, reported as `OperationalError('database is locked')`. Point the cache at a local directory before the first download of the session -- in a notebook, before `update_marketpricedata`, and after restarting the kernel if a run has already happened:
 
@@ -1146,7 +1140,7 @@ pytest tests/test_marketpricedata.py
 
 * **A source is listed in `failed_sources`** → it was unreachable or refused its answer; the traceback is at `ERROR` in the log → nothing to repair, the next run collects what was missed. Configure logging with `fincommons.log.configure()` to see it.
 * **A series stopped moving although the runs report success** → a source delivered nothing since the last merge, which the stage logs at `INFO` (or at `WARNING` where its Bronze layer holds no data set at all) → check the latest `ref_date` of the `instr_id` and the log of that stage.
-* **The Yahoo sources are missing and `update_bronze_layer` did not complain** → the Yahoo downloads are run by `update_bronze_yahoo_layer`, not by `update_bronze_layer`, and need `yfinance` → install `fincommons[marketprice]` and use `update_marketpricedata` or call `update_bronze_yahoo_layer`.
+* **The Yahoo sources are missing and `update_bronze_layer` did not complain** → the Yahoo downloads are run by `update_bronze_yahoo_layer`, not by `update_bronze_layer`, → use `update_marketpricedata` or call `update_bronze_yahoo_layer`.
 * **The merge fails because the session does not know Delta** → the Silver table is maintained by upsert, which only Delta does → build the session with the Delta extensions as in [Quick start](#quick-start).
 * **No currency pairs `EUR/XXX` from the ECB in the table** → they are read from the Silver table of `exchangerate` → bring that module up to date first.
 * **A curve is flat** → no `OIS-` tenor pillar is in the table yet, so the curve is the overnight rate alone → expected until a source delivers swap quotes.

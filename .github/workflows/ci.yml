@@ -47,7 +47,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Install
-        run: python -m pip install -e ".[local,dev,marketprice]"
+        run: python -m pip install -e ".[local,dev]"
 
       # The Spark session is never built, but tests/conftest.py imports the
       # module that builds it, so PySpark is installed all the same.
@@ -155,7 +155,7 @@ jobs:
           key: ivy-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
 
       - name: Install
-        run: python -m pip install -e ".[local,dev,marketprice]"
+        run: python -m pip install -e ".[local,dev]"
 
       # The pattern is deliberately unquoted: the shell expands it, which is
       # what lets one row stand for the seven test files of a module. Every
@@ -209,7 +209,7 @@ jobs:
       - name: Install the oldest declared versions
         run: |
           uv venv --python 3.11
-          uv pip install --resolution lowest-direct -e ".[local,dev,marketprice]"
+          uv pip install --resolution lowest-direct -e ".[local,dev]"
           uv pip list
 
       - name: Test
