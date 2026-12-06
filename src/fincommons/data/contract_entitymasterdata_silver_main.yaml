@@ -316,8 +316,7 @@ schema:
     description: >-
       Refinement of sector offered by the register that set it -- the type of CCP
       (EUCCP, T1CCP, T2CCP) for CCPs, UCIT/AIFD/INVF by UCITS compliance for
-      funds whose sector comes from the ECB fund register, or USCI/UKCI for banks
-      from the lists of the FDIC and the PRA -- or the SUBSECTOR of
+      funds whose sector comes from the ECB fund register -- or the SUBSECTOR of
       the proprietary list for an entity the list describes.
     customProperties:
     - property: kind

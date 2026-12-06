@@ -135,7 +135,7 @@ How a build is set against a history, and what that makes of an entity that chan
 | EIOPA insurance undertakings | `INUN` |
 | EIOPA IORPs | `ORPI` |
 | ECB MFIs | `CB`, `CDTI`, `OFI` or `MMF`, after the category of the register, and `MFI` where the category is not one of the four |
-| PRA banks and building societies, FDIC insured institutions | `CDTI`, with `UKCI` (PRA) or `USCI` (FDIC) as `subsector`; below the ECB MFIs, the FDIC above the PRA |
+| PRA banks and building societies, FDIC insured institutions | `CDTI`, as for a credit institution on the ECB's list; below the ECB MFIs, the FDIC above the PRA |
 | PRA designated investment firms | `IFRM`, at the rank of the PRA's other lists |
 | ECB investment funds | `IF`, with `UCIT`, `AIFD` or `INVF` as `subsector` after what the register says about UCITS compliance |
 
@@ -401,7 +401,7 @@ em.download_pra(config_path)
 * **A list holds several tables**, each under a heading of its own: the banks incorporated in the UK, those incorporated elsewhere that take deposits through a UK branch, those of Gibraltar, and those of the EEA in supervised run-off. The Bronze import reads them into one, with the heading in `Section`. A bank with a UK branch stands under the LEI of its head office, which is the entity that holds the authorisation and so the one described.
 * **A link the page has but the Bank does not serve** is logged as a warning and the other lists are fetched all the same.
 
-Banks and building societies get the sector `CDTI` with the subsector `UKCI`, designated investment firms `IFRM`.
+Banks and building societies get the sector `CDTI`, as credit institutions on the ECB's list do, designated investment firms `IFRM`.
 
 #### 1.6 FDIC data: insured institutions
 
@@ -411,7 +411,7 @@ em.download_fdic(config_path)
 
 **The FDIC's [BankFind API](https://api.fdic.gov/banks/docs/), `FDIC_INSTITUTIONS_URL`, lists every institution the FDIC insures, with its LEI where the FDIC knows one and the RSSD ID the Federal Reserve knows it by.** The active institutions are stored as `YYYYMMDD.csv` under the day of the download, with the fields `FDIC_FIELDS`. The API answers today's state only, so the files kept are the only record of how the list changed, as for EIOPA's registers. An answer with fewer than `FDIC_MINIMUM` institutions (3,000; the FDIC insured some 4,200 in December 2026) is refused.
 
-Every class of institution the FDIC insures takes deposits, so every one gets the sector `CDTI`, with the subsector `USCI`. In December 2026 the FDIC knew the LEI of 2,281 of its 4,197 active institutions; the others, mostly small community banks, are not in the table, as an entity without an LEI never is. The Federal Reserve's National Information Center publishes a wider set, holding companies included, but its bulk download is behind a CAPTCHA, so it cannot be fetched by a pipeline.
+Every class of institution the FDIC insures takes deposits, so every one gets the sector `CDTI`. In December 2026 the FDIC knew the LEI of 2,281 of its 4,197 active institutions; the others, mostly small community banks, are not in the table, as an entity without an LEI never is. The Federal Reserve's National Information Center publishes a wider set, holding companies included, but its bulk download is behind a CAPTCHA, so it cannot be fetched by a pipeline.
 
 ### 2 The Bronze layer
 
