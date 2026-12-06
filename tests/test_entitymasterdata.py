@@ -1666,19 +1666,22 @@ def test_a_lake_set_up_before_the_pra_and_the_fdic_gets_their_folders(data_lake)
     assert os.path.isdir(em.path_bronze_fdic_institution(data_lake))
 
 
-def test_an_american_bank_with_a_london_branch_is_an_american_bank(spark, data_lake):
-    """The PRA lists a branch under the LEI of its head office, so a bank the
-    FDIC insures can stand on both lists; the FDIC, its home, describes it."""
+def test_the_fdic_describes_an_institution_the_pra_lists_as_well(spark, data_lake):
+    """The PRA's lists carry firms of other jurisdictions, so an institution
+    the FDIC insures can stand on one of them; the FDIC, its home, describes
+    it, even where the PRA's list says another sector."""
     write_gleif_level_1(spark, data_lake, ["LEI2"], ["Gamma"], ["US"])
     write_gleif_level_2(spark, data_lake, [])
-    write_pra(data_lake, "bank", BANKS_DEC)
+    write_pra(data_lake, "investment_firm", pra_csv(
+        "List of PRA-regulated Designated Investment Firms as at 01 August 2026", [
+            ("", "LEI", [("Gamma Securities", "124431", "LEI2")])]), day="20260801")
     write_fdic(data_lake, [("1", "Gamma Bank", "LEI2")])
     em.update_from_landing_to_bronze(data_lake)
 
     em.update_silver_entitymasterdata_public(spark, data_lake)
 
     row = entity(public(spark, data_lake), "LEI2")
-    assert (row.sector, row.subsector) == ("CDTI", "USCI")
+    assert row.sector == "CDTI" and pandas.isna(row.subsector)
 
 
 def test_a_pra_list_with_a_firm_lacking_frn_and_lei_keeps_the_rows_after_it(tmp_path):
@@ -1700,9 +1703,10 @@ def test_a_pra_list_with_a_firm_lacking_frn_and_lei_keeps_the_rows_after_it(tmp_
 
 
 def test_the_banks_of_the_pra_and_the_fdic_are_credit_institutions(spark, data_lake):
-    """A UK bank and a US bank are credit institutions, a designated investment
-    firm an investment firm, and the head office of a branch in the UK that the
-    ECB lists as an MFI keeps the ECB's description, which is the same."""
+    """A UK bank and a US bank are credit institutions with no subsector, as a
+    bank on the ECB's list is, a designated investment firm an investment firm,
+    and the head office of a branch in the UK that the ECB lists as an MFI
+    keeps the ECB's description, which is the same."""
     write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2", "LEI3", "LEI4", "LEI5", "LEI6"],
                         ["Alpha", "Gamma", "Delta", "Epsilon", "Zeta", "Eta"],
                         ["GB", "DE", "GB", "GB", "US", "US"])
@@ -1722,8 +1726,8 @@ def test_the_banks_of_the_pra_and_the_fdic_are_credit_institutions(spark, data_l
 
     table = em.history.current_records(em.connect_to_entitymasterdata(spark, data_lake, "public"))
     assert {row.lei: (row.sector, row.subsector) for row in table.collect()} == {
-        "LEI1": ("CDTI", "UKCI"), "LEI2": ("CDTI", None), "LEI3": ("CDTI", "UKCI"),
-        "LEI4": ("IFRM", None), "LEI5": ("CDTI", "USCI"), "LEI6": (None, None),
+        "LEI1": ("CDTI", None), "LEI2": ("CDTI", None), "LEI3": ("CDTI", None),
+        "LEI4": ("IFRM", None), "LEI5": ("CDTI", None), "LEI6": (None, None),
     }
 
 

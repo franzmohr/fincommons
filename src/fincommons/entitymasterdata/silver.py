@@ -760,22 +760,21 @@ def _normalise_with_sector(data, source, sector, subsector=None):
 
 
 def normalise_pra_bank(data):
-    """The banks of one PRA list of banks: credit institutions, ``CDTI``, ``UKCI``.
+    """The banks of one PRA list of banks: credit institutions, ``CDTI``.
 
-    The subsector ``UKCI`` tells a credit institution the PRA lists apart from
-    one the ECB lists, whose subsector is empty, so that a count of credit
-    institutions over time does not jump when the PRA's lists begin.
+    A credit institution has one sector whichever register names it, and no
+    subsector, so a bank the PRA lists is described as one the ECB lists.
 
     A bank incorporated outside the UK stands on the list for its branch in
     the UK, under the LEI of its head office, which is the entity that holds
     the authorisation and so the one described.
     """
-    return _normalise_with_sector(data, "PRA_BANK", "CDTI", "UKCI")
+    return _normalise_with_sector(data, "PRA_BANK", "CDTI")
 
 
 def normalise_pra_building_society(data):
-    """The building societies of one PRA list: credit institutions, ``CDTI``, ``UKCI``."""
-    return _normalise_with_sector(data, "PRA_BUILDING_SOCIETY", "CDTI", "UKCI")
+    """The building societies of one PRA list: credit institutions, ``CDTI``."""
+    return _normalise_with_sector(data, "PRA_BUILDING_SOCIETY", "CDTI")
 
 
 def normalise_pra_investment_firm(data):
@@ -784,14 +783,14 @@ def normalise_pra_investment_firm(data):
 
 
 def normalise_fdic(data):
-    """The institutions the FDIC insures: credit institutions, ``CDTI``, ``USCI``.
+    """The institutions the FDIC insures: credit institutions, ``CDTI``.
 
     Every class of institution the FDIC insures takes deposits -- commercial
     banks, savings banks and savings associations, and the insured branches
     of foreign banks -- so every one is a credit institution. An institution
     the FDIC knows no LEI of is not taken in, as in every register.
     """
-    return _normalise_with_sector(data, "FDIC", "CDTI", "USCI")
+    return _normalise_with_sector(data, "FDIC", "CDTI")
 
 
 # Combining the registers
@@ -878,7 +877,7 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
     # head office. The ECB's description of it wins then, being the one of
     # its home, and the narrower where it is not a credit institution. For
     # the same reason the FDIC ranks above the PRA: an American bank with a
-    # branch in London stands in both, and is an American bank (USCI).
+    # branch in London stands in both, and is an American bank.
     for register, rank in ((fdic, 5), (pra_bank, 6), (pra_building_society, 6),
                            (pra_investment_firm, 6)):
         if register is not None:

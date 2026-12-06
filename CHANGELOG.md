@@ -6,6 +6,15 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Changed
+
+- `entitymasterdata` gives a credit institution of the PRA's or the FDIC's
+  lists the sector `CDTI` with no subsector, as one of the ECB's list: the
+  subsectors `UKCI` and `USCI` are gone, and the public data contract no
+  longer allows them (its rule is `a_subsector_refines_a_ccp_or_a_fund`
+  again). The sector report counts all credit institutions in one series. A
+  history built with them is rebuilt with `update_entitymasterdata(days=None)`.
+
 ### Fixed
 
 - `gleif.plan_publications` bridges a second day whose delta is missing
