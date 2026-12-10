@@ -122,7 +122,7 @@ Two catch-all entities that no register carries are always in it:
 | `valid_to` | The last day it held, both days inclusive; empty while it is in force. |
 | `latest_record` | Whether it is the newest version of its entity, one that has ended included. |
 
-- **`main`** is keyed by `entity_key`: the LEI, or `internal:` and the `INTERNALID_1` of an entity the proprietary list holds without one. It has no `id`, since that number belongs to one build of `compact`.
+- **`main`** is keyed by `entity_key`: the LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one. It has no `id`, since that number belongs to one build of `compact`.
 - **`public`** is keyed by `lei`. It has no `internal_id_*` columns, which the entity master data set itself adds, and it has `ref_date`: the reference date of the GLEIF data the build that began the version was made from -- the day of the latest publication the history of [`fincommons.gleif`](../gleif/README.md) had applied. The reference date is kept with a version but is not part of what it states, so a newer publication of GLEIF that changed nothing about an entity begins no version of it. The columns stand in the order of `PUBLIC_HISTORY_COLUMNS`.
 
 How a build is set against a history, and what that makes of an entity that changed, ended or came back, is under [The histories](#the-histories).
@@ -480,7 +480,7 @@ em.update_silver_entitymasterdata(spark, config_path)
 * `file_format`: The format `compact` is stored in, `'parquet'` or `'delta'`. Where it is left out, the configuration file decides: a Silver layer addressed by path is written as parquet, and a table that exists already keeps the format it is stored in. See [Storage format and catalogue](#storage-format-and-catalogue) for what the choice amounts to. The history is a Delta table whatever is asked.
 * `day`: The day the build describes, today where it is left out. The public history is read as it stood on that day, and has to have begun by then.
 
-**Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are all kept, since there is nothing to match them on, and the history knows them by their `INTERNALID_1`.
+**Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are all kept, since there is nothing to match them on, and the history knows them by their `internal_id_1`.
 
 **`mic` is the exception to the proprietary description winning:** it is GLEIF's identifier of the markets an lei operates rather than a description of the entity, so it is taken by lei whichever source describes the entity, and the proprietary list has no column for it.
 
@@ -494,26 +494,26 @@ em.update_silver_entitymasterdata(spark, config_path)
 {path to Bronze Layer of entitymasterdata as specified in config_path}/internal/entitymasterdata_internal.csv
 ```
 
-if that file exists, and expects a comma-separated file with a header row and the following columns. Every column is read as text, so an identifier that happens to be all digits keeps its leading zeros.
+if that file exists, and expects a comma-separated file with a header row and the following columns, named in the snake_case of the Silver table. The upper-case header the list used to have (`LEI`, `INTERNALID_1`, `CTRY`, `ULTPAR_LEI`, ...) is refused. Every column is read as text, so an identifier that happens to be all digits keeps its leading zeros.
 
 | Column | Content |
 | --- | --- |
-| `LEI` | The LEI of the entity, where it has one. An entity without one is kept as it stands. |
-| `INTERNALID_1` to `INTERNALID_4` | The identifiers the organisation knows the entity by. Any that are not used may be left out of the file, except `INTERNALID_1` where the list holds an entity without an LEI: the history knows such an entity by it. |
-| `NAME` | The name of the entity. |
-| `CTRY` | The ISO-2 code of its country. |
-| `SECTOR`, `SUBSECTOR` | The sector, in the vocabulary of the [sector table](#sectors). |
-| `ULTPAR_LEI`, `AMC` | The LEI of the ultimate parent and, for a fund, of the asset management company. |
-| `IF_POLICY`, `IF_TYPE`, `IF_UCITS_COMPL` | The fund characteristics, for a fund. |
+| `lei` | The LEI of the entity, where it has one. An entity without one is kept as it stands. |
+| `internal_id_1` to `internal_id_4` | The identifiers the organisation knows the entity by. Any that are not used may be left out of the file, except `internal_id_1` where the list holds an entity without an LEI: the history knows such an entity by it. |
+| `name` | The name of the entity. |
+| `country` | The ISO-2 code of its country. |
+| `sector`, `subsector` | The sector, in the vocabulary of the [sector table](#sectors). |
+| `ultimate_parent_lei`, `amc` | The LEI of the ultimate parent and, for a fund, of the asset management company. |
+| `if_policy`, `if_type`, `if_ucits_compl` | The fund characteristics, for a fund. |
 
 The columns are taken from the header, so they may come in any order and the identifier columns that are not used may be left out. The LEIs are written the way GLEIF writes them, as the public registers' are (see [How an LEI is written](#how-an-lei-is-written)). The update refuses a list
 
-* without an `LEI` column, which would displace nothing;
-* with a column the table above does not name -- `Sector` for `SECTOR`, say, or a `MIC` column -- which would otherwise be dropped when the table is written, with everything the list says under it;
+* without an `lei` column, which would displace nothing;
+* with a column the table above does not name -- `Sector` for `sector`, `LEI` for `lei`, say, or a `mic` column -- which would otherwise be dropped when the table is written, with everything the list says under it;
 * that describes an LEI more than once, however it is spelled, since the choice between the two rows would then be left to the order Spark reads them in;
-* that holds an entity with neither an LEI nor an `INTERNALID_1`, or two entities without an LEI under the same `INTERNALID_1` (blanks around it aside), since the history could not tell such an entity from the next one.
+* that holds an entity with neither an LEI nor an `internal_id_1`, or two entities without an LEI under the same `internal_id_1` (blanks around it aside), since the history could not tell such an entity from the next one.
 
-An entity of the list without an LEI that is given one later begins anew under it: the version under its `INTERNALID_1` ends, and one under the LEI begins.
+An entity of the list without an LEI that is given one later begins anew under it: the version under its `internal_id_1` ends, and one under the LEI begins.
 
 #### The histories
 
@@ -658,7 +658,7 @@ The module is covered by the tests in `tests/test_entitymasterdata.py` and, for 
 | how an LEI is written | a trailing space, lower case and a non-breaking space in a register, a parent written differently in the Level 2 data, and an LEI still malformed being named with its register |
 | the entity master data set | the public data passing through, the catch-all entities and the form of their LEIs, the numbering, the promised columns, what a proprietary list displaces -- written differently included --, entities without an LEI, leading zeros, a list describing an LEI twice, carrying a column the table does not have or no LEI column being refused, and the storage format of `compact` |
 | GLEIF and MICs from `fincommons.gleif` | a history that is held read and not downloaded, one that is missing begun by `fincommons.gleif` from yesterday or from the day given, its failure stopping the update and a failed MIC-to-LEI history not, nothing built without the history; names, countries and parents read from the GLEIF history as they stand and as they stood; every MIC an entity operates, as a sorted list; the MICs of now and of a day; the table built without the MIC-to-LEI history; an entity the proprietary list describes keeping its MICs; a `MIC` column in the proprietary list being refused |
-| the histories and `compact` | a key that is new, unchanged, changed, emptied, gone or back; a newer reference date alone beginning no version; what held on a day; the last day undone and applied again; the key of an entity without an LEI; the public history carried from one day to the next, rebuilt from every snapshot, replaced by a rebuild and agreeing with `entities_as_of`; a day before the last one refused; the list corrected on the day, changed on a later one, an entity taken off it; `compact` as the versions in force; an entity without an LEI and an `INTERNALID_1`, or two sharing one, refused; a table written before the history refused in either format; the histories being Delta whatever `compact` is; and each day named by its commit |
+| the histories and `compact` | a key that is new, unchanged, changed, emptied, gone or back; a newer reference date alone beginning no version; what held on a day; the last day undone and applied again; the key of an entity without an LEI; the public history carried from one day to the next, rebuilt from every snapshot, replaced by a rebuild and agreeing with `entities_as_of`; a day before the last one refused; the list corrected on the day, changed on a later one, an entity taken off it; `compact` as the versions in force; an entity without an LEI and an `internal_id_1`, or two sharing one, a list in the upper-case header, refused; a table written before the history refused in either format; the histories being Delta whatever `compact` is; and each day named by its commit |
 
 Some of these are worth naming, because they are pinned to rules that are easy to undo by accident rather than to behaviour that would obviously break:
 
@@ -688,7 +688,7 @@ pytest tests/test_entitymasterdata.py
 - **An update is refused because of the format.** `compact` keeps the format it is stored in, and parquet is refused for a table in a catalogue. Delete the directory before the first update in the new format.
 - **An update is refused with "Move it aside".** The `public` or `main` table was written before the module kept a history, as one row per entity. Move the directory aside, run `rebuild_entitymasterdata_history`, then `update_silver_entitymasterdata`.
 - **An update is refused because the day is before the last one applied.** A history is carried forward one day at a time. Run `rebuild_entitymasterdata_history` to take in an earlier day of the public history.
-- **The proprietary list is refused.** It has no `LEI` column, a column the [list's table](#the-proprietary-list) does not name, an LEI described twice, or an entity without an LEI whose `INTERNALID_1` is missing or shared with another.
+- **The proprietary list is refused.** It has no `lei` column (an upper-case `LEI` header among them), a column the [list's table](#the-proprietary-list) does not name, an LEI described twice, or an entity without an LEI whose `internal_id_1` is missing or shared with another.
 - **A warning names a malformed LEI.** A register carries an LEI that does not have eighteen letters or digits and two check digits even after normalisation; it will not match GLEIF.
 - **A warning says a register has never been imported.** Its download failed and the Bronze layer holds no copy, so the table is built without it and its entities lack their sector. The download's error, logged before, says why: `Connection reset by peer` in the handshake is a network that filters by host, a `403` the site refusing the request. Place the register in the landing zone by hand, or have the host allowed.
 - **A warning names MFI categories.** The ECB used a category the module does not recognise; those entities have sector `MFI`.

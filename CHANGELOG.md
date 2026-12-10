@@ -4,6 +4,19 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Changed
+
+- `entitymasterdata` reads the proprietary list
+  (`internal/entitymasterdata_internal.csv`) in the snake_case names of the
+  Silver table only: `lei`, `internal_id_1` to `internal_id_4`, `name`,
+  `country`, `sector`, `subsector`, `ultimate_parent_lei`, `amc`,
+  `if_policy`, `if_type`, `if_ucits_compl`. A list in the upper-case header
+  (`LEI`, `INTERNALID_1`, `CTRY`, ...) is refused; rename its header row.
+  `INTERNAL_COLUMNS` and `INTERNAL_ID_COLUMNS` hold the snake_case names.
+  The other modules' internal lists keep their headers.
+
 ## 0.9.14
 
 ### Added

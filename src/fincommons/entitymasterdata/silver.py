@@ -73,7 +73,7 @@ MAIN_HISTORY_COLUMNS = ([ENTITY_KEY]
                         + [c for c in COLUMNS if c != "id"]
                         + list(history.BOOKKEEPING))
 
-#: What a column of a Bronze register, or of the proprietary list, is called
+#: What a column of a Bronze register is called
 #: in the Silver table. A Bronze table records what a publisher sent and keeps
 #: the names it sent, so the Silver names are taken on where Bronze is read;
 #: see :func:`with_silver_names`.
@@ -83,28 +83,26 @@ SILVER_NAMES = {
     "ULTPAR_LEI": "ultimate_parent_lei", "AMC": "amc",
     "IF_POLICY": "if_policy", "IF_TYPE": "if_type",
     "IF_UCITS_COMPL": "if_ucits_compl",
-    "INTERNALID_1": "internal_id_1", "INTERNALID_2": "internal_id_2",
-    "INTERNALID_3": "internal_id_3", "INTERNALID_4": "internal_id_4",
 }
 
-#: The columns a proprietary list contributes that the public sources do not.
-#: The list is an input kept by hand, so it carries the upper-case names it
-#: always has: it is read into the Silver names rather than written in them,
-#: which is why these no longer follow :data:`COLUMNS`.
-INTERNAL_ID_COLUMNS = ["INTERNALID_1", "INTERNALID_2", "INTERNALID_3",
-                       "INTERNALID_4"]
+#: The columns a proprietary list contributes that the public sources do not,
+#: the identifiers the organisation knows an entity by.
+INTERNAL_ID_COLUMNS = ["internal_id_1", "internal_id_2", "internal_id_3",
+                       "internal_id_4"]
 
-#: The same four columns as the Silver table names them. The proprietary list
-#: is held to :data:`INTERNAL_ID_COLUMNS`, which is what its header says; the
-#: columns a frame is given are these, because by then it has been read into
-#: the Silver names.
-INTERNAL_ID_SILVER = [SILVER_NAMES[column] for column in INTERNAL_ID_COLUMNS]
+#: The same four columns. The list is written in the Silver names, so the two
+#: no longer differ; the name is kept for the callers that use it.
+INTERNAL_ID_SILVER = INTERNAL_ID_COLUMNS
 
-#: The columns a proprietary list may carry: those of the entity master data
-#: set except ``id``, which the update assigns. ``LEI`` is the one it must.
-INTERNAL_COLUMNS = ["LEI"] + INTERNAL_ID_COLUMNS + [
-    "NAME", "CTRY", "SECTOR", "SUBSECTOR", "ULTPAR_LEI", "AMC",
-    "IF_POLICY", "IF_TYPE", "IF_UCITS_COMPL"]
+#: The columns a proprietary list may carry, in the snake_case names of the
+#: Silver table: those of the entity master data set except ``id``, which the
+#: update assigns, and ``ref_date``. ``lei`` is the one it must. The list
+#: follows the naming convention of the package like every table it writes, so
+#: the upper-case header of the registers (``LEI``, ``INTERNALID_1``,
+#: ``CTRY``) is refused rather than read.
+INTERNAL_COLUMNS = ["lei"] + INTERNAL_ID_COLUMNS + [
+    "name", "country", "sector", "subsector", "ultimate_parent_lei", "amc",
+    "if_policy", "if_type", "if_ucits_compl"]
 
 #: What a well-formed LEI looks like after :func:`normalised_lei`: eighteen
 #: letters or digits and two check digits (ISO 17442).
@@ -336,16 +334,16 @@ def check_internal_list(internal, source):
     The list is the one source whose shape the module does not learn from a
     publisher, and read by its header it is also the one whose columns are
     whatever the file says. Two things went wrong silently before. A column
-    the entity master data set does not have -- ``Sector`` for ``SECTOR``, say
+    the entity master data set does not have -- ``Sector`` for ``sector``, or ``SECTOR`` from the old upper-case header, say
     -- was dropped when the table was written, and with it everything the list
     said under it. And an LEI the list carried twice left the choice between
     the two rows to the order Spark read them in wherever their
-    ``INTERNALID_1`` agreed, which is not the organisation's choice to have
-    made. Both are refused, and so is a list without an ``LEI`` column, which
+    ``internal_id_1`` agreed, which is not the organisation's choice to have
+    made. Both are refused, and so is a list without an ``lei`` column, which
     would otherwise displace nothing.
 
     An entity the list holds without an LEI is known from one build of the
-    history to the next by its ``INTERNALID_1`` alone, so such an entity has
+    history to the next by its ``internal_id_1`` alone, so such an entity has
     to carry one, and no two of them the same: an entity without either could
     not be told from the next one, and its history would be a new entity on
     every build.
@@ -363,8 +361,8 @@ def check_internal_list(internal, source):
         Naming each problem found.
     """
     found = []
-    if "LEI" not in internal.columns:
-        found.append("no LEI column")
+    if "lei" not in internal.columns:
+        found.append("no lei column")
     unknown = [column for column in internal.columns if column not in INTERNAL_COLUMNS]
     if unknown:
         found.append(
@@ -372,15 +370,15 @@ def check_internal_list(internal, source):
             f"(it has {INTERNAL_COLUMNS})"
         )
     if not found:
-        duplicated = internal.filter(func.col("LEI").isNotNull()) \
-            .groupBy("LEI").count().filter(func.col("count") > 1)
+        duplicated = internal.filter(func.col("lei").isNotNull()) \
+            .groupBy("lei").count().filter(func.col("count") > 1)
         count = duplicated.count()
         if count:
-            examples = sorted(row["LEI"] for row in duplicated.limit(3).collect())
+            examples = sorted(row["lei"] for row in duplicated.limit(3).collect())
             found.append(f"{count} LEIs described more than once, e.g. {examples}")
-        without_lei = internal.filter(func.col("LEI").isNull())
-        if "INTERNALID_1" in internal.columns:
-            internal_id = func.trim(func.col("INTERNALID_1"))
+        without_lei = internal.filter(func.col("lei").isNull())
+        if "internal_id_1" in internal.columns:
+            internal_id = func.trim(func.col("internal_id_1"))
             unkeyed = without_lei.filter(
                 internal_id.isNull() | (internal_id == "")).count()
             repeated = without_lei.filter(internal_id.isNotNull() & (internal_id != "")) \
@@ -390,14 +388,14 @@ def check_internal_list(internal, source):
             if repeats:
                 examples = sorted(row["_internal_id"] for row in repeated.limit(3).collect())
                 found.append(
-                    f"{repeats} INTERNALID_1 given to more than one entity without "
+                    f"{repeats} internal_id_1 given to more than one entity without "
                     f"an LEI, e.g. {examples}"
                 )
         else:
             unkeyed = without_lei.count()
         if unkeyed:
             found.append(
-                f"{unkeyed} entities with neither an LEI nor an INTERNALID_1, "
+                f"{unkeyed} entities with neither an LEI nor an internal_id_1, "
                 "which the history knows an entity by"
             )
     if found:
@@ -419,7 +417,7 @@ def with_silver_names(data):
     Parameters
     ----------
     data: pyspark.sql.DataFrame
-        A frame read from the Bronze layer, or the proprietary list.
+        A frame read from the Bronze layer.
     """
     for bronze in SILVER_NAMES:
         if bronze in data.columns:
@@ -435,7 +433,7 @@ def read_internal_list(spark, path):
     leading zeros on the way in. The columns are taken from the header rather
     than declared by position, because the identifier columns a list does not
     use may be left out of it; :func:`check_internal_list` holds the header to
-    :data:`INTERNAL_COLUMNS` instead.
+    :data:`INTERNAL_COLUMNS` instead, the snake_case names of the Silver table.
 
     Parameters
     ----------
@@ -446,10 +444,10 @@ def read_internal_list(spark, path):
     """
     internal = spark.read.options(header="True", inferSchema="False").csv(path)
     internal = with_normalised_lei(
-        internal, "INTERNAL", columns=("LEI", "ULTPAR_LEI", "AMC"), lei="LEI"
-    ) if "LEI" in internal.columns else internal
+        internal, "INTERNAL", columns=("lei", "ultimate_parent_lei", "amc")
+    ) if "lei" in internal.columns else internal
     check_internal_list(internal, path)
-    return with_internal_id_columns(with_silver_names(internal))
+    return with_internal_id_columns(internal)
 
 
 def first_per_lei(data, order):
@@ -1793,7 +1791,7 @@ def update_silver_entitymasterdata(spark, config_path, file_format = None, day =
     an organisation maintains itself states what that organisation holds the
     entity to be. Entities the proprietary list carries without an LEI are kept
     as they are, since there is nothing to match them on, and are known to the
-    history by their ``INTERNALID_1``.
+    history by their ``internal_id_1``.
 
     Parameters
     ----------

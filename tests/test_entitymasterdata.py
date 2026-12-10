@@ -2488,8 +2488,8 @@ def test_entities_without_an_lei_are_numbered_the_same_way_whatever_the_file_ord
     """Rows without an LEI all tie on it, so the number has to be settled by
     what they say rather than by the order Spark happens to read them in."""
     write_internal(built, pandas.DataFrame(
-        {"LEI": [None, None], "INTERNALID_1": [f"ID {name}" for name in names],
-         "NAME": names}))
+        {"lei": [None, None], "internal_id_1": [f"ID {name}" for name in names],
+         "name": names}))
 
     em.update_silver_entitymasterdata(spark, built)
     frame = main(spark, built)
@@ -2509,11 +2509,11 @@ def test_the_internal_list_replaces_the_public_description(spark, built):
         built,
         pandas.DataFrame(
             {
-                "LEI": ["LEI1"],
-                "INTERNALID_1": ["A1"],
-                "NAME": ["As we call it"],
-                "CTRY": ["DE"],
-                "SECTOR": ["CDTI"],
+                "lei": ["LEI1"],
+                "internal_id_1": ["A1"],
+                "name": ["As we call it"],
+                "country": ["DE"],
+                "sector": ["CDTI"],
             }
         ),
     )
@@ -2530,7 +2530,7 @@ def test_the_internal_list_replaces_the_public_description(spark, built):
 
 def test_entities_the_internal_list_does_not_cover_are_kept(spark, built):
     write_internal(
-        built, pandas.DataFrame({"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "NAME": ["One"]})
+        built, pandas.DataFrame({"lei": ["LEI1"], "internal_id_1": ["A1"], "name": ["One"]})
     )
 
     em.update_silver_entitymasterdata(spark, built)
@@ -2546,9 +2546,9 @@ def test_internal_entities_without_an_lei_are_all_kept(spark, built):
         built,
         pandas.DataFrame(
             {
-                "LEI": [None, None],
-                "INTERNALID_1": ["A1", "A2"],
-                "NAME": ["One", "Two"],
+                "lei": [None, None],
+                "internal_id_1": ["A1", "A2"],
+                "name": ["One", "Two"],
             }
         ),
     )
@@ -2564,12 +2564,34 @@ def test_an_internal_identifier_keeps_its_leading_zeros(spark, built):
     """The identifiers are codes rather than numbers, and a code that happens
     to be all digits must not be read as one."""
     write_internal(
-        built, pandas.DataFrame({"LEI": ["LEI1"], "INTERNALID_1": ["007"], "NAME": ["One"]})
+        built, pandas.DataFrame({"lei": ["LEI1"], "internal_id_1": ["007"], "name": ["One"]})
     )
 
     em.update_silver_entitymasterdata(spark, built)
 
     assert entity(main(spark, built), "LEI1").internal_id_1 == "007"
+
+
+def test_an_internal_list_in_the_upper_case_header_is_refused(spark, built):
+    """The list follows the naming convention of the package; the upper-case
+    names of the registers are not read as the snake_case ones."""
+    write_internal(
+        built, pandas.DataFrame({"LEI": ["LEI1"], "INTERNALID_1": ["007"],
+                                 "CTRY": ["AT"]})
+    )
+
+    with pytest.raises(ValueError, match="no lei column.*'LEI', 'INTERNALID_1', 'CTRY'"):
+        em.update_silver_entitymasterdata(spark, built)
+
+
+def test_an_internal_list_that_misnames_a_column_is_refused(spark, built):
+    """A name close to a Silver name is not taken for it."""
+    write_internal(
+        built, pandas.DataFrame({"lei": ["LEI1"], "ctry": ["AT"]})
+    )
+
+    with pytest.raises(ValueError, match="ctry"):
+        em.update_silver_entitymasterdata(spark, built)
 
 
 def test_compact_is_parquet_unless_delta_is_asked_for(spark, built):
@@ -2812,7 +2834,7 @@ def test_an_internal_lei_with_a_trailing_space_displaces_the_public_row(spark, b
     """Written differently, it still has to displace the public row, or the
     entity would stand in the table twice, once under either spelling."""
     write_internal(built, pandas.DataFrame(
-        {"LEI": ["lei1 "], "INTERNALID_1": ["A1"], "NAME": ["As we call it"]}))
+        {"lei": ["lei1 "], "internal_id_1": ["A1"], "name": ["As we call it"]}))
 
     em.update_silver_entitymasterdata(spark, built)
     frame = main(spark, built)
@@ -2822,10 +2844,10 @@ def test_an_internal_lei_with_a_trailing_space_displaces_the_public_row(spark, b
 
 
 def test_an_internal_list_describing_an_lei_twice_is_refused(spark, built):
-    """Where the two rows agree on INTERNALID_1 the one kept would be whichever
+    """Where the two rows agree on internal_id_1 the one kept would be whichever
     Spark read first. Written differently, they are still the same LEI."""
     write_internal(built, pandas.DataFrame(
-        {"LEI": ["LEI1", "lei1"], "INTERNALID_1": ["A1", "A1"], "NAME": ["One", "Uno"]}))
+        {"lei": ["LEI1", "lei1"], "internal_id_1": ["A1", "A1"], "name": ["One", "Uno"]}))
 
     with pytest.raises(ValueError, match="LEIs described more than once.*LEI1"):
         em.update_silver_entitymasterdata(spark, built)
@@ -2835,23 +2857,23 @@ def test_an_internal_column_the_table_does_not_have_is_refused(spark, built):
     """Dropped when the table is written, it would take everything the list
     says under it with it, and nothing would say so."""
     write_internal(built, pandas.DataFrame(
-        {"LEI": ["LEI1"], "NAME": ["One"], "Sector": ["CDTI"]}))
+        {"lei": ["LEI1"], "name": ["One"], "Sector": ["CDTI"]}))
 
     with pytest.raises(ValueError, match="does not have.*'Sector'"):
         em.update_silver_entitymasterdata(spark, built)
 
 
 def test_an_internal_list_without_an_lei_column_is_refused(spark, built):
-    write_internal(built, pandas.DataFrame({"NAME": ["One"], "SECTOR": ["CDTI"]}))
+    write_internal(built, pandas.DataFrame({"name": ["One"], "sector": ["CDTI"]}))
 
-    with pytest.raises(ValueError, match="no LEI column"):
+    with pytest.raises(ValueError, match="no lei column"):
         em.update_silver_entitymasterdata(spark, built)
 
 
 def test_internal_entities_without_an_lei_are_not_duplicates_of_one_another(spark, built):
     """The duplicate check is about LEIs, and a row without one has none."""
     write_internal(built, pandas.DataFrame(
-        {"LEI": [None, " "], "INTERNALID_1": ["A1", "A2"]}))
+        {"lei": [None, " "], "internal_id_1": ["A1", "A2"]}))
 
     em.update_silver_entitymasterdata(spark, built)
     frame = main(spark, built)
@@ -2889,7 +2911,7 @@ def test_the_catch_all_entities_are_in_the_table(spark, built):
 
 def test_a_catch_all_entity_the_internal_list_describes_is_described_by_it(spark, built):
     write_internal(built, pandas.DataFrame(
-        {"LEI": [em.LEI_OTHER], "NAME": ["Rest of the market"]}))
+        {"lei": [em.LEI_OTHER], "name": ["Rest of the market"]}))
 
     em.update_silver_entitymasterdata(spark, built)
     frame = main(spark, built, catch_all=True)
@@ -2898,7 +2920,7 @@ def test_a_catch_all_entity_the_internal_list_describes_is_described_by_it(spark
 
 
 def test_the_catch_all_entities_are_not_named_as_malformed(spark, built, caplog):
-    write_internal(built, pandas.DataFrame({"LEI": [em.LEI_UNKNOWN], "NAME": ["Unknown"]}))
+    write_internal(built, pandas.DataFrame({"lei": [em.LEI_UNKNOWN], "name": ["Unknown"]}))
 
     with caplog.at_level(logging.WARNING, logger="fincommons"):
         em.update_silver_entitymasterdata(spark, built)
@@ -3000,13 +3022,13 @@ def test_the_tables_are_the_tables_their_contracts_describe(spark, data_lake):
     write_ecb_investment_fund(data_lake, ["LEI4", "LEI5"])
     em.update_from_landing_to_bronze(data_lake)
     write_internal(data_lake, pandas.DataFrame(
-        {"LEI": ["LEI6", None], "INTERNALID_1": ["007", "008"], "NAME": ["Six", "Eight"]}))
+        {"lei": ["LEI6", None], "internal_id_1": ["007", "008"], "name": ["Six", "Eight"]}))
     # Two days apart, with a change in between, so that the histories hold
     # versions that ended as well as versions in force.
     em.update_silver_entitymasterdata_public(spark, data_lake, day=datetime.date(2026, 10, 1))
     em.update_silver_entitymasterdata(spark, data_lake, day=datetime.date(2026, 10, 1))
     write_internal(data_lake, pandas.DataFrame(
-        {"LEI": ["LEI6", None], "INTERNALID_1": ["007", "008"], "NAME": ["Six", "Nine"]}))
+        {"lei": ["LEI6", None], "internal_id_1": ["007", "008"], "name": ["Six", "Nine"]}))
     em.update_silver_entitymasterdata_public(spark, data_lake, day=datetime.date(2026, 11, 1))
     em.update_silver_entitymasterdata(spark, data_lake, day=datetime.date(2026, 11, 1))
     assert em.connect_to_entitymasterdata(spark, data_lake, "main") \
@@ -3135,8 +3157,8 @@ def test_an_entity_the_internal_list_describes_keeps_its_mics(spark, data_lake):
     populated(spark, data_lake, leis=["LEI1", "LEI2"])
     em.update_silver_entitymasterdata_public(spark, data_lake)
     write_internal(data_lake, pandas.DataFrame(
-        {"LEI": ["LEI1", None], "INTERNALID_1": ["A1", "A2"],
-         "NAME": ["As we call it", "No LEI"]}))
+        {"lei": ["LEI1", None], "internal_id_1": ["A1", "A2"],
+         "name": ["As we call it", "No LEI"]}))
 
     em.update_silver_entitymasterdata(spark, data_lake)
     frame = main(spark, data_lake)
@@ -3148,7 +3170,7 @@ def test_an_entity_the_internal_list_describes_keeps_its_mics(spark, data_lake):
 
 
 def test_a_mic_column_in_the_internal_list_is_refused(spark, built):
-    write_internal(built, pandas.DataFrame({"LEI": ["LEI1"], "MIC": ["XWBO"]}))
+    write_internal(built, pandas.DataFrame({"lei": ["LEI1"], "MIC": ["XWBO"]}))
 
     with pytest.raises(ValueError, match="does not have"):
         em.update_silver_entitymasterdata(spark, built)
@@ -3274,10 +3296,10 @@ def test_a_day_before_the_last_one_applied_is_refused(spark, data_lake):
 
 def test_the_list_corrected_on_the_day_replaces_what_the_day_recorded(spark, built_in_october):
     write_internal(built_in_october, pandas.DataFrame(
-        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["CDTI"]}))
+        {"lei": ["LEI1"], "internal_id_1": ["A1"], "sector": ["CDTI"]}))
     em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
     write_internal(built_in_october, pandas.DataFrame(
-        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["OFI"]}))
+        {"lei": ["LEI1"], "internal_id_1": ["A1"], "sector": ["OFI"]}))
     em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
 
     assert versions_of(spark, built_in_october, "main", "LEI1") == [("OFI", NOV, None)]
@@ -3286,10 +3308,10 @@ def test_the_list_corrected_on_the_day_replaces_what_the_day_recorded(spark, bui
 def test_the_list_changed_on_a_later_day_begins_a_version(spark, built_in_october):
     later = datetime.date(2026, 11, 20)
     write_internal(built_in_october, pandas.DataFrame(
-        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["CDTI"]}))
+        {"lei": ["LEI1"], "internal_id_1": ["A1"], "sector": ["CDTI"]}))
     em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
     write_internal(built_in_october, pandas.DataFrame(
-        {"LEI": ["LEI1"], "INTERNALID_1": ["A1"], "SECTOR": ["OFI"]}))
+        {"lei": ["LEI1"], "internal_id_1": ["A1"], "sector": ["OFI"]}))
     em.update_silver_entitymasterdata(spark, built_in_october, day=later)
 
     assert versions_of(spark, built_in_october, "main", "LEI1") == [
@@ -3300,7 +3322,7 @@ def test_the_list_changed_on_a_later_day_begins_a_version(spark, built_in_octobe
 def test_an_entity_taken_off_the_list_ends_and_leaves_compact(spark, built_in_october):
     later = datetime.date(2026, 11, 20)
     path = write_internal(built_in_october, pandas.DataFrame(
-        {"LEI": [None], "INTERNALID_1": ["A1"], "NAME": ["One"]}))
+        {"lei": [None], "internal_id_1": ["A1"], "name": ["One"]}))
     em.update_silver_entitymasterdata(spark, built_in_october, day=NOV)
     os.remove(path)
     em.update_silver_entitymasterdata(spark, built_in_october, day=later)
@@ -3330,17 +3352,17 @@ def test_the_main_history_cannot_begin_before_the_public_one(spark, built):
 
 def test_an_internal_entity_with_neither_an_lei_nor_an_identifier_is_refused(spark, built):
     write_internal(built, pandas.DataFrame(
-        {"LEI": [None], "INTERNALID_1": [None], "NAME": ["Nobody"]}))
+        {"lei": [None], "internal_id_1": [None], "name": ["Nobody"]}))
 
-    with pytest.raises(ValueError, match="neither an LEI nor an INTERNALID_1"):
+    with pytest.raises(ValueError, match="neither an LEI nor an internal_id_1"):
         em.update_silver_entitymasterdata(spark, built)
 
 
 def test_two_internal_entities_without_an_lei_may_not_share_an_identifier(spark, built):
     write_internal(built, pandas.DataFrame(
-        {"LEI": [None, None], "INTERNALID_1": ["A1", "A1 "], "NAME": ["One", "Two"]}))
+        {"lei": [None, None], "internal_id_1": ["A1", "A1 "], "name": ["One", "Two"]}))
 
-    with pytest.raises(ValueError, match="INTERNALID_1 given to more than one.*A1"):
+    with pytest.raises(ValueError, match="internal_id_1 given to more than one.*A1"):
         em.update_silver_entitymasterdata(spark, built)
 
 
