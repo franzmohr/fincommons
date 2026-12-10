@@ -27,3 +27,17 @@ path = ["src/fincommons/data/odcs_json_schema_v3_2_0.json",
 precedence = "override"
 SPDX-FileCopyrightText = "The Bitol project contributors"
 SPDX-License-Identifier = "Apache-2.0"
+
+# The codes and official titles of NACE Rev. 2 and Rev. 2.1, as the
+# Publications Office of the EU publishes them on Eurostat's behalf
+# (http://data.europa.eu/ux2/nace2, http://data.europa.eu/ux2/nace2.1),
+# fetched by fincommons.nace.write_shipped_tables. The Commission's reuse
+# policy (Decision 2011/833/EU, C(2019) 1655) licenses its data under CC BY
+# 4.0, in LICENSES/CC-BY-4.0.txt. The short titles beside them are
+# fincommons' own and fall under the licence of the package.
+[[annotations]]
+path = ["src/fincommons/data/nace_codes.csv",
+        "src/fincommons/data/nace_titles.csv.gz"]
+precedence = "override"
+SPDX-FileCopyrightText = "European Union"
+SPDX-License-Identifier = "CC-BY-4.0"

@@ -36,6 +36,7 @@ where an API key comes from, and how to switch the log on.
 | [`credentials`](#credentials----where-an-api-key-comes-from) | where an API key comes from (EDINET) | no -- you only put the key where it looks |
 | [`log`](#log----switching-the-log-on) | one shape for the log of every pipeline | **yes** -- `configure("INFO")` in every script or notebook |
 | [`columns`](#columns----what-a-column-holds) | the catalogue of what every column holds | **yes** -- `fincommons.describe_column(...)` |
+| [`nace`](#nace----the-titles-of-the-nace-codes) | the titles of the NACE codes of economic activity, official in every EU language and short for charts | **yes** -- `nace.title`, `nace.label` |
 | [`spreadsheet`](#spreadsheet----tables-as-opendocument-spreadsheets) | writes tables as OpenDocument spreadsheets (`.ods`) | yes, if you want to hand a table to a reader |
 | [`semantic`](#semantic----the-semantic-layer-on-databricks) | generates the semantic layer on Databricks (comments, metric views, assistant instructions) from the contracts | yes, once per deployment on Databricks |
 | [`layout`](#layout----the-file-size-of-parquet-tables) | sizes the files of partitioned parquet tables; compacts small files | no for `rebalanced`; `compact_partitions` as maintenance |
@@ -722,6 +723,73 @@ Constants: `CATALOGUED_MODULES`, `CATALOGUES`, `CONTRACTED_MODULES`,
 when its folder is not its name, e.g. `esef` in `financialreport/esef`),
 `NOT_COLUMNS`. `describe_column` and `column_catalogue` are also importable
 from `fincommons` itself.
+
+---
+
+## `nace` -- the titles of the NACE codes
+
+**Turns a NACE code -- the EU's classification of what an entity does, such
+as `64.19` for a bank -- into its title: the official one in any of the EU's
+24 languages, or a short one that fits a chart.**
+
+Use it to label a column of codes, such as the NACE codes of an entity
+register, or to group them by section or division. It needs neither Spark nor
+a data lake: the classification is shipped with the package.
+
+```python
+from fincommons import nace
+
+nace.title("64.19")                          # 'Other monetary intermediation'
+nace.title("L6419", language="de")           # 'Kreditinstitute, ohne Spezialkreditinstitute'
+nace.title("L", short=True)                  # 'Finance and insurance'
+nace.title("K64.19", revision="2")           # the same class in NACE Rev. 2
+
+frame["activity"] = nace.label(frame["nace"], level="section", short=True)
+nace.titles(language="fr")                   # every code of Rev. 2.1 with its title
+```
+
+- **Two revisions.** NACE Rev. 2.1 applies from 2025 (ÖNACE 2025, WZ 2025)
+  and is the default; Rev. 2 is there for data from before. The divisions of
+  finance (64-66) have the same numbers in both, but their section is `K` in
+  Rev. 2 and `L` in Rev. 2.1, where `K` is telecommunication and IT -- so say
+  which revision a column is in.
+- **Any usual form of a code.** `64.19`, `6419`, `L6419` and `L64.19` are the
+  same class; `641` and `64.1` the same group. A letter in front must be the
+  code's section in the revision asked for. Keep codes as text: `01.11` as a
+  number is `111`, which reads as the group `11.1`.
+- **Official titles** are the Publications Office's, in every official
+  language of the EU for Rev. 2.1, and in all but Irish for Rev. 2
+  (`nace.languages(revision)`). A section's title is written in capitals, as
+  the classification writes it.
+- **Short titles** are fincommons' own, not Eurostat's -- the classification
+  has none. They are written for the 22 sections and 87 divisions of Rev. 2.1
+  in English and German (`Finance and insurance`, `Financial services`,
+  `Telecoms and IT`), at most 33 characters. For any other code or language
+  `short=True` gives the official title, so a label is never missing.
+- **Unknown codes.** `title`, `section_of` and `division_of` raise a
+  `ValueError` for a value that is no code of the revision; `label` gives a
+  missing title instead and logs how many values were not codes.
+- **Refreshing.** When Eurostat amends the classification,
+  `nace.write_shipped_tables("src/fincommons/data")` in a checkout fetches
+  both revisions again from the Publications Office's SPARQL endpoint and
+  rewrites the two shipped files; the short titles are kept by hand.
+
+| Name | What it is |
+| --- | --- |
+| `title(code, language="en", revision="2.1", short=False)` | the title of one code |
+| `label(values, language="en", revision="2.1", short=False, level=None)` | the titles of a column of codes, or of their section, division or group with `level` |
+| `titles(language="en", revision="2.1", short=False)` | every code with its level and title |
+| `codes(revision="2.1")` | every code with its level, parent, section, division and group |
+| `short_titles(language="en", revision="2.1")` | the short titles written for a language |
+| `normalise_code(code, revision="2.1")` | the code as the classification writes it, or `None` |
+| `section_of(code, revision)`, `division_of(code, revision)` | the section letter and the division of a code |
+| `languages(revision="2.1")` | the languages a revision has titles in |
+| `fetch_nace(revision, session=None)`, `write_shipped_tables(folder, session=None)` | fetch a revision from the Publications Office; write the shipped files |
+
+Constants: `REVISIONS` (`"2.1"`, `"2"`), `LANGUAGES`, `LEVELS`, `SPARQL_ENDPOINT`.
+
+The codes and official titles are © European Union, reused under CC BY 4.0
+(see [`REUSE.toml`](../../REUSE.toml)).
 
 ---
 

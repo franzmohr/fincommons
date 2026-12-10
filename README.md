@@ -40,6 +40,7 @@ approaches for handling basic data pipelines.
 | `entitymasterdata` | resolve a counterparty code into who the entity is and what it does: GLEIF, and the registers of the ECB, EIOPA, ESMA, the PRA and the FDIC | [entitymasterdata](src/fincommons/entitymasterdata/README.md) |
 | `famafrenchdata` | work with the Kenneth R. French Data Library: the Fama-French factors, the portfolios they are built from and the breakpoints of the sorts, every file in one table | [famafrenchdata](src/fincommons/famafrenchdata/README.md) |
 | `financialreport` | read the XBRL-tagged periodic reports of listed issuers, one sub-module per regime -- `esef` for the European Single Electronic Format, `sec` for the inline XBRL mandate of the Securities and Exchange Commission, `edinet` for Japan -- and `combined`, which puts them side by side. Each stands on its own; the namespace imports none of them | [overview](src/fincommons/financialreport/README.md): [esef](src/fincommons/financialreport/esef/README.md), [sec](src/fincommons/financialreport/sec/README.md), [edinet](src/fincommons/financialreport/edinet/README.md), [combined](src/fincommons/financialreport/combined/README.md) |
+| `nace` | turn a NACE code (`64.19`, `6419`, `L6419`) into its title, official in every EU language or short for a chart, for NACE Rev. 2.1 and Rev. 2; needs neither Spark nor a data lake | [shared infrastructure](src/fincommons/README.md#nace----the-titles-of-the-nace-codes) |
 | `addressing`, `storage`, `log`, `layout`, `schemas`, `columns`, `contracts`, `spreadsheet` | the infrastructure the modules share: locations from `paths.yaml`, how a Silver table rebuilt in full is read and written as parquet or Delta, logging, the file layout of tables, declared schemas, the catalogue of what a column holds, data contracts, and tables written out as OpenDocument spreadsheets | [shared infrastructure](src/fincommons/README.md) |
 | `tools/` | derive the Spark schema files `fincommons.schemas` reads from an ISO 20022 XSD or an ECB data API answer, and rebuild Silver tables from the command line (`rebuild_silver.py`) | [tools](tools/README.md) |
 
@@ -726,3 +727,11 @@ or the figures it computes are correct, complete or up to date. Data from
 third-party publishers remains subject to their own terms. Whoever uses
 fincommons is responsible for checking that its results are fit for their
 purpose. Nothing in it is investment, legal or regulatory advice.
+
+The JSON schemas of the Open Data Contract Standard and the Open Data Product
+Standard in `src/fincommons/data` are the Bitol project's, under the
+[Apache License 2.0](LICENSES/Apache-2.0.txt). The codes and official titles
+of NACE there (`nace_codes.csv`, `nace_titles.csv.gz`) are © European Union,
+as published by the Publications Office of the EU for Eurostat, reused under
+[CC BY 4.0](LICENSES/CC-BY-4.0.txt); fincommons has not changed them.
+[`REUSE.toml`](REUSE.toml) lists which file is under which licence.

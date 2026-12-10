@@ -6,17 +6,18 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fincommons"
-version = "0.9.15"
+version = "0.10.0"
 description = "Shared infrastructure for basic financial data work: data lakes from public financial data on Spark and Delta Lake."
 readme = "README.md"
 # The JSON schemas of the data contract standards in src/fincommons/data are
-# vendored under their own licence; see REUSE.toml.
+# vendored under their own licence, and the NACE titles there are the EU's,
+# under CC BY 4.0; see REUSE.toml.
 # The licence is given as text, not as a PEP 639 expression (a plain string):
 # hatchling reads an expression with packaging.licenses, which needs packaging
 # 24.2 or later, and Databricks serverless builds a package from source against
 # the older packaging its environments pin, so an expression made
 # `pip install "fincommons @ git+https://..."` fail there.
-license = { text = "EUPL-1.2 AND Apache-2.0" }
+license = { text = "EUPL-1.2 AND Apache-2.0 AND CC-BY-4.0" }
 license-files = ["LICENSES/*"]
 requires-python = ">=3.11"
 authors = [{ name = "Franz X. Mohr" }]

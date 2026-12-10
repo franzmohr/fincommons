@@ -4,6 +4,22 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.10.0
+
+### Added
+
+- `fincommons.nace` turns a NACE code into its title, for NACE Rev. 2.1
+  (the default) and Rev. 2. The official titles are shipped in every
+  official language of the EU (Rev. 2 has no Irish), as the Publications
+  Office publishes them for Eurostat; short titles for charts, fincommons'
+  own, cover the sections and divisions of Rev. 2.1 in English and German,
+  and the official title stands in where there is none. A code is accepted
+  as `64.19`, `6419` or `L6419`. `label` titles a column of codes, at their
+  own level or that of their section, division or group;
+  `write_shipped_tables` refreshes the shipped files from the Publications
+  Office's SPARQL endpoint. The titles are reused under CC BY 4.0, which the
+  licence of the package now names beside the EUPL and Apache 2.0.
+
 ## 0.9.15
 
 ### Changed

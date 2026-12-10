@@ -1,0 +1,219 @@
+revision,code,level,language,short_title
+2.1,A,section,en,Agriculture
+2.1,01,division,en,Farming
+2.1,02,division,en,Forestry
+2.1,03,division,en,Fishing
+2.1,B,section,en,Mining
+2.1,05,division,en,Coal mining
+2.1,06,division,en,Oil and gas
+2.1,07,division,en,Metal ores
+2.1,08,division,en,Other mining
+2.1,09,division,en,Mining services
+2.1,C,section,en,Manufacturing
+2.1,10,division,en,Food
+2.1,11,division,en,Beverages
+2.1,12,division,en,Tobacco
+2.1,13,division,en,Textiles
+2.1,14,division,en,Apparel
+2.1,15,division,en,Leather
+2.1,16,division,en,Wood products
+2.1,17,division,en,Paper
+2.1,18,division,en,Printing
+2.1,19,division,en,Coke and refining
+2.1,20,division,en,Chemicals
+2.1,21,division,en,Pharmaceuticals
+2.1,22,division,en,Rubber and plastics
+2.1,23,division,en,Non-metallic minerals
+2.1,24,division,en,Basic metals
+2.1,25,division,en,Metal products
+2.1,26,division,en,Electronics
+2.1,27,division,en,Electrical equipment
+2.1,28,division,en,Machinery
+2.1,29,division,en,Motor vehicles
+2.1,30,division,en,Other vehicles
+2.1,31,division,en,Furniture
+2.1,32,division,en,Other manufacturing
+2.1,33,division,en,Machinery repair
+2.1,D,section,en,Energy
+2.1,35,division,en,Energy supply
+2.1,E,section,en,Water and waste
+2.1,36,division,en,Water supply
+2.1,37,division,en,Sewerage
+2.1,38,division,en,Waste
+2.1,39,division,en,Remediation
+2.1,F,section,en,Construction
+2.1,41,division,en,Buildings
+2.1,42,division,en,Civil engineering
+2.1,43,division,en,Specialised construction
+2.1,G,section,en,Trade
+2.1,46,division,en,Wholesale
+2.1,47,division,en,Retail
+2.1,H,section,en,Transport
+2.1,49,division,en,Land transport
+2.1,50,division,en,Water transport
+2.1,51,division,en,Air transport
+2.1,52,division,en,Warehousing
+2.1,53,division,en,Postal and courier
+2.1,I,section,en,Hospitality
+2.1,55,division,en,Accommodation
+2.1,56,division,en,Food service
+2.1,J,section,en,Publishing and media
+2.1,58,division,en,Publishing
+2.1,59,division,en,Film and music
+2.1,60,division,en,Broadcasting
+2.1,K,section,en,Telecoms and IT
+2.1,61,division,en,Telecommunication
+2.1,62,division,en,IT services
+2.1,63,division,en,Data and hosting
+2.1,L,section,en,Finance and insurance
+2.1,64,division,en,Financial services
+2.1,65,division,en,Insurance and pensions
+2.1,66,division,en,Auxiliary financial services
+2.1,M,section,en,Real estate
+2.1,68,division,en,Real estate
+2.1,N,section,en,Professional services
+2.1,69,division,en,Legal and accounting
+2.1,70,division,en,Management consulting
+2.1,71,division,en,Architecture and engineering
+2.1,72,division,en,Research
+2.1,73,division,en,Advertising
+2.1,74,division,en,Other professional services
+2.1,75,division,en,Veterinary
+2.1,O,section,en,Administrative services
+2.1,77,division,en,Rental and leasing
+2.1,78,division,en,Employment services
+2.1,79,division,en,Travel agencies
+2.1,80,division,en,Security
+2.1,81,division,en,Building services
+2.1,82,division,en,Business support
+2.1,P,section,en,Public administration
+2.1,84,division,en,Public administration
+2.1,Q,section,en,Education
+2.1,85,division,en,Education
+2.1,R,section,en,Health and social work
+2.1,86,division,en,Health
+2.1,87,division,en,Residential care
+2.1,88,division,en,Social work
+2.1,S,section,en,Arts and recreation
+2.1,90,division,en,Arts
+2.1,91,division,en,Culture
+2.1,92,division,en,Gambling
+2.1,93,division,en,Sports and recreation
+2.1,T,section,en,Other services
+2.1,94,division,en,Membership organisations
+2.1,95,division,en,Repair of goods
+2.1,96,division,en,Personal services
+2.1,U,section,en,Households
+2.1,97,division,en,Household employers
+2.1,98,division,en,Household own use
+2.1,V,section,en,Extraterritorial
+2.1,99,division,en,Extraterritorial
+2.1,A,section,de,Landwirtschaft
+2.1,01,division,de,Landwirtschaft
+2.1,02,division,de,Forstwirtschaft
+2.1,03,division,de,Fischerei
+2.1,B,section,de,Bergbau
+2.1,05,division,de,Kohlenbergbau
+2.1,06,division,de,Erdöl und Erdgas
+2.1,07,division,de,Erzbergbau
+2.1,08,division,de,Sonstiger Bergbau
+2.1,09,division,de,Bergbaudienstleistungen
+2.1,C,section,de,Herstellung von Waren
+2.1,10,division,de,Nahrungsmittel
+2.1,11,division,de,Getränke
+2.1,12,division,de,Tabak
+2.1,13,division,de,Textilien
+2.1,14,division,de,Bekleidung
+2.1,15,division,de,Leder
+2.1,16,division,de,Holzwaren
+2.1,17,division,de,Papier
+2.1,18,division,de,Druckerzeugnisse
+2.1,19,division,de,Mineralölverarbeitung
+2.1,20,division,de,Chemie
+2.1,21,division,de,Pharma
+2.1,22,division,de,Gummi und Kunststoff
+2.1,23,division,de,"Glas, Keramik, Steine"
+2.1,24,division,de,Metallerzeugung
+2.1,25,division,de,Metallerzeugnisse
+2.1,26,division,de,Elektronik
+2.1,27,division,de,Elektrische Ausrüstung
+2.1,28,division,de,Maschinenbau
+2.1,29,division,de,Kraftwagen
+2.1,30,division,de,Sonstiger Fahrzeugbau
+2.1,31,division,de,Möbel
+2.1,32,division,de,Sonstige Waren
+2.1,33,division,de,Reparatur von Maschinen
+2.1,D,section,de,Energie
+2.1,35,division,de,Energieversorgung
+2.1,E,section,de,Wasser und Abfall
+2.1,36,division,de,Wasserversorgung
+2.1,37,division,de,Abwasser
+2.1,38,division,de,Abfall
+2.1,39,division,de,Sanierung
+2.1,F,section,de,Bau
+2.1,41,division,de,Hochbau
+2.1,42,division,de,Tiefbau
+2.1,43,division,de,Ausbaugewerbe
+2.1,G,section,de,Handel
+2.1,46,division,de,Großhandel
+2.1,47,division,de,Einzelhandel
+2.1,H,section,de,Verkehr
+2.1,49,division,de,Landverkehr
+2.1,50,division,de,Schifffahrt
+2.1,51,division,de,Luftfahrt
+2.1,52,division,de,Lagerei
+2.1,53,division,de,Post und Kurier
+2.1,I,section,de,Gastgewerbe
+2.1,55,division,de,Beherbergung
+2.1,56,division,de,Gastronomie
+2.1,J,section,de,Verlage und Medien
+2.1,58,division,de,Verlagswesen
+2.1,59,division,de,Film und Musik
+2.1,60,division,de,Rundfunk
+2.1,K,section,de,Telekommunikation und IT
+2.1,61,division,de,Telekommunikation
+2.1,62,division,de,IT-Dienstleistungen
+2.1,63,division,de,"Datenverarbeitung, Hosting"
+2.1,L,section,de,Finanzen und Versicherungen
+2.1,64,division,de,Finanzdienstleistungen
+2.1,65,division,de,Versicherungen und Pensionskassen
+2.1,66,division,de,Finanznahe Dienstleistungen
+2.1,M,section,de,Immobilien
+2.1,68,division,de,Immobilien
+2.1,N,section,de,Freiberufliche Dienstleistungen
+2.1,69,division,de,Recht und Steuerberatung
+2.1,70,division,de,Unternehmensberatung
+2.1,71,division,de,Architektur und Ingenieurwesen
+2.1,72,division,de,Forschung
+2.1,73,division,de,Werbung
+2.1,74,division,de,Sonstige freiberufliche Dienste
+2.1,75,division,de,Veterinärwesen
+2.1,O,section,de,Wirtschaftliche Dienstleistungen
+2.1,77,division,de,Vermietung und Leasing
+2.1,78,division,de,Arbeitskräfteüberlassung
+2.1,79,division,de,Reisebüros
+2.1,80,division,de,Sicherheitsdienste
+2.1,81,division,de,Gebäudebetreuung
+2.1,82,division,de,Unternehmensdienste
+2.1,P,section,de,Öffentliche Verwaltung
+2.1,84,division,de,Öffentliche Verwaltung
+2.1,Q,section,de,Bildung
+2.1,85,division,de,Bildung
+2.1,R,section,de,Gesundheit und Soziales
+2.1,86,division,de,Gesundheit
+2.1,87,division,de,Heime
+2.1,88,division,de,Sozialwesen
+2.1,S,section,de,Kunst und Erholung
+2.1,90,division,de,Kunst
+2.1,91,division,de,Kultur
+2.1,92,division,de,Glücksspiel
+2.1,93,division,de,Sport und Erholung
+2.1,T,section,de,Sonstige Dienstleistungen
+2.1,94,division,de,Interessenvertretungen
+2.1,95,division,de,Reparatur von Gütern
+2.1,96,division,de,Persönliche Dienstleistungen
+2.1,U,section,de,Private Haushalte
+2.1,97,division,de,Haushalte als Arbeitgeber
+2.1,98,division,de,Haushalte für Eigenbedarf
+2.1,V,section,de,Exterritoriale Organisationen
+2.1,99,division,de,Exterritoriale Organisationen
