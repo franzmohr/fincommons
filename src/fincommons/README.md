@@ -99,6 +99,22 @@ resolve("paths.yaml", "firds", "bronze").path   # '/data/firds/bronze', the laye
 - **A layer given as a mapping** may carry `path`, `table` or both. Carrying
   `table` is what moves it into the catalogue; where both are given, the name
   wins and the path is kept for the files the module also writes there.
+- **`format` says what a new table at a path is stored as**, `parquet` or
+  `delta`. It may stand under a top-level `storage` key for the whole lake,
+  in a data set's section beside its layers, or in a layer's mapping, and the
+  most specific wins. It is a default only: a table on disk keeps its format,
+  a table in the catalogue is always Delta, and a `file_format` passed to an
+  update wins over the file. See [Which format you get](#which-format-you-get).
+
+  ```yaml
+  storage:
+    format: delta             # every new table at a path
+  exchangerate:
+    format: parquet           # but the exchange rates as parquet ...
+    silver:
+      path: /data/exchangerate/silver
+      format: delta           # ... except their Silver layer
+  ```
 - **There is no setting for the environment.** A configuration file describes
   one data lake, and the pipeline believes what it says: a file that names a
   catalogue is meant for a place where that catalogue exists.
@@ -149,7 +165,7 @@ The modules wrap them for their own layers (for example
 | --- | --- |
 | `load_paths(config_path="paths.yaml")` | the parsed file, cached by modification time and size; treat the dict as read-only |
 | `resolve(config_path, dataset, layer, leaf=None)` | the `TableRef` of one table, or of the layer where `leaf` is left out; `KeyError` where the data set or layer is missing |
-| `TableRef(path=None, name=None)` | an address: `.path`, `.name`, `.is_named`; `str(ref)` is the name, or else the path |
+| `TableRef(path=None, name=None, format=None)` | an address: `.path`, `.name`, `.is_named`, and `.format`, the format the configuration file asks a new table at the path to be written in; `str(ref)` is the name, or else the path |
 | `identifier(name)` | a table name as a legal unquoted SQL identifier (hyphen to underscore) |
 | `sql_table(ref)` | how the table is written in SQL: the name, or ``delta.`<path>` `` |
 | `read_delta(spark, ref)` | open the Delta table at a reference |
@@ -179,7 +195,7 @@ from fincommons.storage import silver_format, read_silver, write_silver
 from fincommons.addressing import resolve
 
 ref = resolve("paths.yaml", "exchangerate", "silver", "exchangerate")
-silver_format(ref)            # 'parquet' at a new path, 'delta' for a catalogue name,
+silver_format(ref)            # at a new path the configured format, else 'parquet'; 'delta' for a catalogue name,
                               # otherwise the format the table is stored in -- no Spark needed
 df = read_silver(spark, ref)  # reads whichever format is on disk
 ```
@@ -188,7 +204,7 @@ df = read_silver(spark, ref)  # reads whichever format is on disk
 
 | The Silver layer is | `file_format=None` gives | Asking for the other format |
 | --- | --- | --- |
-| a path, no table there yet | parquet (`DEFAULT_SILVER_FORMAT`) | `'delta'` is taken |
+| a path, no table there yet | the `format` of the configuration file, or else parquet (`DEFAULT_SILVER_FORMAT`) | the format asked for is taken |
 | a path, table exists | the format on disk | refused with `ValueError`, before anything is written |
 | a catalogue name | Delta | `'parquet'` is refused with `ValueError` |
 
@@ -214,7 +230,8 @@ df = read_silver(spark, ref)  # reads whichever format is on disk
 | replace some partitions (`replace_silver_partitions`) | one transaction with `replaceWhere` | dynamic partition overwrite; a partition being rewritten may be missing for a moment; the others are untouched |
 | read by | Spark with Delta, or a reader that supports Delta | every engine -- pandas, polars, DuckDB, Arrow, R -- without a further dependency |
 
-Parquet is the default at a path because it is the format every engine reads;
+Parquet is the default at a path because it is the format every engine reads
+(set `format` in `paths.yaml` to change it);
 choose Delta where a concurrent reader must never see a fraction of a run, or
 where earlier versions should stay readable. Off Databricks a Delta table
 needs the session to be built with the Delta extensions (the `local` extra

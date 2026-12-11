@@ -4,6 +4,19 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.10.1
+
+### Added
+
+- The configuration file can set the format a new Silver table at a path is
+  written in: `format: parquet` or `format: delta`, under a top-level
+  `storage` key for the whole lake, in a data set's section, or in a layer's
+  mapping, the most specific winning. `resolve` puts it on the new
+  `TableRef.format`, and `storage.silver_format` takes it where the caller
+  asks for no format; a table on disk keeps its format and a catalogue table
+  is Delta as before. Without the key nothing changes: parquet stays the
+  default.
+
 ## 0.10.0
 
 ### Added

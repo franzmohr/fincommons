@@ -27,6 +27,25 @@ carrying ``table`` is what moves it into the catalogue::
         silver:
             table: fincommons.exchangerate
 
+A table addressed by path may be stored as parquet or as Delta (see
+:mod:`fincommons.storage`), and the configuration file may say which a new
+table is written in. ``format`` is read at three levels, of which the most
+specific wins: under a top-level ``storage`` key for the whole lake, beside
+the layers of a data set for that data set, and in the mapping of a layer for
+that layer alone::
+
+    storage:
+        format: delta
+    exchangerate:
+        format: parquet
+        silver:
+            path: /lake/exchangerate/silver
+            format: delta
+
+Where none is given, a new table is written as parquet. The setting is a
+default and no more: a table that already exists keeps the format it is
+stored in, and a table addressed by catalogue name is always Delta.
+
 There is deliberately no setting that says which environment the pipeline runs
 in. A configuration file describes one data lake and the pipeline believes
 what it says, so a file that names a catalogue is a file meant for a place
@@ -46,6 +65,10 @@ from functools import lru_cache
 import yaml
 
 
+STORAGE_FORMATS = ("parquet", "delta")
+"""The formats a table addressed by path may be stored in."""
+
+
 @dataclass(frozen=True)
 class TableRef:
     """The address of one table, in whichever form its layer is addressed.
@@ -59,14 +82,26 @@ class TableRef:
     name:
         The qualified name the table is addressed by, or ``None`` where the
         layer is addressed by path.
+    format:
+        The format the configuration file asks a new table at a path to be
+        written in, ``"parquet"`` or ``"delta"``, or ``None`` where it asks
+        for none. A table addressed by name carries none, since it is always
+        Delta.
     """
 
     path: str | None = None
     name: str | None = None
+    format: str | None = None
 
     def __post_init__(self):
         if self.path is None and self.name is None:
             raise ValueError("a table reference has to carry a path or a name")
+        if self.format is not None and self.format not in STORAGE_FORMATS:
+            raise ValueError(
+                f"storage format {self.format!r} not recognised. Use "
+                + " or ".join(repr(f) for f in STORAGE_FORMATS)
+                + "."
+            )
 
     @property
     def is_named(self) -> bool:
@@ -198,7 +233,47 @@ def resolve(
         if name is not None:
             name = f"{name}.{identifier(leaf)}"
 
-    return TableRef(path=path, name=name)
+    file_format = _configured_format(config, config_path, dataset, layer, entry)
+    if name is not None:
+        if entry.get("format") not in (None, "delta"):
+            raise ValueError(
+                f"the {layer!r} layer of {dataset!r} in {config_path!r} names a "
+                f"catalogue table, which is a Delta table, and cannot be stored "
+                f"as {entry['format']!r}"
+            )
+        # A catalogue table is Delta whatever the lake or the data set asks for.
+        file_format = None
+
+    return TableRef(path=path, name=name, format=file_format)
+
+
+def _configured_format(config, config_path, dataset, layer, entry):
+    """The storage format the configuration file asks for, the most specific first.
+
+    The layer's own mapping wins over the data set's section, which wins over
+    the ``storage`` section of the whole lake.
+    """
+    storage = config.get("storage")
+    if storage is not None and not isinstance(storage, dict):
+        raise TypeError(
+            f"the 'storage' section of {config_path!r} has to be a mapping, got "
+            f"{type(storage).__name__}"
+        )
+    for where, value in (
+        (f"the {layer!r} layer of {dataset!r}", entry.get("format")),
+        (f"the data set {dataset!r}", config[dataset].get("format")),
+        ("the 'storage' section", (storage or {}).get("format")),
+    ):
+        if value is None:
+            continue
+        if value not in STORAGE_FORMATS:
+            raise ValueError(
+                f"{where} in {config_path!r} asks for the storage format "
+                f"{value!r}. Use " + " or ".join(repr(f) for f in STORAGE_FORMATS)
+                + "."
+            )
+        return value
+    return None
 
 
 def read_delta(spark, ref: TableRef):
@@ -586,6 +661,7 @@ def rename_files(pairs) -> list[tuple[str, str]]:
 __all__ = [
     "LABEL_TRANSACTION",
     "RETENTION_CHECK_CONF",
+    "STORAGE_FORMATS",
     "VACUUM_RETENTION_HOURS",
     "TableRef",
     "delta_table",

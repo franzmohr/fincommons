@@ -37,16 +37,18 @@ import logging
 import os
 import re
 
-from .addressing import TableRef, delta_table, delta_table_exists, sql_table
+from .addressing import STORAGE_FORMATS, TableRef, delta_table, delta_table_exists, sql_table
 from .log import context
 
 logger = logging.getLogger(__name__)
 
-SILVER_FORMATS = ("parquet", "delta")
+SILVER_FORMATS = STORAGE_FORMATS
 """The storage formats a Silver table may be written in."""
 
 DEFAULT_SILVER_FORMAT = "parquet"
-"""The format a new table addressed by path is written in where none is asked for.
+"""The format a new table addressed by path is written in where neither the
+caller nor the configuration file asks for one (see the ``format`` key in
+:mod:`fincommons.addressing`).
 
 Parquet is the default because it is the format every engine reads without a
 further dependency, which is what a table meant to be shared should be. Delta
@@ -257,8 +259,10 @@ def silver_format(ref, file_format: str | None = None) -> str:
     that leaves ``file_format`` out is given Delta there and parquet at a path.
 
     A table addressed by path keeps the format it is stored in. Where it does
-    not exist yet, it takes the format asked for, or
-    :data:`DEFAULT_SILVER_FORMAT` where none is.
+    not exist yet, it takes the format asked for; where none is, the format
+    the configuration file asks for, which :func:`fincommons.addressing.resolve`
+    put on ``ref``; and where that asks for none either,
+    :data:`DEFAULT_SILVER_FORMAT`.
 
     The answer is reached from the configuration and the file system alone,
     without a Spark session, so an update can check it before it starts work.
@@ -293,7 +297,7 @@ def silver_format(ref, file_format: str | None = None) -> str:
 
     on_disk = file_format_on_disk(ref.path, default=None)
     if on_disk is None:
-        return file_format or DEFAULT_SILVER_FORMAT
+        return file_format or ref.format or DEFAULT_SILVER_FORMAT
     if file_format is not None and file_format != on_disk:
         raise ValueError(
             f"The table at {ref.path} is stored as {on_disk!r} and cannot be "
