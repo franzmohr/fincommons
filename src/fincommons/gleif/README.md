@@ -1,16 +1,16 @@
 # GLEIF: legal entity identifiers and their history
 
-Module `gleif` keeps a history of the reference data of the [Global Legal Entity Identifier Foundation](https://www.gleif.org) (GLEIF) in the Silver layer (the cleaned Delta tables analyses read): who every legal entity identifier (LEI) belongs to, who owns or manages whom, and which entity operates which market, on any day since the history was begun. Use it to resolve the LEI of a counterparty into a name and a country as they stood on the day of a report, to find the ultimate parent of an entity, or to find the operator of a trading venue.
+Module `gleif` keeps a history of the reference data of the [Global Legal Entity Identifier Foundation](https://www.gleif.org) (GLEIF) in the Silver layer (the cleaned Delta tables analyses read): who every legal entity identifier (LEI) belongs to, who owns or manages whom, and which entity operates which market, holds which business identifier codes and has which PermID at LSEG, on any day since the history was begun. Use it to resolve the LEI of a counterparty into a name and a country as they stood on the day of a report, to find the ultimate parent of an entity, to find the operator of a trading venue, or to turn a BIC or a PermID into an LEI.
 
 It is the GLEIF counterpart of the FIRDS history of [`fincommons.firds`](../firds/README.md), and it is read the same way: every state a record held is one version, with the first and the last day it held.
 
 **At a glance**
 
-- **Source:** GLEIF's golden copy (three publications a day, full copies back to February 2018, daily delta files for about two months) and GLEIF's MIC-to-LEI mapping (about weekly, back to August 2022).
-- **Tables written:** `entities` (Level 1, key `lei`), `relationships` (Level 2, key `start_lei`, `end_lei`, `relationship_type`) and `mic_lei` (key `mic`), each with one row per version.
-- **Update:** `update_gleif` daily for the two levels, `update_gleif_mic_lei` for the mapping; both carry on from where the last run stopped.
-- **Needs:** network access to GLEIF (no credentials), and Spark with Delta Lake -- all three tables are Delta tables.
-- **Used by:** [`fincommons.entitymasterdata`](../entitymasterdata/README.md), which takes its names, countries, parents and MICs from here and from nowhere else; see [Use in the entity master data](#use-in-the-entity-master-data).
+- **Source:** GLEIF's golden copy (three publications a day, full copies back to February 2018, daily delta files for about two months) and three of GLEIF's [mappings](https://www.gleif.org/en/lei-data/lei-mapping) of other identifiers to LEIs: MIC-to-LEI (about weekly, back to August 2022), BIC-to-LEI (monthly, back to August 2018) and PermID-to-LEI (weekly, back to November 2026).
+- **Tables written:** `entities` (Level 1, key `lei`), `relationships` (Level 2, key `start_lei`, `end_lei`, `relationship_type`) and `mic_lei` (key `mic`), `bic_lei` (key `bic`, `lei`) and `permid_lei` (key `permid`, `lei`), each with one row per version.
+- **Update:** `update_gleif` daily for the two levels, `update_gleif_mappings` for the three mappings; both carry on from where the last run stopped.
+- **Needs:** network access to GLEIF (no credentials), and Spark with Delta Lake -- every table is a Delta table.
+- **Used by:** [`fincommons.entitymasterdata`](../entitymasterdata/README.md), which takes its names, countries, parents, MICs, BICs and PermIDs from here and from nowhere else; see [Use in the entity master data](#use-in-the-entity-master-data).
 
 ## Quick start
 
@@ -39,7 +39,7 @@ spark = configure_spark_with_delta_pip(builder).getOrCreate()
 from fincommons import gleif
 
 gleif.update_gleif(spark, "paths.yaml", start_date="2025-01-01")   # Level 1 and Level 2
-gleif.update_gleif_mic_lei(spark, "paths.yaml")                     # the MIC-to-LEI mapping
+gleif.update_gleif_mappings(spark, "paths.yaml")                    # the MIC-, BIC- and PermID-to-LEI mappings
 
 gleif.entities_as_of(spark, "paths.yaml", "2026-06-30") \
     .select("lei", "legal_name", "legal_address_country").show(5)
@@ -58,6 +58,8 @@ Three Delta tables in the Silver layer, each a history: one row per version of a
 | `entities` | Level 1, `lei2` | who an entity is: its legal name, addresses, legal form, jurisdiction, and the status of the entity and of its registration | `lei` | `connect_to_gleif(spark, config, "level_1")` |
 | `relationships` | Level 2, `rr` | who an entity is consolidated by or managed by, and since when | `start_lei`, `end_lei`, `relationship_type` | `connect_to_gleif(spark, config, "level_2")` |
 | `mic_lei` | the MIC-to-LEI mapping | which entity operates which market | `mic` | `connect_to_mic_lei(spark, config)` |
+| `bic_lei` | the BIC-to-LEI mapping | which business identifier codes SWIFT assigned to which entity | `bic`, `lei` | `connect_to_mapping(spark, config, "bic")` |
+| `permid_lei` | the PermID-to-LEI mapping | which PermID LSEG gives which entity | `permid`, `lei` | `connect_to_mapping(spark, config, "permid")` |
 
 A contract states the key of its table together with `valid_from`.
 
@@ -69,7 +71,7 @@ A contract states the key of its table together with `valid_from`.
 | `valid_to` | last day the version held; empty while it holds |
 | `latest_record` | whether this is the last state known of the record -- kept by an ended record too |
 | `record_hash` | digest of the columns that open a version (`entities` and `relationships` only); see [What a version is](#what-a-version-is) |
-| `publication` | the GLEIF publication the version was read from: `YYYYMMDD-HHMM` for the two levels, `YYYYMMDD` (the file's day) for `mic_lei` |
+| `publication` | the GLEIF publication the version was read from: `YYYYMMDD-HHMM` for the two levels, `YYYYMMDD` (the file's day) for the mappings |
 
 Every column GLEIF writes is kept as text, dates and timestamps included, as the ISO 8601 text of the file.
 
@@ -101,10 +103,15 @@ One row per version of a reported relationship: the two LEIs (`start_lei` is con
 
 One row per version of a market identifier code (MIC, ISO 10383 -- the code of a trading venue or a segment of one): `mic`, `lei`, `valid_from`, `publication` (the file the version was first read from, `YYYYMMDD`), `valid_to` and `latest_record`. An operator of several markets or segments has one row per MIC. MIC and LEI are written in upper case without blanks.
 
+### `bic_lei` and `permid_lei`
+
+One row per version of a link between a business identifier code (BIC, ISO 9362) and an LEI, or between an LSEG PermID and an LEI: `bic` or `permid`, `lei`, `valid_from`, `publication`, `valid_to` and `latest_record`. Unlike a MIC, a code can be linked to more than one LEI and an LEI to more than one code, so the key is the pair: a bank holds a BIC for itself and one per branch -- in the file of November 2026, 1,164 of 19,519 LEIs have more than one, the largest 3,580 -- and 30 of 38,791 BICs are linked to two or three LEIs. A PermID is linked to one LEI, and an LEI to one PermID but for two of 3.2 million.
+
 ### How the tables join
 
-- `lei`, `start_lei`, `end_lei` and `mic_lei.lei` join to `lei` of the [entity master data](../entitymasterdata/README.md#the-entity-master-data-set-compact) and to each other.
+- `lei`, `start_lei`, `end_lei` and the `lei` of the mappings join to `lei` of the [entity master data](../entitymasterdata/README.md#the-entity-master-data-set-compact) and to each other.
 - `mic_lei.mic` joins to `trading_venue` of [FIRDS](../firds/README.md), which is the MIC of the venue an instrument is traded on.
+- `bic_lei.bic` joins to a payment or a report that names a counterparty by BIC, and `permid_lei.permid` to data from LSEG.
 
 ## Common tasks
 
@@ -114,6 +121,7 @@ One row per version of a market identifier code (MIC, ISO 10383 -- the code of a
 gleif.entities_as_of(spark, "paths.yaml", "2026-06-30")
 gleif.relationships_as_of(spark, "paths.yaml", "2026-06-30")
 gleif.mic_lei_as_of(spark, "paths.yaml", "2026-06-30")
+gleif.mapping_as_of(spark, "paths.yaml", "bic", "2026-06-30")       # or "permid", or "mic"
 ```
 
 **The latest state.** The latest version of every LEI or relationship, including those that have ended; for the mapping, what the latest file says.
@@ -122,6 +130,7 @@ gleif.mic_lei_as_of(spark, "paths.yaml", "2026-06-30")
 gleif.latest_entities(spark, "paths.yaml")
 gleif.latest_relationships(spark, "paths.yaml")
 gleif.current_mic_lei(spark, "paths.yaml")
+gleif.current_mapping(spark, "paths.yaml", "bic")
 ```
 
 **Every version of a record.** The whole history, e.g. to see how an entity's name changed.
@@ -164,14 +173,14 @@ fincommons.describe_column("relationship_start")
 spark_schema(load_contract("fincommons.gleif.silver.relationships"))
 ```
 
-**Bring in a MIC-to-LEI file by hand.** A file placed into `{landing}/mic_lei` under the name GLEIF gave it (`LEI-MIC-YYYYMMDD.zip`):
+**Bring in a mapping file by hand.** A file placed into `{landing}/mic_lei`, `{landing}/bic_lei` or `{landing}/permid_lei` under the name GLEIF gave it (`LEI-MIC-YYYYMMDD.zip`, `LEI-BIC-YYYYMMDD.zip`, `LEI-PERMID-YYYYMMDD.zip`):
 
 ```python
 import os
 
-path = os.path.join(gleif.path_landing_mic_lei("paths.yaml"), "LEI-MIC-20261116.zip")
-gleif.import_mic_lei_file("paths.yaml", path)
-gleif.write_mic_lei_history(spark, "paths.yaml")
+path = os.path.join(gleif.path_landing_mapping("paths.yaml", "bic_lei"), "LEI-BIC-20261127.zip")
+gleif.import_mapping_file("paths.yaml", "bic", path)
+gleif.write_mapping_history(spark, "paths.yaml", "bic")
 ```
 
 ## Running it on a schedule
@@ -182,11 +191,11 @@ Run both updates once a day, the GLEIF history before [`entitymasterdata`](../en
 from fincommons import gleif
 
 gleif.update_gleif(spark, "paths.yaml", start_date="2025-01-01")
-gleif.update_gleif_mic_lei(spark, "paths.yaml")
+gleif.update_gleif_mappings(spark, "paths.yaml")
 ```
 
 - **The same call serves the first run and every daily one.** `start_date` decides where a history begins and nothing after that: every later run carries the history on from the publication it stands at.
-- **Idempotent.** A file already downloaded or imported is not fetched or read again, and a publication already applied is not applied again. `update_gleif` returns the labels of the publications it applied, `update_gleif_mic_lei` the days of the files it brought in.
+- **Idempotent.** A file already downloaded or imported is not fetched or read again, and a publication already applied is not applied again. `update_gleif` returns the labels of the publications it applied, `update_gleif_mappings` the days of the files it brought in, by mapping; a mapping that fails is logged and the others go on.
 - **Too early in the day.** A run that finds today's publication of its hour not yet out stops and waits for the next run.
 - **A run that died** is resumed by the next one, which applies the next publication after the last one each level holds; see [How the history is stored](#how-the-history-is-stored).
 - **When to run.** The history is carried at the hour of day it was begun at (00:00, 08:00 or 16:00 UTC), so a run after that day's publication of the hour is out applies it; see [Which publications are read](#which-publications-are-read).
@@ -243,32 +252,41 @@ Both are kept as they were read with the version.
 
 The rules a history is built by are in `history`, as transformations of data frames independent of the storage, as the FIRDS rules are; the tests set the merge against them.
 
-### The MIC-to-LEI mapping
+### The mappings
 
-**The mapping has a pipeline of its own, rebuilt in full from the Bronze layer on every run, since nothing about it follows the publications of the golden copy.**
+**Each mapping has a pipeline of its own, rebuilt in full from the Bronze layer on every run, since nothing about it follows the publications of the golden copy.** The three are kept by the same code, `gleif.mapping`, and differ in their name and in what a version is.
 
-A market identifier code (MIC, ISO 10383) names a trading venue or a segment of one, and GLEIF links every MIC to the LEI of the entity operating the market. It publishes the mapping about weekly as a zipped csv file of two columns, `LEI` and `MIC`, named after its day -- `LEI-MIC-20261116.zip`, some thousand rows -- and its [mapping API](https://mapping.gleif.org/api/v2/mic-lei) lists every file it still holds, back to August 2022.
+GLEIF publishes a mapping as a zipped csv file of two columns, `LEI` and the other code, named after its day, and its [mapping API](https://mapping.gleif.org/api/v2/mic-lei) lists every file of a mapping it still holds:
 
-What `update_gleif_mic_lei` does:
+| Mapping | Name | File | Rows a file | Files GLEIF holds | Key of the history |
+| --- | --- | --- | --- | --- | --- |
+| MIC-to-LEI | `"mic"` | `LEI-MIC-20261116.zip`, about weekly | some thousand | back to August 2022 | `mic` |
+| BIC-to-LEI | `"bic"` | `LEI-BIC-20261127.zip`, monthly | some 39,000 | back to August 2018 | `bic`, `lei` |
+| PermID-to-LEI | `"permid"` | `LEI-PERMID-20261214.zip`, weekly | some 3.2 million | back to November 2026 | `permid`, `lei` |
 
-1. Every file GLEIF holds that the Bronze layer lacks is downloaded into `{landing}/mic_lei` under the name GLEIF gave it.
-2. It is imported into `{bronze}/mic_lei` as `YYYYMMDD.parquet`.
-3. The history is rebuilt from every file the Bronze layer holds and written over the Delta table `mic_lei` in one commit -- all the files together are some eighty thousand rows.
+What `update_gleif_mapping(spark, config, name)` does -- and `update_gleif_mappings` for all three, `update_gleif_mic_lei` for the MICs:
 
-The first run therefore begins the history with the oldest file GLEIF still holds, and a later run keeps what earlier ones brought in whether or not GLEIF still lists it. A file placed into the landing zone by hand under GLEIF's name is brought in by `import_mic_lei_file` and `write_mic_lei_history` (see [Common tasks](#common-tasks)).
+1. Every file GLEIF holds that the Bronze layer lacks is downloaded into `{landing}/<table>` under the name GLEIF gave it.
+2. It is imported into `{bronze}/<table>` as `YYYYMMDD.parquet`.
+3. The history is rebuilt from every file the Bronze layer holds, one file at a time, and written over the Delta table in one commit.
 
-**A version of a MIC** holds from the day of the first file that links it to its LEI to the day before the first file that no longer does, because it names another LEI or does not name the MIC at all.
+The first run therefore begins the history with the oldest file GLEIF still holds, and a later run keeps what earlier ones brought in whether or not GLEIF still lists it. A file placed into the landing zone by hand under GLEIF's name is brought in by `import_mapping_file` and `write_mapping_history` (see [Common tasks](#common-tasks)). The PermIDs are the large one: a file is some 45 MB zipped, and a rebuild takes a few seconds a file, so it grows by a few minutes a year.
 
-- The files carry no dates of their own, so a change is dated by the file it was first read in, up to a week after GLEIF made it.
-- A MIC named again after a gap opens a new version, since nothing is known of the days between.
-- MIC and LEI are written in upper case without blanks.
-- A MIC one file links to two LEIs -- which no file up to November 2026 did -- is given the first of them in order and named in a warning.
+**A version** holds from the day of the first file that states a link to the day before the first file that no longer does.
+
+- A MIC names one market, which one entity operates, so its history is keyed by the MIC: a MIC that passes to another LEI ends one version and begins another. A MIC one file links to two LEIs -- which no file up to December 2026 did -- is given the first of them in order and named in a warning.
+- A BIC or a PermID is a link between two codes that can each have more than one partner, so their histories are keyed by the pair, and nothing a file states is dropped.
+- The files carry no dates of their own, so a change is dated by the file it was first read in, up to a week (a month for the BICs) after GLEIF made it.
+- A link stated again after a gap opens a new version, since nothing is known of the days between.
+- Codes and LEIs are written in upper case without blanks.
+
+GLEIF publishes further mappings -- ISINs, OpenCorporates, QCC, GEM, Open Supply Hub -- that are not kept here. An issuer has up to some hundred thousand ISINs, which is no column of an entity, and FIRDS links an instrument to its issuer already.
 
 ### Use in the entity master data
 
-**[`fincommons.entitymasterdata`](../entitymasterdata/README.md) takes its names, countries and parents from here, and keeps no copy of GLEIF of its own.** It reads them as they stand for its public table, and as they stood on a day for its `entities_as_of` and the sector counts, and it takes the MICs an entity operates from the `mic_lei` table.
+**[`fincommons.entitymasterdata`](../entitymasterdata/README.md) takes its names, countries and parents from here, and keeps no copy of GLEIF of its own.** It reads them as they stand for its public table, and as they stood on a day for its `entities_as_of` and the sector counts, and it takes the MICs, BICs and PermID of an entity from the `mic_lei`, `bic_lei` and `permid_lei` tables.
 
-**It receives; it does not carry forward.** Where a history has not been built, its `update_entitymasterdata` has this module begin it, with `update_gleif` from yesterday (or its `gleif_start_date`) and `update_gleif_mic_lei`. Where it has been built, it is read as it stands, so run this module's updates before the entity master data's. Without the `mic_lei` table its column `mic` is left empty, with a warning.
+**It receives; it does not carry forward.** Where a history has not been built, its `update_entitymasterdata` has this module begin it, with `update_gleif` from yesterday (or its `gleif_start_date`) and `update_gleif_mapping` for each mapping. Where it has been built, it is read as it stands, so run this module's updates before the entity master data's. Without the table of a mapping its column -- `mic`, `bic` or `permid` -- is left empty, with a warning.
 
 ## Reference
 
@@ -276,11 +294,11 @@ The first run therefore begins the history with the oldest file GLEIF still hold
 
 | Key in the `gleif` section | Holds | Catalogue name allowed? |
 | --- | --- | --- |
-| `landing` | the downloaded files: `level_1/`, `level_2/`, `mic_lei/` | no, a directory |
-| `bronze` | the imported files, as parquet: `level_1/`, `level_2/`, `mic_lei/` | no, a directory |
-| `silver` | the Delta tables `entities`, `relationships` and `mic_lei` | yes |
+| `landing` | the downloaded files: `level_1/`, `level_2/`, `mic_lei/`, `bic_lei/`, `permid_lei/` | no, a directory |
+| `bronze` | the imported files, as parquet: `level_1/`, `level_2/`, `mic_lei/`, `bic_lei/`, `permid_lei/` | no, a directory |
+| `silver` | the Delta tables `entities`, `relationships`, `mic_lei`, `bic_lei` and `permid_lei` | yes |
 
-The Silver layer can be given a catalogue prefix instead of a path, as for the other modules; see [`fincommons.addressing`](../addressing.py). The three tables are Delta tables either way, because the history is carried forward by merges.
+The Silver layer can be given a catalogue prefix instead of a path, as for the other modules; see [`fincommons.addressing`](../addressing.py). The tables are Delta tables either way, because the history is carried forward by merges.
 
 ### Functions
 
@@ -292,7 +310,9 @@ All are available as `gleif.<name>` after `from fincommons import gleif`.
 | --- | --- |
 | `update_gleif(spark, config_path, start_date, months=1, until=None, session=None, full_weekday=6)` | Carry the history of both levels forward to GLEIF's latest publication. `until` stops at the publications of a day; `full_weekday=None` reads no weekly full copy; `session` is a `requests.Session`. Returns the labels applied. |
 | `vacuum_gleif(spark, config_path, retention_hours=168)` | Delete the files of both levels' history that no version younger than the retention reads; the history itself, read from the validity of its versions, loses nothing. Every merge rewrites the entities table, so a lake updated daily wants this daily, with a short retention (the daily job keeps 24 hours). Returns the levels vacuumed. |
-| `update_gleif_mic_lei(spark, config_path, session=None)` | Download and import every MIC-to-LEI file the Bronze layer lacks and rebuild the history. Returns the days brought in. |
+| `update_gleif_mapping(spark, config_path, mapping, session=None)` | Download and import every file of one mapping -- `"mic"`, `"bic"` or `"permid"` -- the Bronze layer lacks and rebuild its history. Returns the days brought in. |
+| `update_gleif_mappings(spark, config_path, mappings=None, session=None)` | The same for every mapping, or those named; one that fails is logged and the others go on. Returns the days brought in, or the error, by mapping. |
+| `update_gleif_mic_lei(spark, config_path, session=None)` | `update_gleif_mapping` for the MICs. |
 | `create_directory_tree(config_path)` | Create the folders of the landing zone and the Bronze layer. |
 
 **Read**
@@ -308,6 +328,10 @@ All are available as `gleif.<name>` after `from fincommons import gleif`.
 | `mic_lei_as_of(spark, config_path, day)` | Which LEI operated which MIC on `day`, one row per MIC. |
 | `current_mic_lei(spark, config_path)` | The MICs the latest file links to an LEI. |
 | `mic_lei_held(spark, config_path)` | Whether the MIC-to-LEI history is there to read. |
+| `connect_to_mapping(spark, config_path, mapping)` | Every version of every link of one mapping. |
+| `mapping_as_of(spark, config_path, mapping, day)` | The links of one mapping that held on `day`. |
+| `current_mapping(spark, config_path, mapping)` | The links the latest file of one mapping states. |
+| `mapping_held(spark, config_path, mapping)` | Whether the history of one mapping is there to read. |
 
 **Steps and helpers** (for repairs and tests)
 
@@ -322,14 +346,16 @@ All are available as `gleif.<name>` after `from fincommons import gleif`.
 | `applied_publication(spark, config_path, level)` | The label of the last publication applied to a level, or `None`. |
 | `standing_publication(spark, config_path)` | The publication both levels stand at, which `update_gleif` carries on from; raises where their tags disagree, or where the tags are gone and one level has no history. |
 | `check_full_copy(spark, current, level, label, kind, path)` | Refuse an empty full copy where the history has records in force; `update_gleif` checks both levels before applying either. |
-| `list_mic_lei_files(session=None)`, `download_mic_lei_file(config_path, file, session=None)` | The MIC-to-LEI files GLEIF holds, and the download of one. |
-| `import_mic_lei_file(config_path, path)`, `write_mic_lei_history(spark, config_path)` | Import one landing file into the Bronze layer; rebuild and write the history. |
-| `path_landing`, `path_bronze`, `ref_silver` (by level); `path_landing_mic_lei`, `path_bronze_mic_lei`, `ref_silver_mic_lei` | Where the files and tables live. |
+| `list_mapping_files(mapping, session=None)`, `download_mapping_file(config_path, mapping, file, session=None)` | The files of a mapping GLEIF holds, and the download of one; `list_mic_lei_files` and `download_mic_lei_file` for the MICs. |
+| `import_mapping_file(config_path, mapping, path)`, `write_mapping_history(spark, config_path, mapping)` | Import one landing file into the Bronze layer; rebuild and write the history; `import_mic_lei_file` and `write_mic_lei_history` for the MICs. |
+| `mapping_versions(mapping, snapshots)` | The rules a history of a mapping is built by, on pandas frames. |
+| `MAPPINGS`, `Mapping` | The mappings kept, by name, and what describes one. |
+| `path_landing`, `path_bronze`, `ref_silver` (by level); `path_landing_mapping`, `path_bronze_mapping`, `ref_silver_mapping` (by table); `path_landing_mic_lei`, `path_bronze_mic_lei`, `ref_silver_mic_lei` | Where the files and tables live. |
 | `gleif.history` | The rules a history is built by, independent of the storage (`records_as_of`, `latest_records`, `plan_changes`, ...). |
 
 ### Data contracts
 
-What the columns of each table hold is stated by its data contract in the Open Data Contract Standard: `data/contract_gleif_silver_entities.yaml`, `data/contract_gleif_silver_relationships.yaml` and `data/contract_gleif_silver_mic_lei.yaml`, which [`data/product_gleif.yaml`](../data/product_gleif.yaml) names as the module's output ports. They are the one place the columns are described, and the column catalogue reads them from there (`fincommons.describe_column`). A contract states the key of its table -- the LEI, the two LEIs and the type of the relationship, or the MIC, and `valid_from` -- and which columns a version always has.
+What the columns of each table hold is stated by its data contract in the Open Data Contract Standard: `data/contract_gleif_silver_entities.yaml`, `data/contract_gleif_silver_relationships.yaml`, `data/contract_gleif_silver_mic_lei.yaml`, `data/contract_gleif_silver_bic_lei.yaml` and `data/contract_gleif_silver_permid_lei.yaml`, which [`data/product_gleif.yaml`](../data/product_gleif.yaml) names as the module's output ports. They are the one place the columns are described, and the column catalogue reads them from there (`fincommons.describe_column`). A contract states the key of its table -- the LEI, the two LEIs and the type of the relationship, the MIC, or the code and the LEI, and `valid_from` -- and which columns a version always has.
 
 The handbook has a chapter on the module, [`docs/handbook/gleif.qmd`](../../../docs/handbook/gleif.qmd).
 
@@ -354,5 +380,5 @@ The handbook has a chapter on the module, [`docs/handbook/gleif.qmd`](../../../d
 - **"the history of ... has to begin with a full copy".** A level's history can only be begun from a full copy, never a delta.
 - **A relationship GLEIF dropped is still open.** The deltas did not report the deletion; the next weekly full copy closes it, the day before that publication. Setting `full_weekday=None` turns the weekly copy off and leaves such records open.
 - **`conformity_flag` differs from GLEIF's current file.** The flag is not part of the hash and its changes are not carried by the deltas, so it stays as read with the version.
-- **The entity master data set has an empty `mic`.** The `mic_lei` history has not been built, or `paths.yaml` has no `gleif` section; run `update_gleif_mic_lei`.
-- **`write_mic_lei_history` raises `FileNotFoundError`.** The Bronze layer holds no MIC-to-LEI file yet; run `update_gleif_mic_lei` or import a file first.
+- **The entity master data set has an empty `mic`, `bic` or `permid`.** The history of the mapping has not been built, or `paths.yaml` has no `gleif` section; run `update_gleif_mappings`.
+- **`write_mapping_history` raises `FileNotFoundError`.** The Bronze layer holds no file of the mapping yet; run `update_gleif_mapping` or import a file first.

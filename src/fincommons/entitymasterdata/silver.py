@@ -31,6 +31,7 @@ every snapshot the Bronze layer holds, by the rules of :func:`entities_as_of`.
 import logging
 import os
 import zipfile
+from functools import reduce
 
 import pyspark.sql.functions as func
 import requests
@@ -49,14 +50,14 @@ logger = logging.getLogger(__name__)
 #: ``compact`` -- in the order they are stored in.
 COLUMNS = ["id", "lei",
            "internal_id_1", "internal_id_2", "internal_id_3", "internal_id_4",
-           "mic", "name", "country", "sector", "subsector", "ultimate_parent_lei", "amc",
+           "mic", "bic", "permid", "name", "country", "sector", "subsector", "ultimate_parent_lei", "amc",
            "if_policy", "if_type", "if_ucits_compl"]
 
 #: The columns of the public entity master data, in the order they are stored
 #: in: those of :data:`COLUMNS` that the public sources state, followed by the
 #: reference date of the GLEIF data the table was built from: the day of the
 #: latest publication the history of :mod:`fincommons.gleif` had applied.
-PUBLIC_COLUMNS = ["lei", "mic", "name", "country", "sector", "subsector",
+PUBLIC_COLUMNS = ["lei", "mic", "bic", "permid", "name", "country", "sector", "subsector",
                   "ultimate_parent_lei", "amc",
                   "if_policy", "if_type", "if_ucits_compl", "ref_date"]
 
@@ -683,9 +684,90 @@ def normalise_gleif_mic_lei(data):
         .agg(func.array_sort(func.collect_set("mic")).alias("mic"))
 
 
+def normalise_gleif_bic_lei(data):
+    """The business identifier codes GLEIF links to each LEI, one row per LEI.
+
+    SWIFT assigns a BIC (ISO 9362) to an institution and one more to each of
+    its branches, so a bank often holds several -- a large one some
+    thousands -- while a BIC is linked to one LEI with few exceptions. Each
+    LEI is therefore given the list of its BICs, sorted and without repeats,
+    as with :func:`normalise_gleif_mic_lei`. A BIC is written in upper case
+    without blanks, and the LEI as GLEIF writes it, see :func:`normalised_lei`.
+
+    Parameters
+    ----------
+    data: pyspark.sql.DataFrame
+        The links of BICs to LEIs, in columns ``bic`` and ``lei``: the
+        versions of the BIC-to-LEI history of :mod:`fincommons.gleif.mapping`
+        that hold on one day.
+
+    Returns
+    -------
+    pyspark.sql.DataFrame
+        A frame with an ``lei`` column and ``bic``, an array of text.
+    """
+    return _codes_of_lei(data, "bic", "GLEIF_BIC") \
+        .groupBy("lei") \
+        .agg(func.array_sort(func.collect_set("bic")).alias("bic"))
+
+
+def normalise_gleif_permid_lei(data):
+    """The PermID GLEIF links to each LEI, one row per LEI.
+
+    LSEG gives an organisation one PermID, and GLEIF links it to the LEI of
+    the entity; in the file of December 2026 two LEIs of more than three
+    million are linked to two PermIDs. An LEI is therefore given one PermID,
+    the smallest by number where it has more, so that it is the same on every
+    run.
+
+    Parameters
+    ----------
+    data: pyspark.sql.DataFrame
+        The links of PermIDs to LEIs, in columns ``permid`` and ``lei``: the
+        versions of the PermID-to-LEI history of
+        :mod:`fincommons.gleif.mapping` that hold on one day.
+
+    Returns
+    -------
+    pyspark.sql.DataFrame
+        A frame with an ``lei`` column and ``permid``, as text.
+    """
+    smallest = func.min(func.struct(func.length("permid").alias("_length"),
+                                    func.col("permid").alias("permid")))
+    return _codes_of_lei(data, "permid", "GLEIF_PERMID") \
+        .groupBy("lei") \
+        .agg(smallest.getField("permid").alias("permid"))
+
+
+def _codes_of_lei(data, code, source):
+    """The links of ``code`` to LEIs, both written without blanks and in upper case."""
+    data = with_normalised_lei(text_columns(data, ["lei", code]), source)
+    value = func.upper(func.regexp_replace(func.col(code), r"[\s\p{Z}]", ""))
+    return data.withColumn(code, func.when(value != "", value)) \
+        .filter(func.col("lei").isNotNull() & func.col(code).isNotNull()) \
+        .select("lei", code)
+
+
 #: The type of the ``mic`` column, for a table built without the MIC-to-LEI
 #: history.
 MIC_TYPE = "array<string>"
+
+#: The type of the ``bic`` column, for a table built without the BIC-to-LEI
+#: history.
+BIC_TYPE = "array<string>"
+
+#: The type of the ``permid`` column.
+PERMID_TYPE = "string"
+
+#: The identifiers GLEIF's mappings give an entity, by the column of the
+#: table: the name of the mapping in :data:`fincommons.gleif.mapping.MAPPINGS`
+#: it is read from, the ``normalise_`` function that reads its links, the
+#: argument of :func:`combine_registers` that takes them, and the column's type.
+GLEIF_IDENTIFIERS = {
+    "mic": ("mic", normalise_gleif_mic_lei, "mic_lei", MIC_TYPE),
+    "bic": ("bic", normalise_gleif_bic_lei, "bic_lei", BIC_TYPE),
+    "permid": ("permid", normalise_gleif_permid_lei, "permid_lei", PERMID_TYPE),
+}
 
 
 def normalise_ecb_investment_fund(data):
@@ -812,7 +894,8 @@ def normalise_fdic(data):
 
 def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
                       mic_lei=None, pra_bank=None, pra_building_society=None,
-                      pra_investment_firm=None, fdic=None):
+                      pra_investment_firm=None, fdic=None, bic_lei=None,
+                      permid_lei=None):
     """Combine the registers into the public entity master data, one row per LEI.
 
     The arguments are the registers as the ``normalise_`` functions of this
@@ -833,9 +916,11 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
         :func:`normalise_esma_ccp`, :func:`normalise_eiopa_insurance_undertaking`,
         :func:`normalise_eiopa_iorp`, :func:`normalise_ecb_mfi` and
         :func:`normalise_ecb_investment_fund`.
-    mic_lei: pyspark.sql.DataFrame, optional
-        :func:`normalise_gleif_mic_lei`. Where it is left out ``mic`` is empty
-        for every entity, so the table has the same shape either way.
+    mic_lei, bic_lei, permid_lei: pyspark.sql.DataFrame, optional
+        :func:`normalise_gleif_mic_lei`, :func:`normalise_gleif_bic_lei` and
+        :func:`normalise_gleif_permid_lei`. Where one is left out its column
+        -- ``mic``, ``bic`` or ``permid`` -- is empty for every entity, so the
+        table has the same shape either way.
     pra_bank, pra_building_society, pra_investment_firm, fdic: pyspark.sql.DataFrame, optional
         :func:`normalise_pra_bank`, :func:`normalise_pra_building_society`,
         :func:`normalise_pra_investment_firm` and :func:`normalise_fdic`. A
@@ -955,23 +1040,25 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
     # Level 2 reports for it.
     result = result.join(relationships, on = "lei", how = "leftouter")
 
-    # And with the markets it operates, which GLEIF's MIC-to-LEI mapping
-    # names. The mapping is joined onto GLEIF Level 1 rather than added to it:
-    # a MIC whose LEI the golden copy does not know names no entity of the
-    # table.
-    if mic_lei is None:
-        result = result.withColumn("mic", func.lit(None))
-    else:
-        result = result.join(mic_lei, on = "lei", how = "leftouter")
+    # And with the markets it operates, the BICs it holds and its PermID,
+    # which GLEIF's mappings name. A mapping is joined onto GLEIF Level 1
+    # rather than added to it: a code whose LEI the golden copy does not know
+    # names no entity of the table.
+    links = {"mic_lei": mic_lei, "bic_lei": bic_lei, "permid_lei": permid_lei}
+    for column, (_, _, argument, _) in GLEIF_IDENTIFIERS.items():
+        if links[argument] is None:
+            result = result.withColumn(column, func.lit(None))
+        else:
+            result = result.join(links[argument], on = "lei", how = "leftouter")
 
     # In the shape of the public table, whichever way GLEIF was read: the
     # order of the columns would otherwise follow the joins, the reference
-    # date is text in the Bronze layer and a date in the Silver, and the list
-    # of MICs has one type whether the mapping was there or not.
-    return result \
-        .withColumn("ref_date", func.col("ref_date").cast("date")) \
-        .withColumn("mic", func.col("mic").cast(MIC_TYPE)) \
-        .select(*PUBLIC_COLUMNS)
+    # date is text in the Bronze layer and a date in the Silver, and each
+    # identifier has one type whether its mapping was there or not.
+    result = result.withColumn("ref_date", func.col("ref_date").cast("date"))
+    for column, (_, _, _, kind) in GLEIF_IDENTIFIERS.items():
+        result = result.withColumn(column, func.col(column).cast(kind))
+    return result.select(*PUBLIC_COLUMNS)
 
 
 # The registers as they stood on a day
@@ -1153,10 +1240,11 @@ def take_gleif(spark, config_path, start_date=None):
     not been built, it is begun with
     :func:`fincommons.gleif.silver.update_gleif`, and its failure is raised,
     since the entity master data cannot be built without GLEIF. Where the
-    MIC-to-LEI history has not been built, it is built with
-    :func:`fincommons.gleif.mic_lei.update_gleif_mic_lei`; its failure is
-    logged and the update goes on, since the MICs only add an identifier to
-    entities the table describes already.
+    history of one of the mappings of :data:`GLEIF_IDENTIFIERS` -- the MICs,
+    the BICs, the PermIDs -- has not been built, it is built with
+    :func:`fincommons.gleif.mapping.update_gleif_mapping`; its failure is
+    logged and the update goes on, since the mappings only add an identifier
+    to entities the table describes already.
 
     Parameters
     ----------
@@ -1168,12 +1256,13 @@ def take_gleif(spark, config_path, start_date=None):
     Returns
     -------
     dict
-        For ``gleif`` and ``mic_lei``, ``"held"`` or ``"begun"``, or
-        ``"failed"`` for a MIC-to-LEI history that could not be built.
+        For ``gleif`` and the table of each mapping -- ``mic_lei``,
+        ``bic_lei``, ``permid_lei`` -- ``"held"`` or ``"begun"``, or
+        ``"failed"`` for the history of a mapping that could not be built.
     """
     import datetime as _datetime
 
-    from ..gleif import mic_lei
+    from ..gleif import mapping as gleif_mapping
     from ..gleif import silver as gleif_silver
 
     taken = {}
@@ -1186,21 +1275,23 @@ def take_gleif(spark, config_path, start_date=None):
         require_gleif_history(spark, config_path)
         taken["gleif"] = "begun"
 
-    if mic_lei.mic_lei_held(spark, config_path):
-        taken["mic_lei"] = "held"
-    else:
+    for column, (name, _, _, _) in GLEIF_IDENTIFIERS.items():
+        mapping = gleif_mapping.as_mapping(name)
+        if gleif_mapping.mapping_held(spark, config_path, name):
+            taken[mapping.table] = "held"
+            continue
         try:
-            mic_lei.update_gleif_mic_lei(spark, config_path)
-            taken["mic_lei"] = "begun"
+            gleif_mapping.update_gleif_mapping(spark, config_path, name)
+            taken[mapping.table] = "begun"
         except (requests.RequestException, ValueError, zipfile.BadZipFile):
             logger.error(
-                "The MIC-to-LEI history of fincommons.gleif could not be "
-                "built, mic is left empty",
+                f"The {mapping.title} history of fincommons.gleif could not be "
+                f"built, {column} is left empty",
                 exc_info=True,
                 extra=context(module="entitymasterdata", layer="landing",
-                              source="GLEIF_MIC"),
+                              source=f"GLEIF_{column.upper()}"),
             )
-            taken["mic_lei"] = "failed"
+            taken[mapping.table] = "failed"
     return taken
 
 
@@ -1291,10 +1382,10 @@ def entities_as_of(spark, config_path, day):
     names on ``day`` is in that state; what a later state changes is the name
     and the relationships, which a count of sectors does not read.
 
-    ``mic`` holds the MICs GLEIF linked to an LEI on ``day`` where the
-    MIC-to-LEI history of :mod:`fincommons.gleif` has been built, and is empty
-    otherwise; it is not among the snapshots reported, since it says nothing
-    about a sector.
+    ``mic``, ``bic`` and ``permid`` hold the codes GLEIF linked to an LEI on
+    ``day`` where the history of the mapping in :mod:`fincommons.gleif` has
+    been built, and are empty otherwise; they are not among the snapshots
+    reported, since they say nothing about a sector.
 
     Returns
     -------
@@ -1318,11 +1409,12 @@ def entities_as_of(spark, config_path, day):
         else:
             frames[name] = register_or_empty(spark, config_path, name, snapshot[1])
             used[name] = snapshot[0]
-    from ..gleif import mic_lei
+    from ..gleif import mapping as gleif_mapping
 
-    if mic_lei.mic_lei_held(spark, config_path):
-        frames["mic_lei"] = normalise_gleif_mic_lei(
-            mic_lei.mic_lei_as_of(spark, config_path, day))
+    for name, normalise, argument, _ in GLEIF_IDENTIFIERS.values():
+        if gleif_mapping.mapping_held(spark, config_path, name):
+            frames[argument] = normalise(
+                gleif_mapping.mapping_as_of(spark, config_path, name, day))
     return combine_registers(**frames), used
 
 
@@ -1433,32 +1525,41 @@ def latest_public_build(spark, config_path, outcome = None):
         relationships=normalise_gleif_level_2(relationships),
         **{name: register_or_empty(spark, config_path, name)
            for name in SNAPSHOT_REGISTERS},
-        mic_lei=gleif_mic_lei(spark, config_path),
+        **{argument: gleif_identifier_links(spark, config_path, column)
+           for column, (_, _, argument, _) in GLEIF_IDENTIFIERS.items()},
     )
     return result
 
 
-def gleif_mic_lei(spark, config_path):
-    """The MICs GLEIF links to each LEI now, from :mod:`fincommons.gleif`, or ``None``.
+def gleif_identifier_links(spark, config_path, column):
+    """The codes of one of GLEIF's mappings that hold for each LEI now, or ``None``.
 
-    The mapping is kept by the pipeline of its own in
-    :mod:`fincommons.gleif.mic_lei`, which this module reads rather than
+    ``column`` is ``"mic"``, ``"bic"`` or ``"permid"``; see
+    :data:`GLEIF_IDENTIFIERS`. The mapping is kept by the pipeline of its own
+    in :mod:`fincommons.gleif.mapping`, which this module reads rather than
     downloads. Unlike a register, its absence does not stop the update: the
-    MICs add an identifier to entities the table describes already, so where
+    codes add an identifier to entities the table describes already, so where
     the configuration file has no ``gleif`` section, or the history has not
-    been built, the table is built with ``mic`` empty, and a warning says so.
+    been built, the table is built with the column empty, and a warning says
+    so.
     """
-    from ..gleif import mic_lei
+    from ..gleif import mapping as gleif_mapping
 
-    if not mic_lei.mic_lei_held(spark, config_path):
+    name, normalise, _, _ = GLEIF_IDENTIFIERS[column]
+    if not gleif_mapping.mapping_held(spark, config_path, name):
         logger.warning(
-            "The MIC-to-LEI history of fincommons.gleif has not been built, "
-            "mic is left empty",
+            f"The {gleif_mapping.as_mapping(name).title} history of "
+            f"fincommons.gleif has not been built, {column} is left empty",
             extra=context(module="entitymasterdata", layer="silver",
-                          source="GLEIF_MIC"),
+                          source=f"GLEIF_{column.upper()}"),
         )
         return None
-    return normalise_gleif_mic_lei(mic_lei.current_mic_lei(spark, config_path))
+    return normalise(gleif_mapping.current_mapping(spark, config_path, name))
+
+
+def gleif_mic_lei(spark, config_path):
+    """The MICs GLEIF links to each LEI now, or ``None``; see :func:`gleif_identifier_links`."""
+    return gleif_identifier_links(spark, config_path, "mic")
 
 
 # The histories in the Silver layer
@@ -1552,6 +1653,22 @@ def applied_day(spark, ref, table):
     return max(days) if days else None
 
 
+def with_columns_of(current, incoming):
+    """``current`` with every column of ``incoming`` it lacks, empty.
+
+    A history written before a column was added to the table -- ``bic`` and
+    ``permid`` in fincommons 0.13 -- is carried forward with the column empty
+    in the versions it holds. An empty column is left out of the hash of a
+    record, so a version whose new column is empty is the same version as
+    before, and only an entity the new column says something about begins a
+    new one.
+    """
+    for field in incoming.schema.fields:
+        if field.name not in current.columns:
+            current = current.withColumn(field.name, func.lit(None).cast(field.dataType))
+    return current
+
+
 def apply_day(spark, ref, table, build, day, begin = False):
     """Apply the build of ``day`` to the history at ``ref``, in one tagged commit.
 
@@ -1602,7 +1719,7 @@ def apply_day(spark, ref, table, build, day, begin = False):
     if last is None:
         result = history.initialise_history(incoming)
     else:
-        current = read_delta(spark, ref)
+        current = with_columns_of(read_delta(spark, ref), incoming)
         if day == last:
             current = history.undo_day(current, keys, day)
         result = history.apply_build(current, incoming, keys, day)
@@ -1916,11 +2033,13 @@ def main_build(spark, config_path, public, outcome = None):
         "entitymasterdata_internal.csv",
     )
 
-    # The MICs are GLEIF's statement of which markets an LEI operates, not a
-    # description of the entity, so they are taken by LEI whichever source
-    # describes it -- the proprietary list included, which has no column for
-    # them.
-    gleif_mic = public.select("lei", "mic").filter(func.col("mic").isNotNull())
+    # The MICs, BICs and PermIDs are GLEIF's statement of which codes belong
+    # to an LEI, not a description of the entity, so they are taken by LEI
+    # whichever source describes it -- the proprietary list included, which
+    # has no column for them.
+    identifiers = list(GLEIF_IDENTIFIERS)
+    gleif_codes = public.select("lei", *identifiers).filter(
+        reduce(lambda a, b: a | b, [func.col(c).isNotNull() for c in identifiers]))
 
     if os.path.exists(path_internal):
         internal = read_internal_list(spark, path_internal)
@@ -1953,7 +2072,7 @@ def main_build(spark, config_path, public, outcome = None):
         [func.col("_source_rank"), func.col("internal_id_1").desc_nulls_last()],
     )
     result = with_lei.unionByName(without_lei).drop("_source_rank")
-    result = result.drop("mic").join(gleif_mic, on = "lei", how = "leftouter")
+    result = result.drop(*identifiers).join(gleif_codes, on = "lei", how = "leftouter")
 
     outcome["internal"] = os.path.exists(path_internal)
     return result.withColumn(ENTITY_KEY, history.entity_key()) \
@@ -2092,7 +2211,10 @@ __all__ = [
     "LEI_UNKNOWN",
     "MFI_SECTORS",
     "MFI_SECTOR_OTHER",
+    "BIC_TYPE",
+    "GLEIF_IDENTIFIERS",
     "MIC_TYPE",
+    "PERMID_TYPE",
     "PUBLIC_COLUMNS",
     "active_relationship",
     "check_internal_list",
@@ -2119,8 +2241,12 @@ __all__ = [
     "take_gleif",
     "normalise_gleif_level_1",
     "normalise_gleif_level_2",
+    "normalise_gleif_bic_lei",
     "normalise_gleif_mic_lei",
+    "normalise_gleif_permid_lei",
+    "gleif_identifier_links",
     "gleif_mic_lei",
+    "with_columns_of",
     "normalised_lei",
     "read_internal_list",
     "text_columns",

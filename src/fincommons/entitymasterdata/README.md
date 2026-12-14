@@ -4,7 +4,7 @@ Module `entitymasterdata` builds one table that says who the counterparties of a
 
 **At a glance**
 
-- **Sources:** GLEIF Level 1 and Level 2 and GLEIF's MIC-to-LEI mapping, read from the histories of [`fincommons.gleif`](../gleif/README.md); the ECB's lists of MFIs and investment funds, EIOPA's registers of insurance undertakings and IORPs, ESMA's lists of CCPs, and optionally a proprietary list of your own.
+- **Sources:** GLEIF Level 1 and Level 2 and GLEIF's MIC-, BIC- and PermID-to-LEI mappings, read from the histories of [`fincommons.gleif`](../gleif/README.md); the ECB's lists of MFIs and investment funds, EIOPA's registers of insurance undertakings and IORPs, ESMA's lists of CCPs, and optionally a proprietary list of your own.
 - **GLEIF is received, not downloaded:** this module keeps no copy of GLEIF. It reads the histories of `fincommons.gleif`, and where one has not been built, `update_entitymasterdata` has that module build it; once it exists, carrying it forward is `fincommons.gleif`'s job.
 - **Update:** `update_entitymasterdata` downloads every register but GLEIF on each run; run it daily or whenever the registers change.
 - **Tables written:** in the Silver layer (the cleaned tables analyses read), `compact` (the entity master data set as it stands, one row per entity), and two histories of one row per version of an entity: `main` (the entity master data set) and `public` (the public sources alone).
@@ -54,10 +54,10 @@ spark = configure_spark_with_delta_pip(builder).getOrCreate()
 em.update_entitymasterdata(spark, config_path)
 
 em.connect_to_entitymasterdata(spark, config_path) \
-    .select("lei", "name", "country", "sector", "ultimate_parent_lei", "mic").show(5)
+    .select("lei", "name", "country", "sector", "ultimate_parent_lei", "mic", "bic", "permid").show(5)
 ```
 
-The first run downloads every ECB list of PSRIs since 2014, the current lists and registers of the ECB, EIOPA and ESMA and of the FDIC, and the PRA's lists of the past year. Where the GLEIF histories have not been built yet, it has [`fincommons.gleif`](../gleif/README.md#quick-start) begin them from yesterday's publication, which means one full golden copy of each level (Level 1 is about half a gigabyte zipped) and the MIC-to-LEI file. Pass `gleif_start_date` to begin the history further back; GLEIF's publications are then read back to that day, which takes longer.
+The first run downloads every ECB list of PSRIs since 2014, the current lists and registers of the ECB, EIOPA and ESMA and of the FDIC, and the PRA's lists of the past year. Where the GLEIF histories have not been built yet, it has [`fincommons.gleif`](../gleif/README.md#quick-start) begin them from yesterday's publication, which means one full golden copy of each level (Level 1 is about half a gigabyte zipped), and every file of the MIC-, BIC- and PermID-to-LEI mappings GLEIF still holds (the PermIDs some 45 MB a file). Pass `gleif_start_date` to begin the history further back; GLEIF's publications are then read back to that day, which takes longer.
 
 **About the session.**
 
@@ -65,13 +65,13 @@ The first run downloads every ECB list of PSRIs since 2014, the current lists an
 - The cores are stated as `local[20]` rather than through `spark.cores.max`, which only a standalone or Mesos master reads: a session built without a master comes up as `local[*]` and runs a task on every core the machine has, dividing the driver heap -- which in local mode is the memory of the whole run, since the executors live in that JVM -- among all of them. The FIRDS [README](../firds/README.md) says what that costs on a machine with many cores.
 - Sizing the cores, the heap and the scratch directory for your machine, and checking that the session got them, is in [Setting up a Spark session](../../../docs/spark-session.md).
 
-**Keeping GLEIF current is `fincommons.gleif`'s job.** Once its histories exist, this module reads them as they stand and does not carry them forward. Run [`gleif.update_gleif` and `gleif.update_gleif_mic_lei`](../gleif/README.md#running-it-on-a-schedule) before this module on each scheduled run, so that it reads GLEIF's newest state:
+**Keeping GLEIF current is `fincommons.gleif`'s job.** Once its histories exist, this module reads them as they stand and does not carry them forward. Run [`gleif.update_gleif` and `gleif.update_gleif_mappings`](../gleif/README.md#running-it-on-a-schedule) before this module on each scheduled run, so that it reads GLEIF's newest state:
 
 ```python
 from fincommons import gleif
 
 gleif.update_gleif(spark, config_path, start_date="2025-01-01")
-gleif.update_gleif_mic_lei(spark, config_path)
+gleif.update_gleif_mappings(spark, config_path)
 em.update_entitymasterdata(spark, config_path)
 ```
 
@@ -97,6 +97,8 @@ One row per entity in force: one per LEI, plus every entity of the proprietary l
 | `lei` | The lei of the entity, where it has one. |
 | `internal_id_1` to `internal_id_4` | The identifiers of the proprietary list, empty where there is none. |
 | `mic` | The market identifier codes (MIC, ISO 10383) of the markets the entity operates, a sorted list, from GLEIF's MIC-to-LEI mapping; empty where there is none. |
+| `bic` | The business identifier codes (BIC, ISO 9362) SWIFT assigned to the entity and its branches, a sorted list, from GLEIF's BIC-to-LEI mapping; empty where there is none. |
+| `permid` | The PermID LSEG gives the entity, from GLEIF's PermID-to-LEI mapping; empty where there is none. |
 | `name` | The legal name of the entity. |
 | `country` | The ISO-2 code of the country of its legal address. |
 | `sector`, `subsector` | What the entity does, see [Sectors](#sectors-and-which-register-wins). |
@@ -146,6 +148,7 @@ An entity on more than one register takes the sector of the one higher in this t
 
 - `lei`, `ultimate_parent_lei` and `amc` join to the LEI of a counterparty in a report, and to `lei`, `start_lei` and `end_lei` of [`fincommons.gleif`](../gleif/README.md#what-you-get).
 - Each code in `mic` joins to `mic` of GLEIF's MIC-to-LEI table and to `trading_venue` of [FIRDS](../firds/README.md).
+- Each code in `bic` joins to a counterparty a payment or a report names by BIC, and `permid` to data from LSEG.
 
 ### The data contracts
 
@@ -251,11 +254,11 @@ em.update_entitymasterdata(spark, config_path, gleif_start_date = "2025-01-01")
 from fincommons import gleif
 
 gleif.update_gleif(spark, config_path, start_date="2025-01-01")
-gleif.update_gleif_mic_lei(spark, config_path)
+gleif.update_gleif_mappings(spark, config_path)
 em.update_entitymasterdata(spark, config_path)
 ```
 
-- **GLEIF is received, not downloaded.** A GLEIF history that is held is read as it stands and not carried forward, so run [`gleif.update_gleif` and `gleif.update_gleif_mic_lei`](../gleif/README.md#running-it-on-a-schedule) first, as above, so that this module reads their newest state. A history that has not been built is begun by `fincommons.gleif` from `gleif_start_date`, yesterday by default; its failure stops the update, since the table cannot be built without GLEIF. A MIC-to-LEI history that cannot be built is logged and leaves `mic` empty.
+- **GLEIF is received, not downloaded.** A GLEIF history that is held is read as it stands and not carried forward, so run [`gleif.update_gleif` and `gleif.update_gleif_mappings`](../gleif/README.md#running-it-on-a-schedule) first, as above, so that this module reads their newest state. A history that has not been built is begun by `fincommons.gleif` from `gleif_start_date`, yesterday by default; its failure stops the update, since the table cannot be built without GLEIF. The history of a mapping that cannot be built is logged and leaves its column -- `mic`, `bic` or `permid` -- empty.
 - **Every other register is downloaded on each run:** the list of CCPs and the registers of the ECB, EIOPA, the PRA and the FDIC.
 - **Their download failures do not stop it.** A register whose download fails is logged as an error and the update carries on with the register the Bronze layer already holds -- so a cluster without internet access, a host that is down or a page that has changed does not stop the update.
 - **`file_format`** is passed on to `compact`, so its storage format is chosen here as well; the histories are Delta tables. The tables are checked before anything is downloaded, so that a format `compact` refuses, or a table written before the histories, does not surface only after the downloads.
@@ -295,11 +298,11 @@ An error page stored under the name of a register would break the Bronze import,
 
 #### 1.1 GLEIF, from fincommons.gleif
 
-**This module keeps no copy of GLEIF: the names, countries and parents of the entities are read from the history of [`fincommons.gleif`](../gleif/README.md), and the MICs from its MIC-to-LEI history.** The configuration file therefore needs a `gleif` section. GLEIF Level 1 links an LEI to the name and the country of the entity it identifies; Level 2 holds the relationships between legal entities, from which the module takes the ultimate parent of an entity and, for a fund, the company that manages it. They are read as they stand for the public table, and as they stood on a day for `entities_as_of` and the sector counts; for a day before the history was begun, the state it was begun with is read.
+**This module keeps no copy of GLEIF: the names, countries and parents of the entities are read from the history of [`fincommons.gleif`](../gleif/README.md), and the MICs, BICs and PermIDs from its histories of GLEIF's mappings.** The configuration file therefore needs a `gleif` section. GLEIF Level 1 links an LEI to the name and the country of the entity it identifies; Level 2 holds the relationships between legal entities, from which the module takes the ultimate parent of an entity and, for a fund, the company that manages it. They are read as they stand for the public table, and as they stood on a day for `entities_as_of` and the sector counts; for a day before the history was begun, the state it was begun with is read.
 
-**Where a history has not been built, `update_entitymasterdata` has `fincommons.gleif` build it** -- `take_gleif` calls `gleif.update_gleif` from `gleif_start_date`, yesterday by default, and `gleif.update_gleif_mic_lei`. Where it has been built, nothing is downloaded: carrying it forward is that module's business. `gleif_history_held` says whether the history is there; a build that is asked for without it raises `FileNotFoundError` naming the functions that build it.
+**Where a history has not been built, `update_entitymasterdata` has `fincommons.gleif` build it** -- `take_gleif` calls `gleif.update_gleif` from `gleif_start_date`, yesterday by default, and `gleif.update_gleif_mapping` for each mapping. Where it has been built, nothing is downloaded: carrying it forward is that module's business. `gleif_history_held` says whether the history is there; a build that is asked for without it raises `FileNotFoundError` naming the functions that build it.
 
-The market identifier codes (MIC) an entity operates are not needed to build the table, so a MIC-to-LEI history that cannot be built does not stop the update: `mic` is left empty and a warning says so.
+The MICs, BICs and PermIDs are not needed to build the table, so the history of a mapping that cannot be built does not stop the update: its column is left empty and a warning says so.
 
 #### 1.2 ECB data
 
@@ -439,7 +442,7 @@ What each source supplies:
 - **GLEIF Level 1** supplies the row itself, with the name and the country, and the sector `IF` of a fund no register describes.
 - **The sectoral registers** supply `sector` and, where they have one, `subsector` (table in [Sectors](#sectors)).
 - **GLEIF Level 2** supplies `ultimate_parent_lei` and `amc`.
-- **GLEIF's MIC-to-LEI mapping** supplies `mic`.
+- **GLEIF's MIC-, BIC- and PermID-to-LEI mappings** supply `mic`, `bic` and `permid`.
 
 #### How an LEI is written
 
@@ -465,6 +468,14 @@ The insurance register stands above the register of institutions for occupationa
 
 **`mic` holds the market identifier codes (ISO 10383) GLEIF links to the lei now, sorted, as a list,** since an operator often runs several markets or segments -- the busiest LEI held seven MICs in November 2026. A MIC whose lei GLEIF Level 1 does not know names no entity of the table. `entities_as_of` takes the MICs that held on its day.
 
+#### BICs and PermIDs
+
+**`bic` holds the business identifier codes (ISO 9362) GLEIF links to the lei now, sorted, as a list,** since SWIFT assigns an institution a BIC for itself and one for each branch: in the file of November 2026, 1,164 of 19,519 LEIs held more than one, the largest 3,580. A BIC is linked to one lei but for 30 of 38,791, which are linked to two or three and stand in the list of each.
+
+**`permid` holds the PermID LSEG gives the entity,** linked one to one to the lei but for two of 3.2 million LEIs in the file of December 2026, which are given the smallest of their two by number, so that the column is the same on every run. A code whose lei GLEIF Level 1 does not know names no entity of the table, and `entities_as_of` takes the codes that held on its day, as for the MICs.
+
+**A history written before fincommons 0.13 lacks the two columns.** It is carried forward with them empty in the versions it holds; an empty column is left out of the hash of a record, so only an entity that has a BIC or a PermID begins a new version, on the first day carried forward.
+
 #### Parents and fund managers
 
 **Only a relationship GLEIF still marks `ACTIVE` is read.** GLEIF Level 2 supplies `ultimate_parent_lei` from the `IS_ULTIMATELY_CONSOLIDATED_BY` relationship and `amc` from `IS_FUND-MANAGED_BY`. The file is a record of what has been reported rather than of what holds today: a relationship that has ended stays in it, marked `INACTIVE`, so an entity whose parent changed stands in two records of the same type and only one of them says who consolidates it now. An entity whose only record is an inactive one is left without a parent, which is what it has.
@@ -482,7 +493,7 @@ em.update_silver_entitymasterdata(spark, config_path)
 
 **Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are all kept, since there is nothing to match them on, and the history knows them by their `internal_id_1`.
 
-**`mic` is the exception to the proprietary description winning:** it is GLEIF's identifier of the markets an lei operates rather than a description of the entity, so it is taken by lei whichever source describes the entity, and the proprietary list has no column for it.
+**`mic`, `bic` and `permid` are the exception to the proprietary description winning:** they are GLEIF's statement of which codes belong to an lei rather than a description of the entity, so they are taken by lei whichever source describes the entity, and the proprietary list has no column for them.
 
 **The catch-all entities.** The table also carries two catch-all entities that no register does (see [the table above](#the-entity-master-data-set-compact)). Both LEIs have the form ISO 17442 gives an lei, check digits included, so they pass wherever an lei is checked. No lei of the GLEIF golden copy of 8 September 2026 begins with `XOTH` or `XUNK`. A proprietary list that describes either of them takes precedence, as it does for any other entity.
 
@@ -611,7 +622,7 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 
 | Function | What it does |
 | --- | --- |
-| `take_gleif(spark, config_path, start_date=None)` | Have `fincommons.gleif` build the GLEIF and MIC-to-LEI histories where they have not been built; nothing is downloaded where they have. |
+| `take_gleif(spark, config_path, start_date=None)` | Have `fincommons.gleif` build the GLEIF history and the histories of the MIC-, BIC- and PermID-to-LEI mappings where they have not been built; nothing is downloaded where they have. |
 | `download_ecb_investment_fund`, `download_ecb_mfi`, `download_ecb_fvc`, `download_ecb_psri` | The ECB's lists (each takes `config_path`). |
 | `download_eiopa_insurance_undertaking`, `download_eiopa_iorp` | EIOPA's registers (each takes `config_path`). |
 | `download_esma_ccp(config_path)` | ESMA's lists of CCPs. |
@@ -628,7 +639,7 @@ All are available as `em.<name>` after `from fincommons import entitymasterdata 
 | `gleif_history_held(spark, config_path)` | Whether the GLEIF history of `fincommons.gleif` has been built. |
 | `require_gleif_history(spark, config_path)` | Raise `FileNotFoundError` where it has not. |
 | `gleif_from_history(spark, config_path, day=None)` | GLEIF's entities and relationships from that history, in this module's names. |
-| `gleif_mic_lei(spark, config_path)` | The MICs GLEIF links to each LEI now, or `None` where the history has not been built. |
+| `gleif_identifier_links(spark, config_path, column)` | The codes of one mapping -- `"mic"`, `"bic"` or `"permid"` -- GLEIF links to each LEI now, or `None` where its history has not been built; `gleif_mic_lei` for the MICs. |
 | `combine_registers(...)` | The rules the public table is built by, applied to one snapshot of each register. |
 | `history_days(config_path)` | Every reference date of a snapshot the Bronze layer holds, which a rebuild is carried through. |
 | `applied_day(spark, ref, table)` | The last day applied to a history, read off the tag of its commit. |
@@ -657,7 +668,7 @@ The module is covered by the tests in `tests/test_entitymasterdata.py` and, for 
 | the public table | the name and country from GLEIF, the sector each register contributes, which register wins where two describe the same entity, the fund characteristics surviving a register that outranks the fund register, a register that carries an LEI twice answering the same way whichever order the file holds the rows in, telling the two Level 2 relationships apart, reading only the relationships that are still active, the fallback sector for an unrecognised MFI category, GLEIF read as its history stands now, and reporting a register the Bronze layer never received |
 | how an LEI is written | a trailing space, lower case and a non-breaking space in a register, a parent written differently in the Level 2 data, and an LEI still malformed being named with its register |
 | the entity master data set | the public data passing through, the catch-all entities and the form of their LEIs, the numbering, the promised columns, what a proprietary list displaces -- written differently included --, entities without an LEI, leading zeros, a list describing an LEI twice, carrying a column the table does not have or no LEI column being refused, and the storage format of `compact` |
-| GLEIF and MICs from `fincommons.gleif` | a history that is held read and not downloaded, one that is missing begun by `fincommons.gleif` from yesterday or from the day given, its failure stopping the update and a failed MIC-to-LEI history not, nothing built without the history; names, countries and parents read from the GLEIF history as they stand and as they stood; every MIC an entity operates, as a sorted list; the MICs of now and of a day; the table built without the MIC-to-LEI history; an entity the proprietary list describes keeping its MICs; a `MIC` column in the proprietary list being refused |
+| GLEIF, MICs, BICs and PermIDs from `fincommons.gleif` | a history that is held read and not downloaded, one that is missing begun by `fincommons.gleif` from yesterday or from the day given, its failure stopping the update and a failed MIC-to-LEI history not, the other mappings built all the same, nothing built without the history; names, countries and parents read from the GLEIF history as they stand and as they stood; every MIC an entity operates, as a sorted list; the MICs of now and of a day; the table built without the MIC-to-LEI history; an entity the proprietary list describes keeping its MICs; a `MIC` column in the proprietary list being refused; every BIC of an entity as a sorted list, a BIC linked to two LEIs given to both, the smallest of two PermIDs, the BICs of a day, the table built without the BIC and PermID histories, and a history written before the two columns carried forward |
 | the histories and `compact` | a key that is new, unchanged, changed, emptied, gone or back; a newer reference date alone beginning no version; what held on a day; the last day undone and applied again; the key of an entity without an LEI; the public history carried from one day to the next, rebuilt from every snapshot, replaced by a rebuild and agreeing with `entities_as_of`; a day before the last one refused; the list corrected on the day, changed on a later one, an entity taken off it; `compact` as the versions in force; an entity without an LEI and an `internal_id_1`, or two sharing one, a list in the upper-case header, refused; a table written before the history refused in either format; the histories being Delta whatever `compact` is; and each day named by its commit |
 
 Some of these are worth naming, because they are pinned to rules that are easy to undo by accident rather than to behaviour that would obviously break:
@@ -693,6 +704,6 @@ pytest tests/test_entitymasterdata.py
 - **A warning says a register has never been imported.** Its download failed and the Bronze layer holds no copy, so the table is built without it and its entities lack their sector. The download's error, logged before, says why: `Connection reset by peer` in the handshake is a network that filters by host, a `403` the site refusing the request. Place the register in the landing zone by hand, or have the host allowed.
 - **A warning names MFI categories.** The ECB used a category the module does not recognise; those entities have sector `MFI`.
 - **The list of CCPs is refused.** ESMA's layout changed so that too few CCPs were read, or a third-country CCP has no Tier; the list held is kept. Store a reviewed list by hand as `YYYYMMDD.csv` in `esma/ccp` if needed.
-- **`mic` is empty, with a warning.** `paths.yaml` has no `gleif` section or the MIC-to-LEI history of [`fincommons.gleif`](../gleif/README.md#the-mic-to-lei-mapping) has not been built; run `gleif.update_gleif_mic_lei`.
+- **`mic`, `bic` or `permid` is empty, with a warning.** `paths.yaml` has no `gleif` section or the history of the mapping in [`fincommons.gleif`](../gleif/README.md#the-mappings) has not been built; run `gleif.update_gleif_mappings`.
 - **`write_sector_counts` raises `ValueError`.** The counts are written as files, which a Silver layer addressed by catalogue name has no folder for.
 - **A hyphenated lake from an earlier version is not found.** Run `migrate_folder_names(config_path)` once.

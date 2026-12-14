@@ -13,12 +13,19 @@ levels, and this module keeps a history of each:
     which company, and the periods of the relationship. GLEIF calls the file
     ``rr``.
 
-Beside the two levels it keeps a history of one of GLEIF's mappings:
+Beside the two levels it keeps a history of three of GLEIF's mappings of
+other identifiers to LEIs; see :mod:`fincommons.gleif.mapping`:
 
 ``mic_lei`` -- *which entity operates which market*
     One record per market identifier code (MIC, ISO 10383) and the LEI of
     the entity operating the market, from the files GLEIF publishes about
     weekly; see :mod:`fincommons.gleif.mic_lei`.
+``bic_lei`` -- *which business identifier codes an entity holds*
+    One record per link of a BIC (ISO 9362) SWIFT assigned to an LEI, from
+    the files GLEIF publishes monthly.
+``permid_lei`` -- *which PermID LSEG gives an entity*
+    One record per link of an LSEG PermID to an LEI, from the files GLEIF
+    publishes weekly.
 
 The configuration file names a ``gleif`` section with the three layers::
 
@@ -49,6 +56,15 @@ TABLES = {"level_1": "entities", "level_2": "relationships"}
 
 #: The folder and the Silver table of the MIC-to-LEI mapping.
 MIC_LEI = "mic_lei"
+
+#: The folder and the Silver table of the BIC-to-LEI mapping.
+BIC_LEI = "bic_lei"
+
+#: The folder and the Silver table of the PermID-to-LEI mapping.
+PERMID_LEI = "permid_lei"
+
+#: The folders and Silver tables of the mappings.
+MAPPING_TABLES = (MIC_LEI, BIC_LEI, PERMID_LEI)
 
 #: The kinds of file a publication offers that the history reads: the full
 #: golden copy, and the delta of the records changed in the 24 hours before it.
@@ -156,7 +172,7 @@ level_1_schema = StructType() \
 
 #: The history of the MIC-to-LEI mapping, as its contract states it: the MIC
 #: and the LEI of the entity operating the market, as text, and the days the
-#: link held; see :mod:`fincommons.gleif.mic_lei`.
+#: link held; see :mod:`fincommons.gleif.mapping`.
 mic_lei_schema = StructType() \
     .add("mic", StringType(), False) \
     .add("lei", StringType(), False) \
@@ -164,6 +180,33 @@ mic_lei_schema = StructType() \
     .add("publication", StringType(), False) \
     .add("valid_to", DateType(), True) \
     .add("latest_record", BooleanType(), False)
+
+#: The history of the BIC-to-LEI mapping, as its contract states it: the BIC
+#: and the LEI SWIFT assigned it to, as text, and the days the link held.
+bic_lei_schema = StructType() \
+    .add("bic", StringType(), False) \
+    .add("lei", StringType(), False) \
+    .add("valid_from", DateType(), False) \
+    .add("publication", StringType(), False) \
+    .add("valid_to", DateType(), True) \
+    .add("latest_record", BooleanType(), False)
+
+#: The history of the PermID-to-LEI mapping, as its contract states it: the
+#: PermID and the LEI of the entity it names, as text, and the days the link
+#: held.
+permid_lei_schema = StructType() \
+    .add("permid", StringType(), False) \
+    .add("lei", StringType(), False) \
+    .add("valid_from", DateType(), False) \
+    .add("publication", StringType(), False) \
+    .add("valid_to", DateType(), True) \
+    .add("latest_record", BooleanType(), False)
+
+
+def mapping_schema(code):
+    """The history of the mapping of ``code`` -- ``"mic"``, ``"bic"`` or ``"permid"`` -- to LEIs."""
+    return {"mic": mic_lei_schema, "bic": bic_lei_schema,
+            "permid": permid_lei_schema}[code]
 
 
 #: How many of the numbered period and quantifier groups of a relationship the
@@ -241,19 +284,42 @@ def ref_silver(config_path, level):
     return resolve(config_path, DATASET, "silver", TABLES[_check_level(level)])
 
 
+def _check_mapping(table):
+    if table not in MAPPING_TABLES:
+        raise ValueError(f"table must be one of {MAPPING_TABLES}, not {table!r}")
+    return table
+
+
+def path_landing_mapping(config_path, table):
+    """The folder of the landing zone the files of a mapping are downloaded to."""
+    return os.path.join(resolve(config_path, DATASET, "landing").path,
+                        _check_mapping(table))
+
+
+def path_bronze_mapping(config_path, table):
+    """The folder of the Bronze layer the files of a mapping are imported to."""
+    return os.path.join(resolve(config_path, DATASET, "bronze").path,
+                        _check_mapping(table))
+
+
+def ref_silver_mapping(config_path, table):
+    """Where the history of a mapping lives in the Silver layer."""
+    return resolve(config_path, DATASET, "silver", _check_mapping(table))
+
+
 def path_landing_mic_lei(config_path):
     """The folder of the landing zone the MIC-to-LEI files are downloaded to."""
-    return os.path.join(resolve(config_path, DATASET, "landing").path, MIC_LEI)
+    return path_landing_mapping(config_path, MIC_LEI)
 
 
 def path_bronze_mic_lei(config_path):
     """The folder of the Bronze layer the MIC-to-LEI files are imported to."""
-    return os.path.join(resolve(config_path, DATASET, "bronze").path, MIC_LEI)
+    return path_bronze_mapping(config_path, MIC_LEI)
 
 
 def ref_silver_mic_lei(config_path):
     """Where the history of the MIC-to-LEI mapping lives in the Silver layer."""
-    return resolve(config_path, DATASET, "silver", MIC_LEI)
+    return ref_silver_mapping(config_path, MIC_LEI)
 
 
 def create_directory_tree(config_path):
@@ -270,8 +336,9 @@ def create_directory_tree(config_path):
     for level in LEVELS:
         make_directory(path_landing(config_path, level))
         make_directory(path_bronze(config_path, level))
-    make_directory(path_landing_mic_lei(config_path))
-    make_directory(path_bronze_mic_lei(config_path))
+    for table in MAPPING_TABLES:
+        make_directory(path_landing_mapping(config_path, table))
+        make_directory(path_bronze_mapping(config_path, table))
     silver = resolve(config_path, DATASET, "silver")
     if silver.path is not None:
         make_directory(silver.path)
@@ -299,18 +366,27 @@ __all__ = [
     "LEVELS",
     "LEVEL_1_COLUMNS",
     "LEVEL_2_SOURCE_COLUMNS",
+    "BIC_LEI",
+    "MAPPING_TABLES",
     "MIC_LEI",
+    "PERMID_LEI",
     "RELATIONSHIP_GROUPS",
     "SOURCE_COLUMNS",
     "TABLES",
     "connect_to_gleif",
     "level_1_schema",
+    "bic_lei_schema",
+    "mapping_schema",
     "mic_lei_schema",
+    "permid_lei_schema",
     "create_directory_tree",
     "path_bronze",
+    "path_bronze_mapping",
     "path_bronze_mic_lei",
     "path_landing",
+    "path_landing_mapping",
     "path_landing_mic_lei",
     "ref_silver",
+    "ref_silver_mapping",
     "ref_silver_mic_lei",
 ]

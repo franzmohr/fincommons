@@ -7,7 +7,7 @@ apiVersion: v1.1.0
 kind: DataProduct
 id: fincommons.gleif
 name: gleif
-version: 1.0.0
+version: 1.1.0
 status: active
 type: sourceAligned
 domain: gleif
@@ -15,7 +15,8 @@ description:
   purpose: >-
     The reference data of every legal entity identifier that GLEIF publishes,
     who an entity is and who owns or manages whom, as it stood on any day
-    since the history was begun, and which entity operates which market.
+    since the history was begun, and which entity operates which market,
+    holds which business identifier codes and has which PermID at LSEG.
 outputPorts:
   - name: silver_entities
     type: table
@@ -31,4 +32,14 @@ outputPorts:
     type: table
     description: Every version of the link between a market identifier code and an LEI.
     contractId: fincommons.gleif.silver.mic_lei
+    version: 1.0.0
+  - name: silver_bic_lei
+    type: table
+    description: Every version of the link between a business identifier code and an LEI.
+    contractId: fincommons.gleif.silver.bic_lei
+    version: 1.0.0
+  - name: silver_permid_lei
+    type: table
+    description: Every version of the link between an LSEG PermID and an LEI.
+    contractId: fincommons.gleif.silver.permid_lei
     version: 1.0.0

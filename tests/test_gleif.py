@@ -1256,3 +1256,94 @@ def test_a_file_not_named_as_gleif_names_it_is_refused(lake):
 
     with pytest.raises(ValueError, match="LEI-MIC-YYYYMMDD"):
         mic_lei.import_mic_lei_file(lake, path)
+
+
+# The BIC-to-LEI and PermID-to-LEI mappings
+# --------------------------------------------------------------------------
+
+
+def mapping_versions(name, snapshots):
+    import pandas
+
+    from fincommons.gleif import mapping
+
+    found = mapping.as_mapping(name)
+    frame = mapping.mapping_versions(name, [
+        (date.fromisoformat(day),
+         pandas.DataFrame({"LEI": [r[0] for r in rows],
+                           found.source_code: [r[1] for r in rows]}))
+        for day, rows in snapshots])
+    return [(getattr(r, found.code), r.lei, str(r.valid_from),
+             None if r.valid_to is None else str(r.valid_to), bool(r.latest_record))
+            for r in frame.itertuples(index=False)]
+
+
+def test_a_bic_linked_to_two_leis_is_a_version_of_each_link():
+    """A BIC is a link between two codes that can each have more than one
+    partner, so the history is keyed by the pair and nothing is dropped."""
+    assert mapping_versions("bic", [
+        ("2026-10-30", [("L1", "BANKATWWXXX"), ("L2", "BANKATWWXXX"), ("L1", "BANKATWW123")]),
+        ("2026-11-27", [("L1", "BANKATWWXXX"), ("L1", "BANKATWW123")]),
+    ]) == [
+        ("BANKATWW123", "L1", "2026-10-30", None, True),
+        ("BANKATWWXXX", "L1", "2026-10-30", None, True),
+        ("BANKATWWXXX", "L2", "2026-10-30", "2026-11-26", True),
+    ]
+
+
+def test_a_permid_that_moves_to_another_lei_ends_one_link_and_begins_another():
+    assert mapping_versions("permid", [
+        ("2026-11-02", [("L1", "4295")]),
+        ("2026-11-09", [("L2", "4295")]),
+        ("2026-11-16", [("L2", "4295"), ("L1", " 4295 ")]),
+    ]) == [
+        ("4295", "L1", "2026-11-02", "2026-11-08", False),
+        ("4295", "L1", "2026-11-16", None, True),
+        ("4295", "L2", "2026-11-09", None, True),
+    ]
+
+
+def test_an_unknown_mapping_is_refused():
+    from fincommons.gleif import mapping
+
+    with pytest.raises(ValueError, match="isin"):
+        mapping.as_mapping("isin")
+
+
+def test_the_bics_are_brought_in_and_kept_as_their_contract_says(spark, lake):
+    from fincommons.gleif import mapping
+
+    page = "https://mapping.gleif.org/api/v2/bic-lei?page%5Bsize%5D=100"
+
+    def entry(day):
+        return {"type": "bic-lei", "id": day, "attributes": {
+            "fileName": f"LEI-BIC-{day}.zip", "uploadedAt": f"{day}T00:00:00Z",
+            "downloadLink": f"https://mapping.gleif.org/api/v2/bic-lei/{day}/download",
+            "processed": True, "valid": True}}
+
+    def archive(rows):
+        import pandas
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as zipped:
+            zipped.writestr("lei-bic.csv", pandas.DataFrame(
+                {"LEI": [r[0] for r in rows], "BIC": [r[1] for r in rows]}).to_csv(index=False))
+        return buffer.getvalue()
+
+    answers = {page: {"data": [entry("20261127"), entry("20261030")]},
+               entry("20261030")["attributes"]["downloadLink"]:
+                   archive([("L1", "BANKATWWXXX"), ("L2", "BANKATWWXXX")]),
+               entry("20261127")["attributes"]["downloadLink"]:
+                   archive([("L1", "BANKATWWXXX")])}
+
+    assert mapping.update_gleif_mapping(spark, lake, "bic", session=MicSession(answers)) \
+        == ["20261030", "20261127"]
+
+    table = mapping.connect_to_mapping(spark, lake, "bic")
+    assert sorted((r.bic, r.lei, r.valid_to and str(r.valid_to)) for r in table.collect()) \
+        == [("BANKATWWXXX", "L1", None), ("BANKATWWXXX", "L2", "2026-11-26")]
+    assert sorted(r.lei for r in mapping.mapping_as_of(spark, lake, "bic", "2026-11-01")
+                  .collect()) == ["L1", "L2"]
+    assert [r.lei for r in mapping.current_mapping(spark, lake, "bic").collect()] == ["L1"]
+    assert assert_meets_contract(table, "fincommons.gleif.silver.bic_lei") == \
+        list(mapping.as_mapping("bic").key) + [history.VALID_FROM]

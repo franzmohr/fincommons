@@ -700,13 +700,15 @@ def stand_in_for_gleif(monkeypatch, held=False, mic_held=False, fails=None,
     """Stand in for the functions of fincommons.gleif that take_gleif calls.
 
     ``held`` and ``mic_held`` say whether the histories are there to begin
-    with; a history that is begun is held from then on. ``fails`` and
-    ``mic_fails`` are raised by the builds instead.
+    with -- ``mic_held`` for every mapping, the MICs, BICs and PermIDs; a
+    history that is begun is held from then on. ``fails`` and ``mic_fails``
+    are raised by the builds instead, ``mic_fails`` by the MIC-to-LEI one.
     """
     from fincommons.entitymasterdata import silver
-    from fincommons.gleif import mic_lei, silver as gleif_silver
+    from fincommons.gleif import mapping, silver as gleif_silver
 
-    state = {"gleif": held, "mic_lei": mic_held, "calls": []}
+    state = {"gleif": held, "mic": mic_held, "bic": mic_held,
+             "permid": mic_held, "calls": []}
 
     def update_gleif(spark, config_path, start_date):
         state["calls"].append(("update_gleif", start_date))
@@ -714,18 +716,18 @@ def stand_in_for_gleif(monkeypatch, held=False, mic_held=False, fails=None,
             raise fails
         state["gleif"] = True
 
-    def update_gleif_mic_lei(spark, config_path):
-        state["calls"].append(("update_gleif_mic_lei",))
-        if mic_fails is not None:
+    def update_gleif_mapping(spark, config_path, name):
+        state["calls"].append(("update_gleif_mapping", name))
+        if mic_fails is not None and name == "mic":
             raise mic_fails
-        state["mic_lei"] = True
+        state[name] = True
 
     monkeypatch.setattr(silver, "gleif_history_held",
                         lambda spark, config_path: state["gleif"])
     monkeypatch.setattr(gleif_silver, "update_gleif", update_gleif)
-    monkeypatch.setattr(mic_lei, "mic_lei_held",
-                        lambda spark, config_path: state["mic_lei"])
-    monkeypatch.setattr(mic_lei, "update_gleif_mic_lei", update_gleif_mic_lei)
+    monkeypatch.setattr(mapping, "mapping_held",
+                        lambda spark, config_path, name: state[name])
+    monkeypatch.setattr(mapping, "update_gleif_mapping", update_gleif_mapping)
     return state
 
 
@@ -736,7 +738,8 @@ def test_a_gleif_history_that_is_held_is_read_as_it_stands(monkeypatch, data_lak
 
     taken = em.take_gleif(None, data_lake)
 
-    assert taken == {"gleif": "held", "mic_lei": "held"}
+    assert taken == {"gleif": "held", "mic_lei": "held", "bic_lei": "held",
+                     "permid_lei": "held"}
     assert state["calls"] == []
 
 
@@ -749,8 +752,12 @@ def test_a_gleif_history_that_is_missing_is_begun_by_fincommons_gleif(
     taken = em.take_gleif(None, data_lake)
 
     yesterday = datetime.date.today() - datetime.timedelta(days=1)
-    assert taken == {"gleif": "begun", "mic_lei": "begun"}
-    assert state["calls"] == [("update_gleif", yesterday), ("update_gleif_mic_lei",)]
+    assert taken == {"gleif": "begun", "mic_lei": "begun", "bic_lei": "begun",
+                     "permid_lei": "begun"}
+    assert state["calls"] == [("update_gleif", yesterday),
+                              ("update_gleif_mapping", "mic"),
+                              ("update_gleif_mapping", "bic"),
+                              ("update_gleif_mapping", "permid")]
 
 
 def test_the_day_a_gleif_history_is_begun_from_can_be_given(monkeypatch, data_lake):
@@ -779,7 +786,9 @@ def test_a_mic_history_that_cannot_be_built_does_not_stop_the_update(
     with caplog.at_level(logging.ERROR, logger="fincommons"):
         taken = em.take_gleif(None, data_lake)
 
-    assert taken == {"gleif": "held", "mic_lei": "failed"}
+    # The other mappings are built all the same.
+    assert taken == {"gleif": "held", "mic_lei": "failed", "bic_lei": "begun",
+                     "permid_lei": "begun"}
     assert any("MIC-to-LEI" in r.getMessage() for r in caplog.records)
 
 
@@ -3100,6 +3109,96 @@ def with_mic_lei(spark, config_path, files):
             f.write(zipped_csv("lei-mic.csv", frame))
         mic_lei.import_mic_lei_file(config_path, path)
     mic_lei.write_mic_lei_history(spark, config_path)
+
+
+def with_gleif_mapping(spark, config_path, name, files):
+    """Build the history of one of fincommons.gleif's mappings from ``files``,
+    a dict of a day to (lei, code) pairs."""
+    from fincommons.gleif import common as gleif_common
+    from fincommons.gleif import mapping
+
+    found = mapping.as_mapping(name)
+    folder = gleif_common.path_landing_mapping(config_path, found.table)
+    os.makedirs(folder, exist_ok=True)
+    for day, pairs in files.items():
+        frame = pandas.DataFrame({"LEI": [p[0] for p in pairs],
+                                  found.source_code: [p[1] for p in pairs]})
+        path = os.path.join(folder, f"{found.file_prefix}-{day}.zip")
+        with open(path, "wb") as f:
+            f.write(zipped_csv("mapping.csv", frame))
+        mapping.import_mapping_file(config_path, name, path)
+    mapping.write_mapping_history(spark, config_path, name)
+
+
+def test_an_entity_is_given_its_bics_and_its_permid(spark, data_lake):
+    """A bank holds a BIC per branch, so ``bic`` is a sorted list; an LEI has
+    one PermID, the smallest by number where GLEIF links two."""
+    with_gleif_mapping(spark, data_lake, "bic", {"20261127": [
+        ("LEI1", "BANKATWWXXX"), ("lei1", "bankatww123"), ("LEI2", "BANKATWWXXX"),
+        ("LEI9", "NOTKNOWNXXX")]})
+    with_gleif_mapping(spark, data_lake, "permid", {"20261214": [
+        ("LEI1", "5000000010"), ("LEI1", "900000001"), ("LEI2", "4295")]})
+    populated(spark, data_lake, leis=["LEI1", "LEI2", "LEI3"])
+
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+    frame = public(spark, data_lake)
+
+    assert list(entity(frame, "LEI1").bic) == ["BANKATWW123", "BANKATWWXXX"]
+    # A BIC linked to two LEIs is given to both.
+    assert list(entity(frame, "LEI2").bic) == ["BANKATWWXXX"]
+    assert entity(frame, "LEI3").bic is None
+    assert entity(frame, "LEI1").permid == "900000001"
+    assert entity(frame, "LEI2").permid == "4295"
+    assert pandas.isna(entity(frame, "LEI3").permid)
+    assert sorted(frame.lei) == ["LEI1", "LEI2", "LEI3"]
+
+
+def test_the_bics_of_a_day_are_those_gleif_linked_then(spark, data_lake):
+    with_gleif_mapping(spark, data_lake, "bic", {
+        "20261030": [("LEI1", "BANKATWWXXX")],
+        "20261127": [("LEI2", "BANKATWWXXX")]})
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
+
+    entities, _ = em.entities_as_of(spark, data_lake, datetime.date(2026, 11, 10))
+
+    assert {r.lei: r.bic for r in entities.collect()} == \
+        {"LEI1": ["BANKATWWXXX"], "LEI2": None}
+
+
+def test_the_table_is_built_without_the_bic_and_permid_histories(
+        spark, data_lake, caplog):
+    populated(spark, data_lake, leis=["LEI1"])
+
+    with caplog.at_level(logging.WARNING, logger="fincommons"):
+        em.update_silver_entitymasterdata_public(spark, data_lake)
+
+    row = entity(public(spark, data_lake), "LEI1")
+    assert row.bic is None and pandas.isna(row.permid)
+    assert any("BIC-to-LEI history" in r.getMessage() for r in caplog.records)
+    assert any("PermID-to-LEI history" in r.getMessage() for r in caplog.records)
+
+
+def test_a_history_written_before_the_bics_is_carried_forward(spark, data_lake):
+    """A history written by fincommons 0.12 lacks ``bic`` and ``permid``. It
+    is carried forward with them empty, and only an entity they say something
+    about begins a new version."""
+    from fincommons.addressing import read_delta, write_delta
+    from fincommons.entitymasterdata import common as em_common
+
+    populated(spark, data_lake, leis=["LEI1", "LEI2"])
+    em.update_silver_entitymasterdata_public(spark, data_lake, datetime.date(2026, 11, 16))
+    ref = em_common.ref_silver_public(data_lake)
+    old = read_delta(spark, ref).drop("bic", "permid")
+    write_delta(old, ref, mode="overwrite", options={"overwriteSchema": "true"})
+
+    with_gleif_mapping(spark, data_lake, "permid", {"20261116": [("LEI1", "4295")]})
+    em.update_silver_entitymasterdata_public(spark, data_lake, datetime.date(2026, 11, 17))
+
+    table = read_delta(spark, ref)
+    assert {"bic", "permid"} <= set(table.columns)
+    versions = sorted((r.lei, str(r.valid_from), r.permid) for r in table.collect())
+    assert versions == [("LEI1", "2026-11-16", None), ("LEI1", "2026-11-17", "4295"),
+                        ("LEI2", "2026-11-16", None)]
 
 
 def test_an_entity_is_given_every_market_it_operates(spark, data_lake):

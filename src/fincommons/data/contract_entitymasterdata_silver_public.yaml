@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.public
 name: public
-version: 2.1.0
+version: 2.2.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -171,6 +171,54 @@ schema:
       vendor: fincommons
     - property: source
       value: MIC
+      vendor: fincommons
+  - name: bic
+    businessName: Business identifier codes
+    logicalType: array
+    physicalType: array<string>
+    items:
+      name: bic
+      logicalType: string
+      physicalType: string
+    semanticType: dimension
+    description: >-
+      The business identifier codes (ISO 9362) SWIFT assigned to the entity and its
+      branches, sorted, from the BIC-to-LEI history of fincommons.gleif as it stands,
+      or on the day for entities_as_of; empty where GLEIF links no BIC to the LEI or
+      the history has not been built. A few BICs are linked to more than one LEI and
+      appear with each. Taken by LEI whichever source describes the entity, the
+      proprietary list included.
+    authoritativeDefinitions:
+    - type: businessDefinition
+      url: https://www.gleif.org/en/lei-data/lei-mapping/download-bic-to-lei-relationship-files
+      description: GLEIF's BIC-to-LEI relationship files, certified mapping of SWIFT.
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: BIC
+      vendor: fincommons
+  - name: permid
+    businessName: PermID
+    logicalType: string
+    physicalType: string
+    semanticType: dimension
+    description: >-
+      The permanent identifier LSEG gives the entity, from the PermID-to-LEI history
+      of fincommons.gleif as it stands, or on the day for entities_as_of; empty where
+      GLEIF links no PermID to the LEI or the history has not been built. Where GLEIF
+      links two PermIDs to the LEI, the smallest by number.
+    authoritativeDefinitions:
+    - type: businessDefinition
+      url: https://www.gleif.org/en/lei-data/lei-mapping/download-permid-to-lei-relationship-files
+      description: GLEIF's PermID-to-LEI relationship files, certified mapping of LSEG.
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: PermID
       vendor: fincommons
   - name: name
     businessName: Name

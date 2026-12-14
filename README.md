@@ -443,8 +443,9 @@ ESMA's instructions describe. See
 ### `fincommons.gleif`
 
 A day-by-day history of GLEIF's reference data: who every LEI belongs to, who
-consolidates or manages whom, and which entity operates which market (the
-MIC-to-LEI mapping). `entitymasterdata` builds on it where it is configured.
+consolidates or manages whom, and which market identifier codes (MIC),
+business identifier codes (BIC) and LSEG PermIDs GLEIF's mappings link to an
+LEI. `entitymasterdata` builds on it where it is configured.
 See [`src/fincommons/gleif/README.md`](src/fincommons/gleif/README.md).
 
 ### `fincommons.entitymasterdata`
@@ -466,6 +467,7 @@ registers of the ECB, EIOPA, ESMA, the PRA and the FDIC say what it does.
 | `lei` | the LEI of the entity, where it has one |
 | `internal_id_1` .. `internal_id_4` | the identifiers of the proprietary list |
 | `mic` | the market identifier codes of the markets it operates, from GLEIF's MIC-to-LEI mapping |
+| `bic`, `permid` | the business identifier codes SWIFT assigned to it and its PermID at LSEG, from GLEIF's mappings |
 | `name`, `country` | legal name and country of the legal address, from GLEIF |
 | `sector`, `subsector` | what the entity does, from the sectoral registers |
 | `ultimate_parent_lei` | the entity that ultimately consolidates it |

@@ -4,6 +4,42 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.13.0
+
+### Added
+
+- `gleif` keeps the histories of two more of GLEIF's mappings of other
+  identifiers to LEIs: the business identifier codes SWIFT assigns
+  (BIC-to-LEI, monthly since August 2018, some 39,000 links a file) in the
+  Delta table `bic_lei`, and LSEG's PermIDs (PermID-to-LEI, weekly since
+  November 2026, some 3.2 million links a file) in `permid_lei`. Both are
+  keyed by the code and the LEI, since a bank holds a BIC per branch and a
+  few BICs are linked to two or three LEIs. Each has a data contract and is
+  an output port of the product. The three mappings are kept by one module,
+  `gleif.mapping`: `update_gleif_mapping(spark, config, "bic")`,
+  `update_gleif_mappings` for all three, `connect_to_mapping`,
+  `mapping_as_of`, `current_mapping` and `mapping_held`. A history is
+  rebuilt one file at a time and handed to Spark through Arrow.
+- `entitymasterdata`: the Silver tables carry `bic`, the BICs GLEIF links to
+  the LEI as a sorted list, and `permid`, the LEI's PermID -- the smallest by
+  number where GLEIF links two, which two LEIs had in December 2026. Both are
+  read from `fincommons.gleif` as `mic` is, taken by LEI whichever source
+  describes the entity, and empty with a warning where the history has not
+  been built. `take_gleif` builds the history of every mapping that is
+  missing and reports each by its table.
+
+### Changed
+
+- A `public` or `main` history written before `bic` and `permid` is carried
+  forward with them empty in the versions it holds (`with_columns_of`). An
+  empty column is left out of the hash of a record, so only an entity that
+  has a BIC or a PermID begins a new version, on the first day carried
+  forward. The contracts of `public` and `main` are now 2.2.0, of `compact`
+  1.2.0.
+- The functions of `gleif.mic_lei` keep their names and call `gleif.mapping`
+  for the mapping `"mic"`; the MIC history is built by the same rules as
+  before.
+
 ## 0.12.0
 
 ### Added
