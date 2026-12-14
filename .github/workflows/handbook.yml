@@ -3,6 +3,10 @@
 # and both are attached to the run as an artifact. A book that does not
 # render fails the check, and so does one that renders with a warning -- an
 # unresolved cross-reference or citation is reported by Quarto only as one.
+#
+# On main the book is also published on GitHub Pages, at
+# https://franzmohr.github.io/fincommons/, with the PDF linked from it. A pull
+# request only builds it, so that what is published is what was merged.
 
 name: Handbook
 
@@ -50,3 +54,29 @@ jobs:
         with:
           name: handbook
           path: docs/handbook/_book
+      - name: Keep the book for GitHub Pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/handbook/_book
+
+  deploy:
+    name: Publish the handbook on GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # Deploying needs these two permissions, and this job alone has them.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # A publication is not cancelled by the next one, so that the site is
+    # never left half deployed.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -8,6 +8,11 @@ book:
   author: "Franz X. Mohr (Ed.)"
   date: today
   date-format: long
+  site-url: https://franzmohr.github.io/fincommons/
+  repo-url: https://github.com/franzmohr/fincommons
+  repo-subdir: docs/handbook
+  repo-actions: [source, issue]
+  downloads: [pdf]
   chapters:
     - index.qmd
     - part: "General aspects"
