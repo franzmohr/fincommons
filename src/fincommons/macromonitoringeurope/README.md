@@ -1,0 +1,140 @@
+# macromonitoringeurope
+
+The monthly and quarterly macroeconomic series of
+[EA-MD-QD](https://arxiv.org/abs/2410.05082) (Barigozzi, Lissona and Tonni)
+for the euro area and any European country. The series cover national
+accounts, the labour market, credit, labour costs, financial markets,
+interest rates, production and turnover, prices, confidence and money.
+
+They are collected from the SDMX services of the publishers, not from the
+EA-MD-QD files. Each series is collected as published, and every row of the
+table says which series of which publisher it is. Each series can therefore be
+watched as it is released, built for a country EA-MD-QD does not cover, and
+traced back to its source.
+
+```python
+from fincommons import macromonitoringeurope as mme
+
+mme.update_macromonitoringeurope(spark, "paths.yaml", areas="AT")    # one country
+mme.update_macromonitoringeurope(spark, "paths.yaml", areas=["EA", "DE", "GR"])
+
+df = mme.connect_to_macromonitoringeurope(spark, "paths.yaml")
+mme.monitor(df, "AT")                                  # latest value of every series
+mme.panel(df, "AT", "Q", transformed=True)             # EA-MD-QD panel, stationary
+mme.indicators("PR")                                   # what each series is and where from
+```
+
+Without `areas`, a run collects the eleven areas of EA-MD-QD: the euro area,
+Austria, Belgium, Germany, Greece, Spain, France, Ireland, Italy, the
+Netherlands and Portugal. An area is a country's ISO 3166-1 alpha-2 code or
+`EA` for the euro area. Any EU or EEA country, Switzerland or the United
+Kingdom can be asked for. Eurostat's `EL` and `UK` are accepted as well.
+
+## Configuration
+
+```yaml
+macromonitoringeurope:
+  bronze: /data/macromonitoringeurope/bronze
+  silver: /data/macromonitoringeurope/silver
+```
+
+The Silver layer can also be a catalogue schema, as for the other modules.
+
+## The table
+
+The table has one row per area, indicator and period. Its columns are the
+concepts of an SDMX-CSV file, in snake case.
+
+| Column | SDMX concept | Meaning |
+|---|---|---|
+| `ref_area` | `REF_AREA` | ISO 3166-1 alpha-2 (`AT`, `GR`), or `EA` for the euro area. The table is partitioned by it |
+| `indicator` | | the series of the catalogue, its EA-MD-QD mnemonic (`GDP`, `HICPOV`, `TASS_SDB`) |
+| `freq` | `FREQ` | `M` or `Q` (`CL_FREQ`) |
+| `time_period` | `TIME_PERIOD` | `2024-03`, `2024-Q1` |
+| `ref_date` | | the last day of the period, for joining by date |
+| `obs_value` | `OBS_VALUE` | the value as published |
+| `obs_status` | `OBS_STATUS` | `A` normal, `B` break, `P` provisional, `E` estimated, … (`CL_OBS_STATUS`); Eurostat's flags are mapped to it |
+| `unit_measure` | `UNIT_MEASURE` | the publisher's unit code (`CLV20_MEUR`, `I21`, `PC_ACT`, `BAL`) |
+| `adjustment` | `ADJUSTMENT` | `N` none, `S` seasonally, `Y` seasonally and calendar adjusted (`CL_ADJUSTMENT`) |
+| `dataflow` | `DATAFLOW` | `ESTAT:NAMQ_10_GDP(1.0)`, `ECB:BSI(1.0)`, `OECD.SDD.STES:DSD_STES@DF_CLI(4.1)`, `BIS:WS_SPP(1.0)` |
+| `series_key` | | the key the publisher's service takes (`Q.CLV20_MEUR.SCA.B1GQ.AT`) |
+
+The table is described by its data contract,
+`fincommons.macromonitoringeurope.silver.macromonitoringeurope`.
+
+**No history is kept.** A run replaces the Bronze files and the Silver
+partition of each area it collects. The table therefore holds every series as
+it was last published: a revised quarter replaces the value it had. A series
+that cannot be downloaded keeps the file collected before. A series that the
+publisher no longer has for an area is removed.
+
+## Sources
+
+| Group | Series | Publisher, dataflow |
+|---|---|---|
+| `NA` national accounts | GDP and its expenditure components, consumption by durability, investment by asset, sector ratios | Eurostat `namq_10_gdp`, `namq_10_fcs`, `namq_10_an6`, `nasq_10_ki` |
+| `LMI` labour market | employment by industry, hours, unemployment rates, productivity, wages | Eurostat `namq_10_pe`, `namq_10_a10_e`, `une_rt_m`, `namq_10_lp_ulc`, `namq_10_gdp` |
+| `CRED` credit | financial assets and liabilities of the economy, corporations, government, households | Eurostat `nasq_10_f_bs` |
+| `LC` labour costs | nominal unit labour costs by industry | computed from Eurostat `namq_10_a10` and `namq_10_a10_e` |
+| `FM` financial markets | real effective exchange rate, the dollar, share prices | Eurostat `ert_eff_ic_m`, `ert_bil_eur_m`; OECD `DF_FINMARK` |
+| `IR` interest rates | 3- and 6-month money market rates, 10-year government bond yield | Eurostat `irt_st_m`, `irt_lt_mcby_m` |
+| `IPT` production | industrial production and turnover by main industrial grouping, car registrations | Eurostat `sts_inpr_m`, `sts_intv_m`; ECB `STS` |
+| `PR` prices | producer prices, HICP and its special aggregates, GDP deflator, real house prices | Eurostat `sts_inpp_m`, `prc_hicp_minr`, `namq_10_gdp`; BIS `WS_SPP` |
+| `CONF` confidence | the Commission's sentiment and confidence indicators, the OECD's business and consumer confidence | Eurostat `ei_bssi_m_r2`; OECD `DF_CLI` |
+| `MA` money | currency in circulation, M1, M2 (euro area) | ECB `BSI` |
+
+`indicators()` holds the exact key of every series. The catalogue is the file
+`src/fincommons/data/macromonitoringeurope_indicators.csv`.
+
+## How the series differ from EA-MD-QD
+
+- **All 120 series but one are covered.** The unit labour costs of mining
+  (`ULCMQ`) have no quarterly source and are left out.
+- **The unit labour costs by industry are computed.** Eurostat publishes no
+  quarterly ULC by industry. They are computed as compensation per employee
+  over real value added per person employed,
+  `(D1 / employees) / (real GVA / employment)`. The inputs are in the table as
+  group `INPUT`. The level is a ratio, not an index; its growth rate is the
+  same.
+- **Base years are the current ones.** Volumes are chain-linked to 2020
+  (EA-MD-QD has 2015), HICP is 2025 = 100, and production and turnover are
+  2021 = 100. The new HICP series by ECOICOP 2 (`prc_hicp_minr`) replaces the
+  old one, which ended in December 2025.
+- **House prices come from the BIS**, not from FRED's copy of the same series.
+- **Nothing is seasonally adjusted by the module.** Credit aggregates and
+  producer prices are unadjusted at the source; EA-MD-QD adjusts them itself.
+  `adjustment` says how each series is.
+- **The euro area is the composition each publisher uses.** Eurostat's
+  current euro area (`EA21`), the ECB's `U2`, the OECD's `EA20`, the BIS's
+  `XM`; `series_key` says which.
+- **Car registrations stop early.** The ECB ended the national series in
+  December 2022. `monitor` flags them as stale.
+- **Some transformation codes are assumed.** The paper's table of codes for
+  series 93 to 120 is not legible; there, the usual codes are assumed, and
+  `tcode_source` says so.
+
+## Panels and monitoring
+
+- **`panel(df, area, "M")`** puts each quarterly value into the last month of
+  its quarter, or the first with `quarter_month="first"`, the layout of the
+  EA-MD-QD files.
+- **`panel(df, area, "Q")`** makes quarters of the monthly series as the
+  catalogue's `aggregation` says: flows summed, levels averaged, stocks at the
+  end of the quarter. Only complete quarters are kept.
+- **`transformed=True`** applies the EA-MD-QD codes: 1 is 100 log x, 2 is
+  100 Δ log x, 3 is 100 Δ² log x, 4 is x and 5 is Δx. A value without a
+  logarithm is left missing.
+- **`monitor(df, area)`** gives, per series:
+  - the latest period and value;
+  - the latest transformed value (a growth rate for code 2);
+  - its status;
+  - how many months ago the period ended;
+  - whether that is more than six months for a monthly series, or nine for a
+    quarterly one.
+
+## Running it
+
+One area takes some 130 requests and about ten seconds. A series that fails is
+counted in the outcome (`failed`, `failed_sources`) and the run carries on.
+`unavailable` counts the series a publisher does not have for the area, which
+is no failure.

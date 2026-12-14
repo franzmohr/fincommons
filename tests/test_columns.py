@@ -64,6 +64,7 @@ def test_a_contract_names_the_stage_that_writes_its_columns():
                                     "financialreport.edinet.quality"},
                   "sts.silver": {"sts.common"},
                   "famafrenchdata.silver": {"famafrenchdata.common"},
+                  "macromonitoringeurope.silver": {"macromonitoringeurope.common"},
                   "financialreport.silver": {"financialreport.combined.common",
                                              "financialreport.combined.silver"}}
     defined = defined_columns().set_index(["module", "column"])["tables"]

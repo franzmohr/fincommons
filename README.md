@@ -39,6 +39,7 @@ approaches for handling basic data pipelines.
 | `gleif` | keep a day-by-day history of who every LEI belongs to and who owns whom, and which entity operates which market | [gleif](src/fincommons/gleif/README.md) |
 | `entitymasterdata` | resolve a counterparty code into who the entity is and what it does: GLEIF, and the registers of the ECB, EIOPA, ESMA, the PRA and the FDIC | [entitymasterdata](src/fincommons/entitymasterdata/README.md) |
 | `famafrenchdata` | work with the Kenneth R. French Data Library: the Fama-French factors, the portfolios they are built from and the breakpoints of the sorts, every file in one table | [famafrenchdata](src/fincommons/famafrenchdata/README.md) |
+| `macromonitoringeurope` | monitor and re-use the macroeconomic series of EA-MD-QD -- national accounts, labour market, credit, prices, production, confidence, money -- for the euro area or any European country, collected from the SDMX services of Eurostat, the ECB, the OECD and the BIS and kept as SDMX observations | [macromonitoringeurope](src/fincommons/macromonitoringeurope/README.md) |
 | `financialreport` | read the XBRL-tagged periodic reports of listed issuers, one sub-module per regime -- `esef` for the European Single Electronic Format, `sec` for the inline XBRL mandate of the Securities and Exchange Commission, `edinet` for Japan -- and `combined`, which puts them side by side. Each stands on its own; the namespace imports none of them | [overview](src/fincommons/financialreport/README.md): [esef](src/fincommons/financialreport/esef/README.md), [sec](src/fincommons/financialreport/sec/README.md), [edinet](src/fincommons/financialreport/edinet/README.md), [combined](src/fincommons/financialreport/combined/README.md) |
 | `nace` | turn a NACE code (`64.19`, `6419`, `L6419`) into its title, official in every EU language or short for a chart, for NACE Rev. 2.1 and Rev. 2; needs neither Spark nor a data lake | [shared infrastructure](src/fincommons/README.md#nace----the-titles-of-the-nace-codes) |
 | `addressing`, `storage`, `log`, `layout`, `schemas`, `columns`, `contracts`, `spreadsheet` | the infrastructure the modules share: locations from `paths.yaml`, how a Silver table rebuilt in full is read and written as parquet or Delta, logging, the file layout of tables, declared schemas, the catalogue of what a column holds, data contracts, and tables written out as OpenDocument spreadsheets | [shared infrastructure](src/fincommons/README.md) |
@@ -604,6 +605,32 @@ copyright Eugene F. Fama and Kenneth R. French, and research that uses it
 cites the library. The details, the vocabulary of tables and a vignette that
 rebuilds HML and SMB from the six portfolios:
 [`src/fincommons/famafrenchdata/README.md`](src/fincommons/famafrenchdata/README.md).
+
+### `fincommons.macromonitoringeurope`
+
+The monthly and quarterly macroeconomic series of EA-MD-QD (Barigozzi,
+Lissona and Tonni) for the euro area or any European country: national
+accounts, the labour market, credit, labour costs, financial markets,
+interest rates, production, prices, confidence and money. All 120 series but
+one are collected from the SDMX services of Eurostat, the ECB, the OECD and
+the BIS, one request per series, and kept as observations in the shape of an
+SDMX-CSV file: `ref_area`, `indicator`, `freq`, `time_period`, `ref_date`,
+`obs_value`, `obs_status`, `unit_measure`, `adjustment`, `dataflow` and
+`series_key`.
+
+```python
+from fincommons import macromonitoringeurope as mme
+
+mme.update_macromonitoringeurope(spark, "paths.yaml", areas="AT")
+df = mme.connect_to_macromonitoringeurope(spark, "paths.yaml")
+mme.monitor(df, "AT")                         # latest value of every series
+mme.panel(df, "AT", "Q", transformed=True)    # an EA-MD-QD panel
+```
+
+No history is kept: a run replaces what the areas it collects held. The
+sources, the computed unit labour costs and how the series differ from
+EA-MD-QD:
+[`src/fincommons/macromonitoringeurope/README.md`](src/fincommons/macromonitoringeurope/README.md).
 
 ### `fincommons.financialreport.esef`
 

@@ -24,6 +24,7 @@ book:
         - sts.qmd
         - marketpricedata.qmd
         - famafrenchdata.qmd
+        - macromonitoringeurope.qmd
         - esef.qmd
         - sec.qmd
         - edinet.qmd

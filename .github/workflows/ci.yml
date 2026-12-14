@@ -119,6 +119,8 @@ jobs:
             tests: tests/test_combined.py
           - name: famafrenchdata
             tests: tests/test_famafrenchdata*.py
+          - name: macromonitoringeurope
+            tests: tests/test_macromonitoringeurope*.py
           # The layer the data sets share: how a Silver table is read and
           # written, the file layout of a partitioned table, and the machinery
           # every data quality run uses, and the data contracts with the

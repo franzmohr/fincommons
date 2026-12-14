@@ -16,6 +16,7 @@ their own, with a README that starts with a quick start:
 | `gleif` | keep a day-by-day history of who every LEI belongs to, who owns whom, and who operates which market | [gleif](gleif/README.md) |
 | `entitymasterdata` | resolve a counterparty code into who the entity is and what it does | [entitymasterdata](entitymasterdata/README.md) |
 | `famafrenchdata` | work with the Kenneth R. French Data Library, every file in one table | [famafrenchdata](famafrenchdata/README.md) |
+| `macromonitoringeurope` | monitor and re-use the macroeconomic series of EA-MD-QD for the euro area or any European country | [macromonitoringeurope](macromonitoringeurope/README.md) |
 | `financialreport` | read XBRL-tagged periodic reports: `esef`, `sec`, `edinet`, and `combined` | [financialreport](financialreport/README.md), [esef](financialreport/esef/README.md), [sec](financialreport/sec/README.md), [edinet](financialreport/edinet/README.md), [combined](financialreport/combined/README.md) |
 
 This page documents the rest: the single-file modules beside those folders,

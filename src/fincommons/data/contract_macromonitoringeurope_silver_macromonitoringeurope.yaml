@@ -1,0 +1,315 @@
+# The data contract of the Silver table of fincommons.macromonitoringeurope, in
+# the Open Data Contract Standard. It is the single source of truth for what the
+# columns of the table mean: fincommons.columns reads its descriptions from
+# here, and the test suite holds it against the declared schema and against
+# the table the module writes. See fincommons.contracts.
+#
+# A shipped contract is a template: it states nothing that belongs to a
+# deployment. Where the table lives is stated by the configuration file.
+apiVersion: v3.2.0
+kind: DataContract
+id: fincommons.macromonitoringeurope.silver.macromonitoringeurope
+name: macromonitoringeurope
+version: 1.0.0
+status: active
+domain: macromonitoringeurope
+dataProduct: fincommons.macromonitoringeurope
+description:
+  purpose: >-
+    The monthly and quarterly macroeconomic series of EA-MD-QD -- national accounts,
+    labour market, credit, labour costs, financial markets, interest rates, production,
+    prices, confidence and money -- for the euro area and any European country,
+    collected from the SDMX services of Eurostat, the ECB, the OECD and the BIS
+    and kept as observations in the shape of an SDMX-CSV file.
+  usage: >-
+    Filter on ref_area first, since the table is partitioned by it, then on indicator.
+    fincommons.macromonitoringeurope.indicators() describes every indicator; panel(df,
+    area, frequency) turns the rows of one area into one column per series, with
+    the EA-MD-QD transformations where asked, and monitor(df, area) gives the latest
+    observation of each. fincommons.macromonitoringeurope.connect_to_macromonitoringeurope(spark,
+    config) opens the table.
+  limitations: >-
+    The table keeps no history: each run replaces the partitions of the areas it
+    collects, so a revised value replaces the one published before, and a series
+    a publisher stops publishing for an area leaves the table with it. The series
+    are as published and are not seasonally adjusted by the module; adjustment
+    says how each is. The values of different indicators are in different units,
+    which unit_measure states.
+authoritativeDefinitions:
+- type: implementation
+  url: >-
+    https://github.com/franzmohr/fincommons/blob/main/src/fincommons/macromonitoringeurope/silver.py
+- type: businessDefinition
+  url: https://arxiv.org/abs/2410.05082
+  description: >-
+    Barigozzi, Lissona and Tonni, Large datasets for the Euro Area and its member
+    countries and the dynamic effects of the common monetary policy: the EA-MD-QD
+    database whose series the table covers.
+- type: businessDefinition
+  url: https://sdmx.org/standards-2/
+  description: >-
+    The SDMX standard, whose concepts the columns are named after and whose code
+    lists CL_FREQ, CL_OBS_STATUS and CL_ADJUSTMENT code them.
+schema:
+- name: macromonitoringeurope
+  physicalType: table
+  businessName: Macroeconomic series for Europe
+  description: >-
+    One row per area, indicator and period: the observation as the publisher published
+    it, with the SDMX dataflow and series key it was taken from.
+  dataGranularityDescription: One observation per area, indicator and period.
+  quality:
+  - name: one_observation_per_key
+    description: No area has two observations of one indicator for one period.
+    type: library
+    metric: duplicateValues
+    arguments:
+      properties:
+      - ref_area
+      - indicator
+      - time_period
+    mustBe: 0
+    dimension: uniqueness
+    severity: error
+  - name: a_period_is_dated_by_its_last_day
+    description: A monthly row is dated by the last day of its month, a quarterly one
+      by the last day of its quarter.
+    type: sql
+    query: >-
+      SELECT COUNT(*) FROM ${table} WHERE ref_date <> LAST_DAY(ref_date) OR (freq =
+      'Q' AND MONTH(ref_date) NOT IN (3, 6, 9, 12))
+    mustBe: 0
+    dimension: consistency
+    severity: error
+  properties:
+  - name: ref_area
+    businessName: Reference area
+    logicalType: string
+    physicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    semanticType: dimension
+    description: >-
+      The area of the observation, the SDMX concept REF_AREA: a country by its ISO
+      3166-1 alpha-2 code (AT, DE, GR), or EA for the euro area, as Eurostat's code
+      list of areas codes it. Which composition of the euro area a series covers is
+      in its series_key. The partition column of the table.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: indicator
+    businessName: Indicator
+    logicalType: string
+    physicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    semanticType: dimension
+    description: >-
+      The series of the catalogue (fincommons.macromonitoringeurope.indicators()),
+      named by its EA-MD-QD mnemonic where it has one (GDP, HICPOV, UNETOT), with
+      an underscore where EA-MD-QD has a dot (TASS_SDB). It is the same series for
+      every area.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: freq
+    businessName: Frequency
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The frequency of the series, the SDMX concept FREQ in the code list CL_FREQ:
+      M (monthly) or Q (quarterly).
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: declared
+      vendor: fincommons
+    quality:
+    - name: frequency_is_known
+      description: The frequency is M or Q.
+      type: library
+      metric: invalidValues
+      arguments:
+        validValues:
+        - M
+        - Q
+      mustBe: 0
+      dimension: conformity
+      severity: error
+  - name: time_period
+    businessName: Time period
+    logicalType: string
+    physicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 3
+    semanticType: dimension
+    description: >-
+      The period of the observation, the SDMX concept TIME_PERIOD as the publisher
+      writes it: 2024-03 for a month, 2024-Q1 for a quarter.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: declared
+      vendor: fincommons
+  - name: ref_date
+    businessName: Reference date
+    logicalType: date
+    physicalType: date
+    required: true
+    semanticType: dimension
+    description: >-
+      The last day of the period, so that the table can be joined to others by date:
+      31 March 2024 for 2024-03 and for 2024-Q1.
+    customProperties:
+    - property: kind
+      value: date
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: obs_value
+    businessName: Observation value
+    logicalType: number
+    physicalType: double
+    required: true
+    semanticType: measure
+    transformLogic: AVG(obs_value)
+    description: >-
+      The value of the observation, the SDMX concept OBS_VALUE, as the publisher published
+      it, in the unit unit_measure states. A period without an observation has no
+      row rather than an empty value. The values of the series the module computes
+      (the unit labour costs by industry) are computed from their inputs.
+    customProperties:
+    - property: kind
+      value: other
+      vendor: fincommons
+    - property: source
+      value: declared
+      vendor: fincommons
+    - property: aggregation
+      value: nonAdditive
+      vendor: fincommons
+      description: >-
+        The column holds levels, indices, rates and balances of many series in their
+        own units side by side: a value is combined only with values of the same
+        indicator and area, and then as the catalogue's aggregation says.
+    - property: aggregateWithin
+      value:
+      - ref_area
+      - indicator
+      vendor: fincommons
+    quality:
+    - name: obs_value_is_a_number
+      description: Every value is a number.
+      type: sql
+      query: SELECT COUNT(*) FROM ${table} WHERE ISNAN(${column})
+      mustBe: 0
+      dimension: completeness
+      severity: error
+  - name: obs_status
+    businessName: Observation status
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The status of the observation, the SDMX concept OBS_STATUS in the code list
+      CL_OBS_STATUS: A normal, B break in the series, P provisional, E estimated, F
+      forecast, U low reliability, D definition differs, N not significant. Eurostat's
+      flags are mapped to it; where an observation carries several, the first of
+      B, P, E, F, U, D, N is kept.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: unit_measure
+    businessName: Unit of measure
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The unit of the observation as the publisher codes it, the SDMX concept UNIT_MEASURE
+      in the publisher's code list: CLV20_MEUR (chain-linked volumes, reference year
+      2020, millions of euro), I21 (index, 2021 = 100), PC_ACT (percent of the active
+      population), MIO_EUR, BAL (balance), IX, and RATIO for a series the module computes.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: declared
+      vendor: fincommons
+  - name: adjustment
+    businessName: Adjustment
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      How the series is adjusted, the SDMX concept ADJUSTMENT in the code list CL_ADJUSTMENT:
+      N neither seasonally nor calendar adjusted, S seasonally adjusted, Y seasonally
+      and calendar adjusted; AA and _Z as the OECD codes its indices.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: declared
+      vendor: fincommons
+  - name: dataflow
+    businessName: Dataflow
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The SDMX dataflow the observation was taken from, as the DATAFLOW column of
+      an SDMX-CSV file writes it: agency, identifier and version (ESTAT:NAMQ_10_GDP(1.0),
+      ECB:BSI(1.0), OECD.SDD.STES:DSD_STES@DF_CLI(4.1), BIS:WS_SPP(1.0)). FINCOMMONS:MME_DERIVED(1.0)
+      for a series the module computes.
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: series_key
+    businessName: Series key
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The key of the series within its dataflow, its dimension values joined by
+      dots as the publisher's SDMX service takes them (Q.CLV20_MEUR.SCA.B1GQ.AT),
+      so that a series can be asked of its publisher again. For a series the module
+      computes, frequency, indicator and area.
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons

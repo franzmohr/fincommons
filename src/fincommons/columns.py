@@ -72,7 +72,8 @@ __all__ = ["ColumnDescription", "describe_column", "column_catalogue",
 #: ``marketpricedata.describe_instrument``.
 CATALOGUED_MODULES = ("firds", "entitymasterdata", "exchangerate",
                       "famafrenchdata", "esef", "sec", "edinet",
-                      "financialreport", "gleif", "sts")
+                      "financialreport", "gleif", "sts",
+                      "macromonitoringeurope")
 
 #: Lower-case names a module aliases that are not columns of any table, and
 #: that the leading underscore cannot be used to mark. ``src`` and ``tgt`` are
@@ -89,7 +90,7 @@ NOT_COLUMNS = frozenset({"src", "tgt", "checksum"})
 #: since upper case no longer does it.
 SNAKE_CASE_MODULES = ("exchangerate", "entitymasterdata", "famafrenchdata",
                       "esef", "sec", "edinet", "financialreport", "firds",
-                      "gleif", "sts")
+                      "gleif", "sts", "macromonitoringeurope")
 
 #: The modules whose tables are described by data contracts alone. In them a
 #: column counts only in snake_case: the upper-case names are those of the
@@ -118,7 +119,8 @@ COLUMN_LISTS = {"entitymasterdata": ("COLUMNS", "PUBLIC_COLUMNS")}
 #: than building their columns with ``withColumn``; see :func:`defined_columns`.
 SCHEMA_DECLARING_MODULES = ("exchangerate", "entitymasterdata",
                             "famafrenchdata", "esef", "sec", "edinet",
-                            "financialreport", "gleif", "sts")
+                            "financialreport", "gleif", "sts",
+                            "macromonitoringeurope")
 
 #: Where a catalogued data set's code lives, for the data sets whose folder
 #: is not simply their name. The regimes that require a financial report

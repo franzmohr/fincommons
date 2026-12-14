@@ -1,0 +1,74 @@
+# Macroeconomic monitoring for Europe {#sec-macromonitoringeurope}
+
+## Introduction
+
+Watching an economy means watching many series at once. They include output and its components, employment and unemployment, credit, labour costs, prices, production, confidence and money. Each is published at its own frequency and on its own day, and many are revised after their first release. Forecasting and the analysis of monetary policy rest on the same series, arranged as a large panel. EA-MD-QD [@Barigozzi.2024] is such a panel for the euro area and its ten largest member countries. It holds 120 monthly and quarterly series per area, chosen to mirror the FRED-MD and FRED-QD databases of the United States, and it is published as spreadsheets that are rebuilt every month.
+
+Module *macromonitoringeurope* collects the same series from the publishers that release them: Eurostat, the European Central Bank, the OECD and the Bank for International Settlements. It does so for the euro area or for any European country a user asks for. A series therefore enters the data lake on the day its publisher releases it, a country EA-MD-QD does not cover can be monitored in the same way, and every value can be traced to the series key it was published under.
+
+## Data pipeline
+
+### The catalogue
+
+Which series exist is stated in one file shipped with the package, the catalogue that `indicators()` returns. Each row is one series and is the same for every area. A row gives:
+
+- the EA-MD-QD mnemonic of the series, its group, class and transformation code;
+- how a monthly series becomes a quarterly one;
+- the unit and seasonal adjustment it is published in;
+- the SDMX maintenance agency, dataflow, version and series key it is requested under, with a placeholder where the area goes.
+
+The publishers do not agree on the code of an area. Eurostat writes Greece as `EL`, the OECD writes every country with its three-letter code, and each publisher gives the euro area a code of its own: `EA21` and `EA` at Eurostat, `U2` and `I9` at the ECB, `EA20` at the OECD and `XM` at the BIS. The catalogue therefore states the euro area code per series, and the module translates a country code per publisher.
+
+Every key of the catalogue was checked against the publishers' services for Austria, Greece, Ireland and the euro area. All 120 series of EA-MD-QD are covered but one: the unit labour costs of mining and quarrying have no quarterly source. Eurostat publishes no quarterly unit labour costs by industry at all. The module computes them from the quarterly national accounts as compensation per employee divided by real value added per person employed, $(D1/\text{employees}) / (B1G_{\text{real}}/\text{employment})$, and keeps the inputs in the table as series of their own.
+
+### Bronze layer
+
+A run requests each series of the catalogue for each area, one request per series, in SDMX-CSV. A request ends in one of three ways:
+
+- **Collected.** The answer is one series with at least one observation, and its text is written into the folder of the area exactly as it was received.
+- **Unavailable.** The publisher has no such series for the area. It answers that it found nothing, refuses an area code its dataflow does not know, or sends the header of an empty series. Any file the area held for the series is removed.
+- **Failed.** The publisher could not be reached or sent something that is not one series. The file collected before is kept, so a failed download does not empty a series.
+
+A record beside the files, `_collection.json`, says for every series of the area what was asked, what came back and when.
+
+### Silver layer
+
+The Silver table has one row per area, indicator and period. Its columns are the concepts of an SDMX-CSV file, named in snake case as the package names columns: `ref_area`, `freq`, `time_period`, `obs_value`, `obs_status`, `unit_measure` and `adjustment`. `dataflow` and `series_key` say which series of which publisher a row comes from, in SDMX notation. `indicator` names the series of the catalogue, and `ref_date`, the last day of the period, lets the table be joined to others by date.
+
+The statuses are coded in SDMX's `CL_OBS_STATUS`. The ECB, the OECD and the BIS already use it. Eurostat's flags are mapped to it, and where an observation carries several flags, a break in the series is kept before provisional, then estimated, then forecast. Seasonal adjustment is coded in `CL_ADJUSTMENT`.
+
+The table is partitioned by area and rebuilt area by area. A run reads every file the Bronze layer holds for an area, computes the unit labour costs from them, and replaces the area's partition. The other areas are left as they are.
+
+No history is kept. A value revised by its publisher replaces the value the table held, so the table holds every series as it was last published. A vintage of the whole table can be kept by storing it as Delta, whose earlier versions remain readable.
+
+## Using the table
+
+The table is long, as an SDMX file is. Two functions put one area of it into the shapes that monitoring and analysis need:
+
+- **`panel`** gives one column per series and one row per period, monthly or quarterly, optionally transformed as EA-MD-QD prescribes.
+  - **Quarterly:** a monthly series is summed, averaged or taken at the end of the quarter, as its catalogue entry says, for the quarters whose three months are all present.
+  - **Monthly:** a quarterly series is placed in one month of its quarter, the last by default or the first as in the EA-MD-QD files.
+- **`monitor`** gives one row per series:
+  - its latest period and value, and that value under its transformation (a growth rate where the code is a log difference);
+  - its status;
+  - how many months have passed since its period ended, and whether that is more than a series of its frequency should take.
+
+```python
+from fincommons import macromonitoringeurope as mme
+
+mme.update_macromonitoringeurope(spark, "paths.yaml", areas=["EA", "AT"])
+df = mme.connect_to_macromonitoringeurope(spark, "paths.yaml")
+overview = mme.monitor(df, "AT")
+quarterly = mme.panel(df, "AT", "Q", transformed=True)
+```
+
+## Differences from EA-MD-QD
+
+The series are as close to those of EA-MD-QD as the publishers allow. They differ where the publishers have moved on since the database was designed, or where the database adjusts what the publishers do not:
+
+- **Base years.** Volumes are chain-linked to 2020 rather than 2015.
+- **Consumer prices.** The harmonised index of consumer prices is the new series under the second version of ECOICOP, with 2025 as base year. The old series ended in December 2025.
+- **House prices.** They are taken from the BIS directly rather than from FRED's copy of them.
+- **Seasonal adjustment.** Credit aggregates and producer prices are left as published, without seasonal adjustment.
+- **Car registrations.** The ECB stopped publishing the national series in December 2022.
+- **Transformation codes.** EA-MD-QD's codes for the last thirty series could not be read from the paper and are the customary ones. The catalogue's `tcode_source` marks them as assumed.

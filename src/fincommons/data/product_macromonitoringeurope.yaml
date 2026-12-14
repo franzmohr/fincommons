@@ -1,0 +1,24 @@
+# The data product of fincommons.macromonitoringeurope, in the Open Data Product
+# Standard. Its output port names the contract of the Silver table by
+# identifier and version; the test suite checks that the contract is shipped
+# in that version. See fincommons.contracts.
+apiVersion: v1.1.0
+kind: DataProduct
+id: fincommons.macromonitoringeurope
+name: macromonitoringeurope
+version: 1.0.0
+status: active
+type: sourceAligned
+domain: macromonitoringeurope
+description:
+  purpose: >-
+    The macroeconomic series of EA-MD-QD for the euro area and any European
+    country, collected from the SDMX services of Eurostat, the ECB, the OECD
+    and the BIS, kept as SDMX observations to monitor an economy and to build
+    panels for forecasting and analysis.
+outputPorts:
+  - name: silver_macromonitoringeurope
+    type: table
+    description: One observation per area, indicator and period.
+    contractId: fincommons.macromonitoringeurope.silver.macromonitoringeurope
+    version: 1.0.0

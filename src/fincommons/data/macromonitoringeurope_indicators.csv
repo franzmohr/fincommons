@@ -1,0 +1,141 @@
+indicator,group,name,freq,class,tcode,tcode_source,aggregation,unit_measure,adjustment,agency,dataflow,version,key,euro_area,areas,formula,ea_md_qd
+GDP,NA,Real gross domestic product,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CLV20_MEUR.SCA.B1GQ.{area},EA21,,,true
+EXPGS,NA,Real exports of goods and services,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CLV20_MEUR.SCA.P6.{area},EA21,,,true
+IMPGS,NA,Real imports of goods and services,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CLV20_MEUR.SCA.P7.{area},EA21,,,true
+GFCE,NA,Real final consumption expenditure of general government,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CLV20_MEUR.SCA.P3_S13.{area},EA21,,,true
+HFCE,NA,Real final consumption expenditure of households,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CLV20_MEUR.SCA.P31_S14.{area},EA21,,,true
+CONSD,NA,Real household consumption: durable goods,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_FCS,1.0,Q.CLV20_MEUR.SCA.P311_S14.{area},EA21,,,true
+CONSSD,NA,Real household consumption: semi-durable goods,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_FCS,1.0,Q.CLV20_MEUR.SCA.P312_S14.{area},EA21,,,true
+CONSSV,NA,Real household consumption: services,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_FCS,1.0,Q.CLV20_MEUR.SCA.P314_S14.{area},EA21,,,true
+CONSND,NA,Real household consumption: non-durable goods,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_FCS,1.0,Q.CLV20_MEUR.SCA.P313_S14.{area},EA21,,,true
+GCF,NA,Real gross capital formation,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CLV20_MEUR.SCA.P5G.{area},EA21,,,true
+GCFC,NA,Real gross fixed capital formation,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CLV20_MEUR.SCA.P51G.{area},EA21,,,true
+GFACON,NA,Real gross fixed capital formation: construction,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_AN6,1.0,Q.CLV20_MEUR.N11KG.SCA.{area},EA21,,,true
+GFAMG,NA,Real gross fixed capital formation: machinery and equipment,Q,R,2,paper,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_AN6,1.0,Q.CLV20_MEUR.N11MG.SCA.{area},EA21,,,true
+AHRDI,NA,"Adjusted gross disposable income of households, real, per capita (% change)",Q,R,4,paper,mean,PC,Y,ESTAT,NASQ_10_KI,1.0,Q.PC.SCA.B7G_R_HAB_GR.S14_S15.{area},EA21,,,true
+AHFCE,NA,"Actual final consumption of households, real, per capita (% change)",Q,R,4,paper,mean,PC,Y,ESTAT,NASQ_10_KI,1.0,Q.PC.SCA.P4_R_HAB_GR.S14_S15.{area},EA21,,,true
+GNFCPS,NA,Gross profit share of non-financial corporations,Q,R,5,paper,mean,PC,Y,ESTAT,NASQ_10_KI,1.0,Q.PC.SCA.B2G_B3G_RAT_S11.S11.{area},EA21,,,true
+GNFCIR,NA,Gross investment rate of non-financial corporations,Q,R,5,paper,mean,PC,Y,ESTAT,NASQ_10_KI,1.0,Q.PC.SCA.IRG_S11.S11.{area},EA21,,,true
+GHIR,NA,Gross investment rate of households,Q,R,5,paper,mean,PC,Y,ESTAT,NASQ_10_KI,1.0,Q.PC.SCA.IRG_S14_S15.S14_S15.{area},EA21,,,true
+GHSR,NA,Gross household saving rate,Q,R,5,paper,mean,PC,Y,ESTAT,NASQ_10_KI,1.0,Q.PC.SCA.SRG_S14_S15.S14_S15.{area},EA21,,,true
+TEMP,LMI,Total employment (domestic concept),Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_PE,1.0,Q.THS_PER.SCA.EMP_DC.{area},EA21,,,true
+EMP,LMI,Employees (domestic concept),Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_PE,1.0,Q.THS_PER.SCA.SAL_DC.{area},EA21,,,true
+SEMP,LMI,Self-employed (domestic concept),Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_PE,1.0,Q.THS_PER.SCA.SELF_DC.{area},EA21,,,true
+THOURS,LMI,Hours worked: total,Q,R,2,paper,sum,THS_HW,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_HW.TOTAL.SCA.EMP_DC.{area},EA21,,,true
+EMPAG,LMI,"Employment: agriculture, forestry and fishing",Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.A.SCA.EMP_DC.{area},EA21,,,true
+EMPIN,LMI,Employment: industry (except construction),Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.B-E.SCA.EMP_DC.{area},EA21,,,true
+EMPMN,LMI,Employment: manufacturing,Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.C.SCA.EMP_DC.{area},EA21,,,true
+EMPCON,LMI,Employment: construction,Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.F.SCA.EMP_DC.{area},EA21,,,true
+EMPRT,LMI,"Employment: wholesale and retail trade, transport, accommodation and food services",Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.G-I.SCA.EMP_DC.{area},EA21,,,true
+EMPIT,LMI,Employment: information and communication,Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.J.SCA.EMP_DC.{area},EA21,,,true
+EMPFC,LMI,Employment: financial and insurance activities,Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.K.SCA.EMP_DC.{area},EA21,,,true
+EMPRE,LMI,Employment: real estate activities,Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.L.SCA.EMP_DC.{area},EA21,,,true
+EMPPR,LMI,"Employment: professional, scientific, technical, administrative and support services",Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.M_N.SCA.EMP_DC.{area},EA21,,,true
+EMPPA,LMI,"Employment: public administration, defence, education, health and social work",Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.O-Q.SCA.EMP_DC.{area},EA21,,,true
+EMPENT,LMI,"Employment: arts, entertainment, recreation and other services",Q,R,2,paper,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.R-U.SCA.EMP_DC.{area},EA21,,,true
+UNETOT,LMI,Unemployment rate: total,M,R,4,paper,mean,PC_ACT,S,ESTAT,UNE_RT_M,1.0,M.SA.TOTAL.PC_ACT.T.{area},EA21,,,true
+UNEO25,LMI,Unemployment rate: 25 to 74 years,M,R,4,paper,mean,PC_ACT,S,ESTAT,UNE_RT_M,1.0,M.SA.Y25-74.PC_ACT.T.{area},EA21,,,true
+UNEU25,LMI,Unemployment rate: under 25 years,M,R,4,paper,mean,PC_ACT,S,ESTAT,UNE_RT_M,1.0,M.SA.Y_LT25.PC_ACT.T.{area},EA21,,,true
+RPRP,LMI,Real labour productivity per person,Q,R,2,paper,mean,I20,Y,ESTAT,NAMQ_10_LP_ULC,1.0,Q.I20.SCA.RLPR_PER.{area},EA21,,,true
+WS,LMI,Wages and salaries,Q,N,2,paper,sum,CP_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CP_MEUR.SCA.D11.{area},EA21,,,true
+ESC,LMI,Employers' social contributions,Q,N,2,paper,sum,CP_MEUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.CP_MEUR.SCA.D12.{area},EA21,,,true
+TASS_SDB,CRED,"Total economy, assets: short-term debt securities",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.ASS.F31.{area},EA21,,,true
+TASS_LDB,CRED,"Total economy, assets: long-term debt securities",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.ASS.F32.{area},EA21,,,true
+TASS_SLN,CRED,"Total economy, assets: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.ASS.F41.{area},EA21,,,true
+TASS_LLN,CRED,"Total economy, assets: long-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.ASS.F42.{area},EA21,,,true
+TLB_SDB,CRED,"Total economy, liabilities: short-term debt securities",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.LIAB.F31.{area},EA21,,,true
+TLB_LDB,CRED,"Total economy, liabilities: long-term debt securities",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.LIAB.F32.{area},EA21,,,true
+TLB_SLN,CRED,"Total economy, liabilities: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.LIAB.F41.{area},EA21,,,true
+TLB_LLN,CRED,"Total economy, liabilities: long-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S1.LIAB.F42.{area},EA21,,,true
+NFCASS,CRED,Non-financial corporations: total financial assets,Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S11.ASS.F.{area},EA21,,,true
+NFCASS_SLN,CRED,"Non-financial corporations, assets: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S11.ASS.F41.{area},EA21,,,true
+NFCASS_LLN,CRED,"Non-financial corporations, assets: long-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S11.ASS.F42.{area},EA21,,,true
+NFCLB,CRED,Non-financial corporations: total financial liabilities,Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S11.LIAB.F.{area},EA21,,,true
+NFCLB_SLN,CRED,"Non-financial corporations, liabilities: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S11.LIAB.F41.{area},EA21,,,true
+NFCLB_LLN,CRED,"Non-financial corporations, liabilities: long-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S11.LIAB.F42.{area},EA21,,,true
+GGASS,CRED,General government: total financial assets,Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S13.ASS.F.{area},EA21,,,true
+GGASS_SLN,CRED,"General government, assets: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S13.ASS.F41.{area},EA21,,,true
+GGASS_LLN,CRED,"General government, assets: long-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S13.ASS.F42.{area},EA21,,,true
+GGLB,CRED,General government: total financial liabilities,Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S13.LIAB.F.{area},EA21,,,true
+GGLB_SLN,CRED,"General government, liabilities: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S13.LIAB.F41.{area},EA21,,,true
+GGLB_LLN,CRED,"General government, liabilities: long-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S13.LIAB.F42.{area},EA21,,,true
+HHASS,CRED,Households and NPISH: total financial assets,Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S14_S15.ASS.F.{area},EA21,,,true
+HHASS_SLN,CRED,"Households and NPISH, assets: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S14_S15.ASS.F41.{area},EA21,,,true
+HHASS_LLN,CRED,"Households and NPISH, assets: long-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S14_S15.ASS.F42.{area},EA21,,,true
+HHLB,CRED,Households and NPISH: total financial liabilities,Q,F,3,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S14_S15.LIAB.F.{area},EA21,,,true
+HHLB_SLN,CRED,"Households and NPISH, liabilities: short-term loans",Q,F,2,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S14_S15.LIAB.F41.{area},EA21,,,true
+HHLB_LLN,CRED,"Households and NPISH, liabilities: long-term loans",Q,F,3,paper,last,MIO_EUR,N,ESTAT,NASQ_10_F_BS,1.0,Q.MIO_EUR.S14_S15.LIAB.F42.{area},EA21,,,true
+D1_BE,INPUT,Compensation of employees: industry (except construction),Q,N,2,assumed,sum,CP_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CP_MEUR.SCA.B-E.D1.{area},EA21,,,false
+GVA_BE,INPUT,Real gross value added: industry (except construction),Q,R,2,assumed,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CLV20_MEUR.SCA.B-E.B1G.{area},EA21,,,false
+SAL_BE,INPUT,Employees: industry (except construction),Q,R,2,assumed,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.B-E.SCA.SAL_DC.{area},EA21,,,false
+ULCIN,LC,Nominal unit labour costs: industry (except construction),Q,N,2,paper,mean,RATIO,Y,FINCOMMONS,MME_DERIVED,1.0,ULCIN,EA,,(D1_BE / SAL_BE) / (GVA_BE / EMPIN),true
+D1_C,INPUT,Compensation of employees: manufacturing,Q,N,2,assumed,sum,CP_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CP_MEUR.SCA.C.D1.{area},EA21,,,false
+GVA_C,INPUT,Real gross value added: manufacturing,Q,R,2,assumed,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CLV20_MEUR.SCA.C.B1G.{area},EA21,,,false
+SAL_C,INPUT,Employees: manufacturing,Q,R,2,assumed,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.C.SCA.SAL_DC.{area},EA21,,,false
+ULCMN,LC,Nominal unit labour costs: manufacturing,Q,N,2,paper,mean,RATIO,Y,FINCOMMONS,MME_DERIVED,1.0,ULCMN,EA,,(D1_C / SAL_C) / (GVA_C / EMPMN),true
+D1_F,INPUT,Compensation of employees: construction,Q,N,2,assumed,sum,CP_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CP_MEUR.SCA.F.D1.{area},EA21,,,false
+GVA_F,INPUT,Real gross value added: construction,Q,R,2,assumed,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CLV20_MEUR.SCA.F.B1G.{area},EA21,,,false
+SAL_F,INPUT,Employees: construction,Q,R,2,assumed,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.F.SCA.SAL_DC.{area},EA21,,,false
+ULCCON,LC,Nominal unit labour costs: construction,Q,N,2,paper,mean,RATIO,Y,FINCOMMONS,MME_DERIVED,1.0,ULCCON,EA,,(D1_F / SAL_F) / (GVA_F / EMPCON),true
+D1_GI,INPUT,"Compensation of employees: trade, transport, accommodation and food services",Q,N,2,assumed,sum,CP_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CP_MEUR.SCA.G-I.D1.{area},EA21,,,false
+GVA_GI,INPUT,"Real gross value added: trade, transport, accommodation and food services",Q,R,2,assumed,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CLV20_MEUR.SCA.G-I.B1G.{area},EA21,,,false
+SAL_GI,INPUT,"Employees: trade, transport, accommodation and food services",Q,R,2,assumed,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.G-I.SCA.SAL_DC.{area},EA21,,,false
+ULCRT,LC,"Nominal unit labour costs: trade, transport, accommodation and food services",Q,N,2,paper,mean,RATIO,Y,FINCOMMONS,MME_DERIVED,1.0,ULCRT,EA,,(D1_GI / SAL_GI) / (GVA_GI / EMPRT),true
+D1_K,INPUT,Compensation of employees: financial and insurance activities,Q,N,2,assumed,sum,CP_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CP_MEUR.SCA.K.D1.{area},EA21,,,false
+GVA_K,INPUT,Real gross value added: financial and insurance activities,Q,R,2,assumed,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CLV20_MEUR.SCA.K.B1G.{area},EA21,,,false
+SAL_K,INPUT,Employees: financial and insurance activities,Q,R,2,assumed,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.K.SCA.SAL_DC.{area},EA21,,,false
+ULCFC,LC,Nominal unit labour costs: financial and insurance activities,Q,N,2,paper,mean,RATIO,Y,FINCOMMONS,MME_DERIVED,1.0,ULCFC,EA,,(D1_K / SAL_K) / (GVA_K / EMPFC),true
+D1_L,INPUT,Compensation of employees: real estate activities,Q,N,2,assumed,sum,CP_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CP_MEUR.SCA.L.D1.{area},EA21,,,false
+GVA_L,INPUT,Real gross value added: real estate activities,Q,R,2,assumed,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CLV20_MEUR.SCA.L.B1G.{area},EA21,,,false
+SAL_L,INPUT,Employees: real estate activities,Q,R,2,assumed,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.L.SCA.SAL_DC.{area},EA21,,,false
+ULCRE,LC,Nominal unit labour costs: real estate activities,Q,N,2,paper,mean,RATIO,Y,FINCOMMONS,MME_DERIVED,1.0,ULCRE,EA,,(D1_L / SAL_L) / (GVA_L / EMPRE),true
+D1_MN,INPUT,"Compensation of employees: professional, scientific, technical, administrative and support services",Q,N,2,assumed,sum,CP_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CP_MEUR.SCA.M_N.D1.{area},EA21,,,false
+GVA_MN,INPUT,"Real gross value added: professional, scientific, technical, administrative and support services",Q,R,2,assumed,sum,CLV20_MEUR,Y,ESTAT,NAMQ_10_A10,1.0,Q.CLV20_MEUR.SCA.M_N.B1G.{area},EA21,,,false
+SAL_MN,INPUT,"Employees: professional, scientific, technical, administrative and support services",Q,R,2,assumed,mean,THS_PER,Y,ESTAT,NAMQ_10_A10_E,1.0,Q.THS_PER.M_N.SCA.SAL_DC.{area},EA21,,,false
+ULCPR,LC,"Nominal unit labour costs: professional, scientific, technical, administrative and support services",Q,N,2,paper,mean,RATIO,Y,FINCOMMONS,MME_DERIVED,1.0,ULCPR,EA,,(D1_MN / SAL_MN) / (GVA_MN / EMPPR),true
+REER42,FM,"Real effective exchange rate (42 trading partners, CPI deflated)",M,F,2,paper,mean,I15,N,ESTAT,ERT_EFF_IC_M,1.0,M.REER_IC42_CPI.I15.{area},EA21,,,true
+ERUS,FM,Exchange rate: US dollars per euro,M,F,2,paper,mean,NAC,N,ESTAT,ERT_BIL_EUR_M,1.0,M.AVG.NAC.USD,EA21,EA,,true
+SHIX,FM,Share price index,M,F,2,paper,mean,IX,_Z,OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0,{area}.M.SHARE.IX._Z._Z._Z._Z.N,EA20,,,true
+IRT3M,IR,Money market interest rate: 3 months,M,F,1,paper,mean,PC_PA,N,ESTAT,IRT_ST_M,1.0,M.IRT_M3.{area},EA,EA,,true
+IRT6M,IR,Money market interest rate: 6 months,M,F,1,paper,mean,PC_PA,N,ESTAT,IRT_ST_M,1.0,M.IRT_M6.{area},EA,EA,,true
+LTIRT,IR,Long-term government bond yield (EMU convergence criterion),M,F,1,paper,mean,PC_PA,N,ESTAT,IRT_LT_MCBY_M,1.0,M.MCBY.{area},EA,,,true
+IPMN,IPT,Industrial production: manufacturing,M,R,2,paper,mean,I21,Y,ESTAT,STS_INPR_M,1.0,M.PRD.C.SCA.I21.{area},EA21,,,true
+IPCAG,IPT,Industrial production: capital goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INPR_M,1.0,M.PRD.MIG_CAG.SCA.I21.{area},EA21,,,true
+IPCOG,IPT,Industrial production: consumer goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INPR_M,1.0,M.PRD.MIG_COG.SCA.I21.{area},EA21,,,true
+IPDCOG,IPT,Industrial production: durable consumer goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INPR_M,1.0,M.PRD.MIG_DCOG.SCA.I21.{area},EA21,,,true
+IPNDCOG,IPT,Industrial production: non-durable consumer goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INPR_M,1.0,M.PRD.MIG_NDCOG.SCA.I21.{area},EA21,,,true
+IPING,IPT,Industrial production: intermediate goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INPR_M,1.0,M.PRD.MIG_ING.SCA.I21.{area},EA21,,,true
+IPNRG,IPT,Industrial production: energy,M,R,2,paper,mean,I21,Y,ESTAT,STS_INPR_M,1.0,M.PRD.MIG_NRG_X_E.SCA.I21.{area},EA21,,,true
+TRNMN,IPT,Turnover in industry: manufacturing,M,R,2,paper,mean,I21,Y,ESTAT,STS_INTV_M,1.0,M.NETTUR.C.SCA.I21.{area},EA21,,,true
+TRNCAG,IPT,Turnover in industry: capital goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INTV_M,1.0,M.NETTUR.MIG_CAG.SCA.I21.{area},EA21,,,true
+TRNCOG,IPT,Turnover in industry: consumer goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INTV_M,1.0,M.NETTUR.MIG_COG.SCA.I21.{area},EA21,,,true
+TRNDCOG,IPT,Turnover in industry: durable consumer goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INTV_M,1.0,M.NETTUR.MIG_DCOG.SCA.I21.{area},EA21,,,true
+TRNNDCOG,IPT,Turnover in industry: non-durable consumer goods,M,R,2,paper,mean,I21,Y,ESTAT,STS_INTV_M,1.0,M.NETTUR.MIG_NDCOG.SCA.I21.{area},EA21,,,true
+TRNING,IPT,Turnover in industry: intermediate goods,M,R,2,assumed,mean,I21,Y,ESTAT,STS_INTV_M,1.0,M.NETTUR.MIG_ING.SCA.I21.{area},EA21,,,true
+TRNNRG,IPT,Turnover in industry: energy,M,R,2,assumed,mean,I21,Y,ESTAT,STS_INTV_M,1.0,M.NETTUR.MIG_NRG_X_D_E.SCA.I21.{area},EA21,,,true
+CAREG,IPT,New passenger car registrations,M,R,2,assumed,sum,PURE_NUMB,Y,ECB,STS,1.0,M.{area}.Y.CREG.PC0000.3.ABS,I9,,,true
+PPICAG,PR,Producer prices in industry: capital goods,M,N,2,assumed,mean,I21,N,ESTAT,STS_INPP_M,1.0,M.PRC_PRR.MIG_CAG.NSA.I21.{area},EA21,,,true
+PPICOG,PR,Producer prices in industry: consumer goods,M,N,2,assumed,mean,I21,N,ESTAT,STS_INPP_M,1.0,M.PRC_PRR.MIG_COG.NSA.I21.{area},EA21,,,true
+PPIDCOG,PR,Producer prices in industry: durable consumer goods,M,N,2,assumed,mean,I21,N,ESTAT,STS_INPP_M,1.0,M.PRC_PRR.MIG_DCOG.NSA.I21.{area},EA21,,,true
+PPINDCOG,PR,Producer prices in industry: non-durable consumer goods,M,N,2,assumed,mean,I21,N,ESTAT,STS_INPP_M,1.0,M.PRC_PRR.MIG_NDCOG.NSA.I21.{area},EA21,,,true
+PPIING,PR,Producer prices in industry: intermediate goods,M,N,2,assumed,mean,I21,N,ESTAT,STS_INPP_M,1.0,M.PRC_PRR.MIG_ING.NSA.I21.{area},EA21,,,true
+PPINRG,PR,Producer prices in industry: energy,M,N,2,assumed,mean,I21,N,ESTAT,STS_INPP_M,1.0,M.PRC_PRR.MIG_NRG.NSA.I21.{area},EA21,,,true
+HICPOV,PR,Harmonised index of consumer prices: overall index,M,N,2,assumed,mean,I25,N,ESTAT,PRC_HICP_MINR,1.0,M.I25.TOTAL.{area},EA21,,,true
+HICPNEF,PR,"Harmonised index of consumer prices: excluding energy, food, alcohol and tobacco",M,N,2,assumed,mean,I25,N,ESTAT,PRC_HICP_MINR,1.0,M.I25.TOT_X_NRG_FOOD.{area},EA21,,,true
+HICPG,PR,Harmonised index of consumer prices: goods,M,N,2,assumed,mean,I25,N,ESTAT,PRC_HICP_MINR,1.0,M.I25.GD.{area},EA21,,,true
+HICPIN,PR,Harmonised index of consumer prices: industrial goods,M,N,2,assumed,mean,I25,N,ESTAT,PRC_HICP_MINR,1.0,M.I25.IGD.{area},EA21,,,true
+HICPSV,PR,Harmonised index of consumer prices: services,M,N,2,assumed,mean,I25,N,ESTAT,PRC_HICP_MINR,1.0,M.I25.SERV.{area},EA21,,,true
+HICPNG,PR,Harmonised index of consumer prices: energy,M,N,2,assumed,mean,I25,N,ESTAT,PRC_HICP_MINR,1.0,M.I25.NRG.{area},EA21,,,true
+DFGDP,PR,Gross domestic product deflator,Q,N,2,assumed,mean,PD20_EUR,Y,ESTAT,NAMQ_10_GDP,1.0,Q.PD20_EUR.SCA.B1GQ.{area},EA21,,,true
+HPRC,PR,"Residential property prices, real",Q,N,2,assumed,mean,628,N,BIS,WS_SPP,1.0,Q.{area}.R.628,XM,,,true
+ICONFIX,CONF,Industrial confidence indicator,M,R,4,assumed,mean,BAL,S,ESTAT,EI_BSSI_M_R2,1.0,M.BS-ICI-BAL.SA.{area},EA21,,,true
+CCONFIX,CONF,Consumer confidence indicator,M,R,4,assumed,mean,BAL,S,ESTAT,EI_BSSI_M_R2,1.0,M.BS-CSMCI-BAL.SA.{area},EA21,,,true
+ESENTIX,CONF,Economic sentiment indicator,M,R,4,assumed,mean,I,S,ESTAT,EI_BSSI_M_R2,1.0,M.BS-ESI-I.SA.{area},EA21,,,true
+KCONFIX,CONF,Construction confidence indicator,M,R,4,assumed,mean,BAL,S,ESTAT,EI_BSSI_M_R2,1.0,M.BS-CCI-BAL.SA.{area},EA21,,,true
+RTCONFIX,CONF,Retail confidence indicator,M,R,4,assumed,mean,BAL,S,ESTAT,EI_BSSI_M_R2,1.0,M.BS-RCI-BAL.SA.{area},EA21,,,true
+SCONFIX,CONF,Services confidence indicator,M,R,4,assumed,mean,BAL,S,ESTAT,EI_BSSI_M_R2,1.0,M.BS-SCI-BAL.SA.{area},EA21,,,true
+BCI,CONF,Business confidence index (OECD),M,R,4,assumed,mean,IX,AA,OECD.SDD.STES,DSD_STES@DF_CLI,4.1,{area}.M.BCICP.IX._Z.AA.IX._Z.H,EA20,,,true
+CCI,CONF,Consumer confidence index (OECD),M,R,4,assumed,mean,IX,AA,OECD.SDD.STES,DSD_STES@DF_CLI,4.1,{area}.M.CCICP.IX._Z.AA.IX._Z.H,EA20,,,true
+CURR,MA,Money stock: currency in circulation,M,N,2,assumed,last,EUR,Y,ECB,BSI,1.0,M.{area}.Y.V.L10.X.1.U2.2300.Z01.E,U2,EA,,true
+M1,MA,Money stock: M1,M,N,2,assumed,last,EUR,Y,ECB,BSI,1.0,M.{area}.Y.V.M10.X.1.U2.2300.Z01.E,U2,EA,,true
+M2,MA,Money stock: M2,M,N,2,assumed,last,EUR,Y,ECB,BSI,1.0,M.{area}.Y.V.M20.X.1.U2.2300.Z01.E,U2,EA,,true

@@ -4,6 +4,24 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.11.0
+
+### Added
+
+- `fincommons.macromonitoringeurope` collects the monthly and quarterly
+  macroeconomic series of EA-MD-QD (Barigozzi, Lissona and Tonni) for the
+  euro area or any European country from the SDMX services of Eurostat, the
+  ECB, the OECD and the BIS. Bronze keeps each answer as sent, one file per
+  area and series; the Silver table `macromonitoringeurope` holds every
+  observation in the columns of an SDMX-CSV file, partitioned by `ref_area`,
+  with a data contract. `update_macromonitoringeurope(spark, config, areas)`
+  runs it for one country or several; no history is kept. `indicators()` is
+  the catalogue of the series, `panel()` turns an area into a monthly or
+  quarterly panel with the EA-MD-QD transformations, and `monitor()` gives the
+  latest observation of every series and whether it is stale. All series but
+  the unit labour costs of mining are covered; the unit labour costs by
+  industry are computed from the national accounts.
+
 ## 0.10.1
 
 ### Added
