@@ -287,7 +287,8 @@ schema:
       The SDMX dataflow the observation was taken from, as the DATAFLOW column of
       an SDMX-CSV file writes it: agency, identifier and version (ESTAT:NAMQ_10_GDP(1.0),
       ECB:BSI(1.0), OECD.SDD.STES:DSD_STES@DF_CLI(4.1), BIS:WS_SPP(1.0)). FINCOMMONS:MME_DERIVED(1.0)
-      for a series the module computes.
+      for a series the module computes, INTERNAL:MME_INTERNAL(1.0) for a series of the
+      internal data set of the organisation.
     customProperties:
     - property: kind
       value: identifier
@@ -305,7 +306,7 @@ schema:
       The key of the series within its dataflow, its dimension values joined by
       dots as the publisher's SDMX service takes them (Q.CLV20_MEUR.SCA.B1GQ.AT),
       so that a series can be asked of its publisher again. For a series the module
-      computes, frequency, indicator and area.
+      computes or the internal data set holds, frequency, indicator and area.
     customProperties:
     - property: kind
       value: identifier

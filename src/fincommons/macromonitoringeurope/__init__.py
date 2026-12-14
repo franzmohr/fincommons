@@ -32,6 +32,7 @@ Nothing is kept as history: each run replaces what the areas it collects held.
 
 from .common import *
 from .parse import *
+from .internal import *
 from .bronze import *
 from .silver import *
 from .pipeline import *

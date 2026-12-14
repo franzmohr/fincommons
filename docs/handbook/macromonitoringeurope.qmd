@@ -12,7 +12,7 @@ Module *macromonitoringeurope* collects the same series from the publishers that
 
 Which series exist is stated in one file shipped with the package, the catalogue that `indicators()` returns. Each row is one series and is the same for every area. A row gives:
 
-- the EA-MD-QD mnemonic of the series, its group, class and transformation code;
+- the EA-MD-QD mnemonic of the series, its group and class, and its transformation codes in the three sets of EA-MD-QD;
 - how a monthly series becomes a quarterly one;
 - the unit and seasonal adjustment it is published in;
 - the SDMX maintenance agency, dataflow, version and series key it is requested under, with a placeholder where the area goes.
@@ -37,21 +37,32 @@ The Silver table has one row per area, indicator and period. Its columns are the
 
 The statuses are coded in SDMX's `CL_OBS_STATUS`. The ECB, the OECD and the BIS already use it. Eurostat's flags are mapped to it, and where an observation carries several flags, a break in the series is kept before provisional, then estimated, then forecast. Seasonal adjustment is coded in `CL_ADJUSTMENT`.
 
-The table is partitioned by area and rebuilt area by area. A run reads every file the Bronze layer holds for an area, computes the unit labour costs from them, and replaces the area's partition. The other areas are left as they are.
+The table is partitioned by area and rebuilt area by area. A run reads every file the Bronze layer holds for an area, computes the unit labour costs from them, adds the internal data set of the area, and replaces the area's partition. The other areas are left as they are.
 
 No history is kept. A value revised by its publisher replaces the value the table held, so the table holds every series as it was last published. A vintage of the whole table can be kept by storing it as Delta, whose earlier versions remain readable.
+
+### The internal data set
+
+An organisation usually keeps series of its own beside the published ones: a nowcast or forecast, a series of a supervisory statistic, or a national series that no SDMX service publishes. As with the proprietary list of the entity master data set, the module does not download such data, because its source and shape differ from one organisation to the next. It picks them up from a folder of the Bronze layer that nothing else writes into, `{bronze}/internal/`:
+
+- **`macromonitoringeurope_internal.csv`** holds the observations, one row per area, indicator and period, in the columns of the table: `ref_area`, `indicator`, `time_period` (`2026-11` or `2026-Q3`) and `obs_value`, and optionally `obs_status`, `unit_measure` and `adjustment`.
+- **`macromonitoringeurope_internal_indicators.csv`** optionally describes the indicators in the columns of the catalogue: name, group, class, transformation codes, aggregation, unit and adjustment. An indicator it does not describe is taken as it is (code 4) and averaged over a quarter.
+
+Where the internal data set holds an indicator of the catalogue for an area, the internal series replaces the published one of that area in full, rather than filling its gaps: a series an organisation maintains itself states what that organisation holds the series to be. The internal rows of an area enter the table when the area is updated. Their dataflow is `INTERNAL:MME_INTERNAL(1.0)`, so they can always be told apart from published ones. A file the module cannot take, for example one with a period written twice or a value that is not a number, stops the update of the table rather than letting the published series stand where the organisation's own are meant to be.
 
 ## Using the table
 
 The table is long, as an SDMX file is. Two functions put one area of it into the shapes that monitoring and analysis need:
 
 - **`panel`** gives one column per series and one row per period, monthly or quarterly, optionally transformed as EA-MD-QD prescribes.
-  - **Quarterly:** a monthly series is summed, averaged or taken at the end of the quarter, as its catalogue entry says, for the quarters whose three months are all present.
-  - **Monthly:** a quarterly series is placed in one month of its quarter, the last by default or the first as in the EA-MD-QD files.
+  - **Quarterly:** a monthly series is summed or averaged, as its catalogue entry says, for the quarters whose three months are all present.
+  - **Monthly:** a quarterly series is placed in one month of its quarter, the last by default, as in the EA-MD-QD files, or the first.
 - **`monitor`** gives one row per series:
   - its latest period and value, and that value under its transformation (a growth rate where the code is a log difference);
   - its status;
   - how many months have passed since its period ended, and whether that is more than a series of its frequency should take.
+
+The transformation codes and the aggregation over a quarter are those of the EA-MD-QD release files. The release holds three sets of codes. In the baseline, *light*, unemployment and interest rates stay in levels. The *heavy* set differences both, and the *BLT* set differences unemployment only. Every other series has one code in all three. For a few series the release gives a member country a code of its own, chosen by unit-root tests, and `transformation_codes` applies it. As in the release's own routine, a series with a value that is not positive is transformed without the logarithm.
 
 ```python
 from fincommons import macromonitoringeurope as mme
@@ -59,7 +70,8 @@ from fincommons import macromonitoringeurope as mme
 mme.update_macromonitoringeurope(spark, "paths.yaml", areas=["EA", "AT"])
 df = mme.connect_to_macromonitoringeurope(spark, "paths.yaml")
 overview = mme.monitor(df, "AT")
-quarterly = mme.panel(df, "AT", "Q", transformed=True)
+quarterly = mme.panel(df, "AT", "Q", transformed=True, transformation="light")
+own = mme.monitor(df, "AT", config_path="paths.yaml")   # with the internal series
 ```
 
 ## Differences from EA-MD-QD
@@ -71,4 +83,4 @@ The series are as close to those of EA-MD-QD as the publishers allow. They diffe
 - **House prices.** They are taken from the BIS directly rather than from FRED's copy of them.
 - **Seasonal adjustment.** Credit aggregates and producer prices are left as published, without seasonal adjustment.
 - **Car registrations.** The ECB stopped publishing the national series in December 2022.
-- **Transformation codes.** EA-MD-QD's codes for the last thirty series could not be read from the paper and are the customary ones. The catalogue's `tcode_source` marks them as assumed.
+- **One mnemonic.** Gross fixed capital formation is `GFCF`, as in the EA-MD-QD files, where the paper writes `GCFC`.

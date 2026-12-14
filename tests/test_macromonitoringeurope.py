@@ -27,11 +27,11 @@ import fincommons.macromonitoringeurope as mme
 from fincommons import contracts
 from fincommons.macromonitoringeurope import bronze as mme_bronze
 
-#: The series of EA-MD-QD, by mnemonic, with a dot where the paper has one.
+#: The series of EA-MD-QD, by mnemonic, with a dot where the release has one.
 #: ULCMQ, the unit labour costs of mining, has no quarterly source and is
 #: the one series the catalogue leaves out.
 EA_MD_QD = """
-GDP EXPGS IMPGS GFCE HFCE CONSD CONSSD CONSSV CONSND GCF GCFC GFACON GFAMG AHRDI AHFCE
+GDP EXPGS IMPGS GFCE HFCE CONSD CONSSD CONSSV CONSND GCF GFCF GFACON GFAMG AHRDI AHFCE
 GNFCPS GNFCIR GHIR GHSR TEMP EMP SEMP THOURS EMPAG EMPIN EMPMN EMPCON EMPRT EMPIT EMPFC
 EMPRE EMPPR EMPPA EMPENT UNETOT UNEO25 UNEU25 RPRP WS ESC TASS.SDB TASS.LDB TASS.SLN
 TASS.LLN TLB.SDB TLB.LDB TLB.SLN TLB.LLN NFCASS NFCASS.SLN NFCASS.LLN NFCLB NFCLB.SLN
@@ -151,9 +151,11 @@ def test_every_row_states_what_the_module_needs_of_it():
     catalogue = mme.indicators()
 
     assert set(catalogue["freq"]) <= {"M", "Q"}
-    assert set(catalogue["tcode"]) <= set(mme.TRANSFORMATIONS)
-    assert set(catalogue["tcode_source"]) <= {"paper", "assumed"}
-    assert set(catalogue["aggregation"]) <= {"sum", "mean", "last"}
+    for column in mme.TRANSFORMATION_SETS.values():
+        assert set(catalogue[column]) <= set(mme.TRANSFORMATIONS)
+    assert set(catalogue.loc[catalogue["ea_md_qd"], "tcode_source"]) == {"release"}
+    assert set(catalogue.loc[~catalogue["ea_md_qd"], "tcode_source"]) == {"assumed"}
+    assert set(catalogue["aggregation"]) <= {"sum", "mean"}
     assert set(catalogue["agency"]) <= {"ESTAT", "ECB", "OECD.SDD.STES", "BIS", mme.COMPUTED}
     assert (catalogue["name"].str.len() > 5).all()
     assert (catalogue["unit_measure"] != "").all() and (catalogue["euro_area"] != "").all()
@@ -164,6 +166,28 @@ def test_a_series_for_every_area_has_a_place_for_the_area_in_its_key():
     published = catalogue[(catalogue["agency"] != mme.COMPUTED) & (catalogue["areas"] == "")]
 
     assert published["key"].str.contains("{area}", regex=False).all()
+
+
+def test_the_codes_are_those_of_the_release_for_the_euro_area():
+    codes = mme.indicators().set_index("indicator")
+
+    # Interest rates and unemployment rates stay in levels in the baseline,
+    # the light set; the heavy set differences both, BLT unemployment only.
+    assert codes.loc["LTIRT", ["tcode_light", "tcode_heavy", "tcode_blt"]].tolist() == [4, 5, 4]
+    assert codes.loc["UNETOT", ["tcode_light", "tcode_heavy", "tcode_blt"]].tolist() == [4, 5, 5]
+    assert codes.loc["GDP", "tcode_light"] == 2 and codes.loc["ICONFIX", "tcode_light"] == 4
+    assert codes.loc["CAREG", "aggregation"] == "sum" and codes.loc["HICPOV", "aggregation"] == "mean"
+
+
+def test_a_country_of_ea_md_qd_has_its_own_codes_where_the_release_says_so():
+    assert mme.transformation_codes("NL")["EMP"] == 3
+    assert mme.transformation_codes("AT")["KCONFIX"] == 5
+    # Every other area takes the euro area's.
+    assert mme.transformation_codes("CZ")["KCONFIX"] == 4
+    assert mme.transformation_codes("EA")["EMP"] == 2
+    assert mme.transformation_codes("AT", "heavy")["LTIRT"] == 5
+    with pytest.raises(ValueError, match="light"):
+        mme.transformation_codes("AT", "medium")
 
 
 def test_a_computed_series_is_computed_from_series_of_the_catalogue():
@@ -447,17 +471,26 @@ def table_rows(data_lake, areas=("AT",)):
                          ignore_index=True)
 
 
+NAN = float("nan")
+LOG2, LOG4 = 69.31471805599453, 138.62943611198907
+
+
 @pytest.mark.parametrize("tcode, expected", [
-    (1, [100 * 0.0, 100 * 0.6931471805599453]), (2, [float("nan"), 69.31471805599453]),
-    (4, [1.0, 2.0]), (5, [float("nan"), 1.0])])
+    (1, [0.0, LOG2, LOG4]), (2, [NAN, LOG2, LOG4 - LOG2]),
+    (3, [NAN, NAN, LOG4 - 2 * LOG2]), (4, [1.0, 2.0, 4.0]), (5, [NAN, 1.0, 2.0]),
+    (6, [NAN, NAN, 1.0])])
 def test_the_transformations_are_those_of_ea_md_qd(tcode, expected):
-    out = mme.transform(pandas.Series([1.0, 2.0]), tcode)
+    out = mme.transform(pandas.Series([1.0, 2.0, 4.0]), tcode)
 
     assert out.tolist() == pytest.approx(expected, nan_ok=True)
 
 
-def test_a_value_without_a_logarithm_is_missing_rather_than_an_error():
-    assert mme.transform(pandas.Series([-0.5, 1.0]), 1).isna().tolist() == [True, False]
+def test_a_series_with_a_value_that_is_not_positive_is_transformed_without_logs():
+    # As the routine of the EA-MD-QD release does: code 2 becomes 5.
+    series = pandas.Series([-0.5, 1.0, 2.0])
+
+    assert mme.transform(series, 2).tolist() == pytest.approx([NAN, 1.5, 1.0], nan_ok=True)
+    assert mme.effective_code(series, 1) == 4 and mme.effective_code(series, 4) == 4
     with pytest.raises(ValueError):
         mme.transform(pandas.Series([1.0]), 7)
 
@@ -502,6 +535,8 @@ def test_a_transformed_monthly_panel_differences_a_quarterly_series_over_quarter
 
     assert m.loc[pandas.Period("2020-06"), "GDP"] == pytest.approx(100 * (numpy_log(101) - numpy_log(100)))
     assert m.loc[pandas.Period("2020-06"), "UNETOT"] == 105     # code 4: the level
+    heavy = mme.panel(rows, "AT", "M", transformed=True, transformation="heavy")
+    assert heavy.loc[pandas.Period("2020-06"), "UNETOT"] == 1   # code 5: the change
 
 
 def numpy_log(x):
@@ -519,6 +554,140 @@ def test_the_overview_says_how_fresh_each_series_is(data_lake):
     assert overview.loc["GDP", "change"] == pytest.approx(100 * (numpy_log(111) - numpy_log(110)))
     later = mme.monitor(rows, "AT", today=datetime.date(2024, 1, 1)).set_index("indicator")
     assert later.loc["HICPOV", "stale"]
+
+
+# The internal data set
+# --------------------------------------------------------------------------
+
+
+def write_internal(data_lake, observations, indicators=None):
+    folder = mme.path_bronze_internal(data_lake)
+    os.makedirs(folder, exist_ok=True)
+    with open(mme.path_internal_observations(data_lake), "w", encoding="utf-8") as handle:
+        handle.write(observations)
+    if indicators is not None:
+        with open(mme.path_internal_indicators(data_lake), "w", encoding="utf-8") as handle:
+            handle.write(indicators)
+
+
+INTERNAL_OBSERVATIONS = """ref_area,indicator,time_period,obs_value,obs_status
+AT,GDP,2024-Q1,7,P
+AT,GDP,2024-Q2,8,
+AT,NOWCAST_GDP,2026-Q3,0.3,E
+AT,NOWCAST_GDP,2026-Q4,0.4,E
+DE,BANKCREDIT,2026-10,1,
+EL,BANKCREDIT,2026-10,2,
+"""
+
+
+def test_the_setup_makes_the_folder_of_the_internal_data_set(data_lake):
+    assert os.path.isdir(mme.path_bronze_internal(data_lake))
+    assert mme.read_internal_observations(data_lake).empty
+    assert mme.internal_rows(data_lake, "AT").empty
+    assert len(mme.indicators(config_path=data_lake)) == len(mme.indicators())
+
+
+def test_an_internal_series_replaces_the_published_one_of_its_area_in_full(data_lake):
+    rows = table_rows(data_lake, ("AT", "DE"))
+    write_internal(data_lake, INTERNAL_OBSERVATIONS)
+
+    at = mme.area_rows(data_lake, "AT")[0]
+    de = mme.area_rows(data_lake, "DE")[0]
+
+    gdp = at[at["indicator"] == "GDP"]
+    assert gdp["obs_value"].tolist() == [7.0, 8.0]
+    assert gdp["obs_status"].tolist() == ["P", "A"]
+    assert gdp["dataflow"].unique().tolist() == ["INTERNAL:MME_INTERNAL(1.0)"]
+    assert gdp["series_key"].unique().tolist() == ["Q.GDP.AT"]
+    assert gdp["ref_date"].tolist() == [datetime.date(2024, 3, 31), datetime.date(2024, 6, 30)]
+    # The published series of the other areas stay, and so do the computed
+    # ones, from the published inputs.
+    assert len(de[de["indicator"] == "GDP"]) == len(rows[(rows.ref_area == "DE") & (rows.indicator == "GDP")])
+    assert "ULCMN" in set(at["indicator"])
+    assert de.loc[de["indicator"] == "BANKCREDIT", "freq"].tolist() == ["M"]
+    assert "BANKCREDIT" not in set(at["indicator"])
+    assert not at.duplicated(["ref_area", "indicator", "time_period"]).any()
+
+
+def test_an_area_is_read_under_its_aliases_in_the_internal_data_set(data_lake):
+    write_internal(data_lake, INTERNAL_OBSERVATIONS)
+
+    gr = mme.internal_rows(data_lake, "GR")
+
+    assert gr["ref_area"].tolist() == ["GR"] and gr["obs_value"].tolist() == [2.0]
+
+
+def test_an_internal_indicator_is_described_by_the_defaults_or_its_description(data_lake):
+    write_internal(data_lake, INTERNAL_OBSERVATIONS,
+                   "indicator,name,group,tcode,aggregation,unit_measure\n"
+                   "BANKCREDIT,Credit of the banks,CRED,2,sum,MIO_EUR\n"
+                   "GDP,GDP as the organisation states it,NA,,,\n")
+
+    catalogue = mme.indicators(config_path=data_lake).set_index("indicator")
+
+    assert catalogue.loc["BANKCREDIT", ["group", "freq", "tcode_light", "tcode_blt",
+                                       "aggregation", "agency", "tcode_source"]].tolist() == [
+        "CRED", "M", 2, 2, "sum", "INTERNAL", "internal"]
+    assert catalogue.loc["NOWCAST_GDP", ["name", "group", "freq", "tcode_light", "aggregation",
+                                        "adjustment"]].tolist() == [
+        "NOWCAST_GDP", "INTERNAL", "Q", 4, "mean", "N"]
+    # A description of an indicator of the catalogue replaces the catalogue's.
+    assert catalogue.loc["GDP", "name"] == "GDP as the organisation states it"
+    assert catalogue.loc["GDP", "freq"] == "Q"
+    assert catalogue.index.is_unique
+    # Without a description an indicator of the catalogue keeps the catalogue's.
+    os.remove(mme.path_internal_indicators(data_lake))
+    assert "INTERNAL" not in set(mme.indicators(config_path=data_lake).query("indicator == 'GDP'")["agency"])
+    # The collection asks the publishers for the catalogue alone.
+    assert "NOWCAST_GDP" not in set(mme.indicators()["indicator"])
+
+
+def test_the_panel_and_the_overview_take_in_the_internal_series(data_lake):
+    table_rows(data_lake, ("AT",))
+    write_internal(data_lake, INTERNAL_OBSERVATIONS,
+                   "indicator,tcode\nNOWCAST_GDP,5\n")
+    rows = mme.area_rows(data_lake, "AT")[0]
+
+    quarterly = mme.panel(rows, "AT", "Q", transformed=True, config_path=data_lake)
+    overview = mme.monitor(rows, "AT", today=datetime.date(2026, 12, 14),
+                           config_path=data_lake).set_index("indicator")
+
+    assert quarterly.loc[pandas.Period("2026Q4"), "NOWCAST_GDP"] == pytest.approx(0.1)
+    assert overview.loc["NOWCAST_GDP", ["last_period", "change", "obs_status", "group"]].tolist() \
+        == ["2026-Q4", pytest.approx(0.1), "E", "INTERNAL"]
+    assert "NOWCAST_GDP" not in mme.panel(rows, "AT", "Q")
+
+
+@pytest.mark.parametrize("text, problem", [
+    ("REF_AREA,INDICATOR,TIME_PERIOD,OBS_VALUE\nAT,X,2026-01,1\n", "no column"),
+    ("ref_area,indicator,time_period,obs_value,comment\nAT,X,2026-01,1,a\n", "comment"),
+    ("ref_area,indicator,time_period,obs_value\nAT,gdp_own,2026-01,1\n", "upper-case"),
+    ("ref_area,indicator,time_period,obs_value\nXX,X,2026-01,1\n", "XX"),
+    ("ref_area,indicator,time_period,obs_value\nAT,X,2026M01,1\n", "2026-Q3"),
+    ("ref_area,indicator,time_period,obs_value\nAT,X,2026-01,1\nAT,X,2026-Q1,1\n", "monthly and quarterly"),
+    ("ref_area,indicator,time_period,obs_value\nAT,X,2026-01,n/a\n", "not a number"),
+    ("ref_area,indicator,time_period,obs_value\nAT,X,2026-01,1\nAT,X,2026-01,2\n", "more than once"),
+    ("ref_area,indicator,time_period,obs_value\nEL,X,2026-01,1\nGR,X,2026-01,2\n", "more than once"),
+])
+def test_an_internal_data_set_the_table_cannot_hold_is_refused(data_lake, text, problem):
+    write_internal(data_lake, text)
+
+    with pytest.raises((mme.InternalDataError, ValueError), match=problem):
+        mme.internal_rows(data_lake, "AT")
+
+
+@pytest.mark.parametrize("text, problem", [
+    ("name\nX\n", "no column indicator"),
+    ("indicator,source\nX,me\n", "source"),
+    ("indicator\nX\nX\n", "more than once"),
+    ("indicator,tcode\nX,7\n", "tcode is one of"),
+    ("indicator,aggregation\nX,last\n", "mean or sum"),
+])
+def test_a_description_the_catalogue_cannot_hold_is_refused(data_lake, text, problem):
+    write_internal(data_lake, "ref_area,indicator,time_period,obs_value\nAT,X,2026-01,1\n", text)
+
+    with pytest.raises(mme.InternalDataError, match=problem):
+        mme.indicators(config_path=data_lake)
 
 
 # The Silver layer
@@ -584,3 +753,27 @@ def test_the_pipeline_runs_from_the_publishers_to_the_table(spark, data_lake, mo
     got = mme.connect_to_macromonitoringeurope(spark, data_lake)
     assert [r.ref_area for r in got.select("ref_area").distinct().collect()] == ["GR"]
     assert any("Q.CLV20_MEUR.SCA.B1GQ.EL" in url for url in session.urls)
+
+
+def test_the_table_holds_the_internal_series_of_the_areas_it_rebuilds(spark, data_lake):
+    table_rows(data_lake, ("AT",))
+    write_internal(data_lake, INTERNAL_OBSERVATIONS)
+
+    mme.update_silver_macromonitoringeurope(spark, data_lake, ["AT"])
+
+    got = mme.connect_to_macromonitoringeurope(spark, data_lake).toPandas()
+    assert set(got["ref_area"]) == {"AT"}
+    assert got.loc[got.indicator == "GDP", "obs_value"].tolist() == [7.0, 8.0]
+    assert got.loc[got.indicator == "NOWCAST_GDP", "dataflow"].unique().tolist() == [
+        "INTERNAL:MME_INTERNAL(1.0)"]
+    contract = contracts.load_contract("fincommons.macromonitoringeurope.silver.macromonitoringeurope")
+    df = mme.connect_to_macromonitoringeurope(spark, data_lake)
+    assert contracts.quality_failures(contracts.check_quality(df, contract)) == []
+
+
+def test_an_internal_data_set_that_is_refused_stops_the_update(spark, data_lake):
+    table_rows(data_lake, ("AT",))
+    write_internal(data_lake, "ref_area,indicator,time_period,obs_value\nAT,X,2026M01,1\n")
+
+    with pytest.raises(mme.InternalDataError):
+        mme.update_silver_macromonitoringeurope(spark, data_lake, ["AT"])

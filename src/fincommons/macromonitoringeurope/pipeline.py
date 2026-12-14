@@ -20,7 +20,13 @@ def update_macromonitoringeurope(spark, config_path, areas=EA_MD_QD_AREAS,
     requests every series of the catalogue for each area from its publisher
     into the Bronze layer, and rebuilds the partitions of those areas in the
     Silver table. Nothing is kept as history: the table holds each series as
-    its publisher last published it.
+    its publisher last published it. The internal data set, where there is
+    one, goes into the partitions of the areas it holds that the run
+    rebuilds; see :mod:`fincommons.macromonitoringeurope.internal`. An
+    internal data set the module cannot take stops the update of the Silver
+    table, as a proprietary list of :mod:`fincommons.entitymasterdata` does,
+    since the table would otherwise hold the published series where the
+    organisation's own are meant to be.
 
     A series that fails is set aside and the run carries on, as in
     :func:`fincommons.marketpricedata.update_marketpricedata`; the failures

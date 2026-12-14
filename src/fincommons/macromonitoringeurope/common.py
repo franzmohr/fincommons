@@ -45,13 +45,23 @@ series the module computes. One row is one series, the same for every area:
     aggregates), or ``INPUT`` for a series that only feeds a computed one,
 ``freq``
     ``M`` or ``Q``, as the SDMX code list ``CL_FREQ`` has them,
-``class``, ``tcode``, ``tcode_source``
-    the EA-MD-QD class (``R`` real, ``N`` nominal, ``F`` financial) and
-    transformation code, and whether the code is the one the paper prints
-    (``paper``) or one assumed where its table is not legible (``assumed``),
+``class``
+    the EA-MD-QD class: ``R`` real, ``N`` nominal, ``F`` financial, ``C``
+    confidence,
+``tcode_light``, ``tcode_heavy``, ``tcode_blt``
+    the EA-MD-QD transformation codes of its three sets for the euro area:
+    light, the baseline, which keeps unemployment and interest rates in
+    levels; heavy, which differences both; and BLT, which differences
+    unemployment only; see
+    :data:`fincommons.macromonitoringeurope.TRANSFORMATIONS`. A country of
+    EA-MD-QD has codes of its own for a few series, which
+    :func:`transformation_codes` gives,
+``tcode_source``
+    ``release`` where the codes and the aggregation are those of the
+    EA-MD-QD release files, ``assumed`` for the series EA-MD-QD does not have,
 ``aggregation``
-    how a monthly series becomes a quarterly one: ``sum``, ``mean`` or
-    ``last``,
+    how a monthly series becomes a quarterly one: ``mean`` or ``sum``, as
+    the EA-MD-QD files state,
 ``unit_measure``, ``adjustment``
     the unit as the publisher codes it and the seasonal adjustment as the
     SDMX code list ``CL_ADJUSTMENT`` codes it (``N`` neither, ``S``
@@ -171,18 +181,40 @@ No column is ever null: a period without an observation has no row.
 # --------------------------------------------------------------------------
 
 
+#: The columns of the catalogue, in order.
+COLUMNS_CATALOGUE = ["indicator", "group", "name", "freq", "class", "tcode_light",
+                     "tcode_heavy", "tcode_blt", "tcode_source", "aggregation",
+                     "unit_measure", "adjustment", "agency", "dataflow", "version", "key",
+                     "euro_area", "areas", "formula", "ea_md_qd"]
+
+#: The columns of the catalogue that hold a transformation code, by set.
+TRANSFORMATION_SETS = {"light": "tcode_light", "heavy": "tcode_heavy", "blt": "tcode_blt"}
+
+
+def _read_data_csv(name):
+    from io import StringIO
+    text = resources.files("fincommons").joinpath("data", name).read_text(encoding="utf-8")
+    return pandas.read_csv(StringIO(text), dtype=str, keep_default_na=False)
+
+
 @functools.lru_cache(maxsize=None)
 def _catalogue():
-    text = resources.files("fincommons").joinpath(
-        "data", "macromonitoringeurope_indicators.csv").read_text(encoding="utf-8")
-    from io import StringIO
-    frame = pandas.read_csv(StringIO(text), dtype=str, keep_default_na=False)
-    frame["tcode"] = frame["tcode"].astype(int)
+    frame = _read_data_csv("macromonitoringeurope_indicators.csv")
+    for column in TRANSFORMATION_SETS.values():
+        frame[column] = frame[column].astype(int)
     frame["ea_md_qd"] = frame["ea_md_qd"] == "true"
     return frame
 
 
-def indicators(group=None, ea_md_qd=None):
+@functools.lru_cache(maxsize=None)
+def _area_codes():
+    frame = _read_data_csv("macromonitoringeurope_tcodes.csv")
+    for column in TRANSFORMATION_SETS.values():
+        frame[column] = frame[column].astype(int)
+    return frame
+
+
+def indicators(group=None, ea_md_qd=None, config_path=None):
     """The catalogue of the series, one row per indicator, as a pandas frame.
 
     See the documentation of :mod:`fincommons.macromonitoringeurope.common`
@@ -191,23 +223,74 @@ def indicators(group=None, ea_md_qd=None):
     Parameters
     ----------
     group: str or list of str, optional
-        Keep the indicators of these EA-MD-QD groups only (``"NA"``,
+        Keep the indicators of these groups only (``"NA"``,
         ``["PR", "CONF"]``).
     ea_md_qd: bool, optional
         Keep the indicators of EA-MD-QD (``True``) or the others
         (``False``) only.
+    config_path: str, optional
+        Add the indicators the internal data set defines, read from the
+        Bronze layer this configuration file names; see
+        :mod:`fincommons.macromonitoringeurope.internal`. They have the
+        agency ``INTERNAL``, and a description there of an indicator of the
+        catalogue replaces the catalogue's.
 
     Examples
     --------
     >>> indicators("PR")[["indicator", "name", "dataflow"]].head(2)
     """
     frame = _catalogue().copy()
+    if config_path is not None:
+        from .internal import read_internal_indicators
+        own = read_internal_indicators(config_path)
+        if len(own):
+            # A description of an indicator of the catalogue replaces it.
+            frame = pandas.concat([frame, own[frame.columns]], ignore_index=True) \
+                .drop_duplicates("indicator", keep="last")
     if group is not None:
         groups = [group] if isinstance(group, str) else list(group)
         frame = frame[frame["group"].isin(groups)]
     if ea_md_qd is not None:
         frame = frame[frame["ea_md_qd"] == ea_md_qd]
     return frame.reset_index(drop=True)
+
+
+def transformation_codes(area, transformation="light", catalogue=None):
+    """The EA-MD-QD transformation code of every indicator for an area.
+
+    A country of EA-MD-QD has codes of its own for a few series -- the
+    release chose them by unit-root tests country by country -- and those
+    are the codes returned for it. Every other area, and every series
+    EA-MD-QD does not have, takes the code of the catalogue, which is the
+    euro area's.
+
+    Parameters
+    ----------
+    area: str
+        The area, see :func:`check_area`.
+    transformation: str
+        The set: ``"light"``, the baseline of EA-MD-QD, ``"heavy"`` or
+        ``"blt"``.
+    catalogue: pandas.DataFrame, optional
+        The catalogue to take the codes from; :func:`indicators` where left
+        out.
+
+    Returns
+    -------
+    pandas.Series
+        The code, indexed by indicator.
+    """
+    if transformation not in TRANSFORMATION_SETS:
+        raise ValueError(f"transformation is one of {', '.join(TRANSFORMATION_SETS)}, "
+                         f"not {transformation!r}")
+    column = TRANSFORMATION_SETS[transformation]
+    catalogue = indicators() if catalogue is None else catalogue
+    codes = catalogue.set_index("indicator")[column].astype(int)
+    own = _area_codes()
+    own = own[own["ref_area"] == check_area(area)].set_index("indicator")[column]
+    own = own[own.index.isin(codes.index)]
+    codes.loc[own.index] = own.astype(int)
+    return codes
 
 
 def check_area(area):
@@ -424,7 +507,8 @@ def create_directory_tree(config_path):
     Directories that exist already are left alone, and missing parents are
     created along the way; see :func:`fincommons.storage.make_directory`.
     """
-    folders = [path_bronze_base(config_path)]
+    folders = [path_bronze_base(config_path),
+               os.path.join(path_bronze_base(config_path), "internal")]
     silver = resolve(config_path, "macromonitoringeurope", "silver")
     if not silver.is_named and silver.path is not None:
         folders.append(silver.path)
@@ -440,7 +524,9 @@ __all__ = [
     "EURO_AREA",
     "HTTP_TIMEOUT",
     "SERVICES",
+    "COLUMNS_CATALOGUE",
     "SOURCE",
+    "TRANSFORMATION_SETS",
     "USER_AGENT",
     "applies_to",
     "area_code",
@@ -461,6 +547,7 @@ __all__ = [
     "ref_silver_macromonitoringeurope",
     "request_url",
     "series_key",
+    "transformation_codes",
     "silver_schema",
     "write_collection",
     "write_text",

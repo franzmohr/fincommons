@@ -627,9 +627,11 @@ mme.monitor(df, "AT")                         # latest value of every series
 mme.panel(df, "AT", "Q", transformed=True)    # an EA-MD-QD panel
 ```
 
-No history is kept: a run replaces what the areas it collects held. The
-sources, the computed unit labour costs and how the series differ from
-EA-MD-QD:
+No history is kept: a run replaces what the areas it collects held. Series
+of the organisation's own can be added as an internal data set in
+`{bronze}/internal/`, as with `entitymasterdata`; an internal series
+replaces the published one of its area. The sources, the transformation
+codes, the internal data set and how the series differ from EA-MD-QD:
 [`src/fincommons/macromonitoringeurope/README.md`](src/fincommons/macromonitoringeurope/README.md).
 
 ### `fincommons.financialreport.esef`

@@ -4,6 +4,37 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.12.0
+
+### Added
+
+- `fincommons.macromonitoringeurope` takes an internal data set of the
+  organisation's own series, as the proprietary list of `entitymasterdata`:
+  `{bronze}/internal/macromonitoringeurope_internal.csv` with the
+  observations and, optionally, `macromonitoringeurope_internal_indicators.csv`
+  with their descriptions. An internal series replaces the published one of
+  its area in full and enters the table under the dataflow
+  `INTERNAL:MME_INTERNAL(1.0)`; a file the module cannot take stops the
+  update with `InternalDataError`. `indicators`, `panel` and `monitor` take
+  `config_path=` to include the internal indicators.
+- `transformation_codes(area, transformation)` and the `transformation=`
+  argument of `panel` and `monitor` choose among the three code sets of
+  EA-MD-QD (`light`, the baseline, `heavy` and `blt`), with the codes the
+  release gives a member country of its own. Code 6 (Δ²x) is added.
+
+### Changed
+
+- The transformation codes, classes and aggregation of the catalogue are
+  those of the EA-MD-QD release files (03.2026) rather than read from the
+  paper. In the baseline set interest rates and unemployment rates now stay
+  in levels (code 4); before, interest rates were wrongly given code 1. The
+  column `tcode` is replaced by `tcode_light`, `tcode_heavy` and
+  `tcode_blt`, and `tcode_source` is `release` or `assumed`. Aggregation is
+  `mean` or `sum`; `last` is gone.
+- A series with a value that is not positive is transformed without the
+  logarithm, as the release's routine does, rather than losing those values.
+- The indicator `GCFC` is renamed `GFCF`, as in the EA-MD-QD files.
+
 ## 0.11.0
 
 ### Added

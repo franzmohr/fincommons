@@ -5,7 +5,9 @@ every file the Bronze layer holds for it -- the series of this run and those
 of earlier runs alike -- and replaces the partition the table held, leaving
 the other areas as they were. The series the module computes are computed
 from the rows of their inputs on the way; see
-:func:`fincommons.macromonitoringeurope.parse.compute`.
+:func:`fincommons.macromonitoringeurope.parse.compute`. The internal data set
+of the area, where there is one, comes last and replaces a published series
+it also holds; see :mod:`fincommons.macromonitoringeurope.internal`.
 
 The table holds a few hundred thousand rows for all areas together, so the
 files are read on the driver, in plain Python, and Spark is used for the
@@ -21,6 +23,7 @@ import pandas
 from ..log import context, pipeline_run
 from ..storage import replace_silver_partitions, silver_format
 from .common import *
+from .internal import internal_rows
 from .parse import COLUMNS, AnswerError, compute, observations
 
 logger = logging.getLogger(__name__)
@@ -31,6 +34,9 @@ def area_rows(config_path, area, catalogue=None):
 
     Returns the rows, as a pandas frame in the columns of the table, and the
     indicators whose file could not be read, which are left out and logged.
+    The series of the internal data set of the area replace the published
+    ones of the same indicator; a series the module computes is computed from
+    the published inputs.
     """
     catalogue = indicators() if catalogue is None else catalogue
     frames, failed = [], []
@@ -56,7 +62,11 @@ def area_rows(config_path, area, catalogue=None):
     computed = [frame for frame in computed if len(frame)]
     if computed:
         rows = pandas.concat([rows] + computed, ignore_index=True)
-    return rows[COLUMNS], failed
+    own = internal_rows(config_path, area)
+    if len(own):
+        rows = rows[~rows["indicator"].isin(set(own["indicator"]))]
+        rows = pandas.concat([rows, own], ignore_index=True) if len(rows) else own
+    return rows[COLUMNS].reset_index(drop=True), failed
 
 
 def update_silver_macromonitoringeurope(spark, config_path, areas, file_format=None):

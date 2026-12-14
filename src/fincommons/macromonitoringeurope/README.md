@@ -24,6 +24,9 @@ mme.panel(df, "AT", "Q", transformed=True)             # EA-MD-QD panel, station
 mme.indicators("PR")                                   # what each series is and where from
 ```
 
+Series of your own -- a nowcast, a forecast, a national series no SDMX
+service publishes -- can be added as an [internal data set](#the-internal-data-set).
+
 Without `areas`, a run collects the eleven areas of EA-MD-QD: the euro area,
 Austria, Belgium, Germany, Greece, Spain, France, Ireland, Italy, the
 Netherlands and Portugal. An area is a country's ISO 3166-1 alpha-2 code or
@@ -109,21 +112,45 @@ publisher no longer has for an area is removed.
   `XM`; `series_key` says which.
 - **Car registrations stop early.** The ECB ended the national series in
   December 2022. `monitor` flags them as stale.
-- **Some transformation codes are assumed.** The paper's table of codes for
-  series 93 to 120 is not legible; there, the usual codes are assumed, and
-  `tcode_source` says so.
+- **One mnemonic differs from the paper.** The paper's `GCFC` is `GFCF`
+  (gross fixed capital formation), as in the EA-MD-QD files.
+
+## Transformation codes
+
+The transformation codes and the aggregation over a quarter are those of the
+EA-MD-QD release files (03.2026), which hold three sets of codes:
+
+| Set | `transformation=` | Unemployment rates | Interest rates |
+|---|---|---|---|
+| light, the baseline | `"light"` (default) | level (4) | level (4) |
+| heavy | `"heavy"` | change (5) | change (5) |
+| BLT | `"blt"` | change (5) | level (4) |
+
+Every other series has the same code in all three sets. The catalogue holds
+the euro area's codes (`tcode_light`, `tcode_heavy`, `tcode_blt`). For 38
+series the release gives a country of EA-MD-QD a code of its own, chosen by
+unit-root tests: employment in the Netherlands is differenced twice, for
+instance. `transformation_codes(area, set)` returns the codes of an area with
+those taken into account; an area outside EA-MD-QD takes the euro area's.
+The series that are not in EA-MD-QD (the inputs of the unit labour costs)
+have assumed codes, marked `tcode_source == "assumed"`.
+
+The codes are 1 = 100 log x, 2 = 100 Δ log x, 3 = 100 Δ² log x, 4 = x,
+5 = Δx and 6 = Δ²x. As in the release's own routine, a series with a value
+that is not positive takes the code without the logarithm (1 → 4, 2 → 5,
+3 → 6).
 
 ## Panels and monitoring
 
 - **`panel(df, area, "M")`** puts each quarterly value into the last month of
-  its quarter, or the first with `quarter_month="first"`, the layout of the
-  EA-MD-QD files.
+  its quarter, the layout of the EA-MD-QD files, or the first with
+  `quarter_month="first"`.
 - **`panel(df, area, "Q")`** makes quarters of the monthly series as the
-  catalogue's `aggregation` says: flows summed, levels averaged, stocks at the
-  end of the quarter. Only complete quarters are kept.
-- **`transformed=True`** applies the EA-MD-QD codes: 1 is 100 log x, 2 is
-  100 Δ log x, 3 is 100 Δ² log x, 4 is x and 5 is Δx. A value without a
-  logarithm is left missing.
+  catalogue's `aggregation` says: car registrations, a flow, are summed;
+  every other monthly series is averaged, as in the release. Only complete
+  quarters are kept.
+- **`transformed=True`** applies the codes of the set `transformation`
+  chooses.
 - **`monitor(df, area)`** gives, per series:
   - the latest period and value;
   - the latest transformed value (a growth rate for code 2);
@@ -131,6 +158,58 @@ publisher no longer has for an area is removed.
   - how many months ago the period ended;
   - whether that is more than six months for a monthly series, or nine for a
     quarterly one.
+
+## The internal data set
+
+**The module does not download internal data,** since what an organisation
+keeps of its own differs from one organisation to the next. As with the
+proprietary list of [`entitymasterdata`](../entitymasterdata/README.md), it
+picks such data up from a folder of the Bronze layer that nothing writes into:
+
+```text
+{bronze}/internal/macromonitoringeurope_internal.csv             observations (required)
+{bronze}/internal/macromonitoringeurope_internal_indicators.csv  descriptions (optional)
+```
+
+The observations are one row per area, indicator and period, in the columns
+of the table:
+
+| Column | |
+|---|---|
+| `ref_area` | The area, a code `check_area` takes (`AT`, `EL`, `EA`). Required. |
+| `indicator` | Upper-case letters, digits and underscores. Required. |
+| `time_period` | `2026-11` or `2026-Q3`; the form gives the frequency. Required. |
+| `obs_value` | The value; empty for a missing one. Required. |
+| `obs_status`, `unit_measure`, `adjustment` | Optional; `A`, the description's unit and `N` where left out. |
+
+The descriptions are one row per indicator, in the columns of the catalogue:
+`indicator`, and any of `name`, `group`, `class`, `tcode_light`,
+`tcode_heavy`, `tcode_blt` (or `tcode` for all three), `aggregation`,
+`unit_measure` and `adjustment`. What is not described is taken to be the
+series as it is (code 4), averaged over a quarter, in group `INTERNAL`.
+
+```text
+ref_area,indicator,time_period,obs_value,obs_status
+AT,NOWCAST_GDP,2026-Q4,0.4,E
+AT,GDP,2026-Q3,105700.0,P
+```
+
+- **An internal series wins in full.** Where the internal data set holds an
+  indicator of the catalogue for an area, the published series of that area
+  is dropped, not filled in from. The other areas keep theirs. A description
+  of such an indicator replaces the catalogue's.
+- **The internal rows of an area go in when the area is updated**, and only
+  then. In the table their dataflow is `INTERNAL:MME_INTERNAL(1.0)` and their
+  series key `{freq}.{indicator}.{ref_area}`.
+- **`indicators`, `panel` and `monitor` take `config_path=`** to include the
+  internal indicators and their descriptions. The collection asks the
+  publishers for the catalogue alone.
+- **A file the module cannot take stops the update of the table**
+  (`InternalDataError`): a missing or unknown column, an upper-case header, an
+  area that is not known, a period that is not SDMX, a series with monthly and
+  quarterly periods, a value that is not a number, a period given twice, or a
+  description with an unknown column, a code other than 1 to 6, or an
+  aggregation other than `mean` or `sum`.
 
 ## Running it
 
