@@ -181,13 +181,20 @@ jobs:
   # that ships older packages than PyPI does, and the comment above them says
   # they are the oldest versions the suite passes on. This job is what makes
   # that a claim rather than a hope: it installs the oldest version of every
-  # direct dependency and runs the whole suite against them, in one process,
-  # since what is being tested is the versions and not the layout of the
-  # tests.
+  # direct dependency and runs the whole suite against them. What is being
+  # tested is the versions and not the layout of the tests, so the suite is
+  # not split by module as above but dealt out by the option --shard of
+  # tests/conftest.py, which keeps every shard a mix of the whole: in one job
+  # it outgrew the timeout (14 Dec 2026). Add a shard when one of them nears
+  # the timeout again.
   minimum-versions:
-    name: Tests on the oldest declared dependencies
+    name: Tests on the oldest declared dependencies (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@v7
 
@@ -215,7 +222,7 @@ jobs:
           uv pip list
 
       - name: Test
-        run: .venv/bin/python -m pytest -v --durations=25
+        run: .venv/bin/python -m pytest -v --durations=25 --shard ${{ matrix.shard }}
 
   # What is actually shipped. The package deliberately does not depend on
   # PySpark: a Databricks Runtime provides Spark, and a wheel that required
