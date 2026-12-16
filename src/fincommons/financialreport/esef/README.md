@@ -194,7 +194,7 @@ esef.export_esef_reports(spark, "paths.yaml", "529900ARBU9SBJFNX419",
                          "porr.ods", years=5)
 ```
 
-**A PDF report.** Six Quarto templates in `templates/` read the Silver tables; see [The report templates](#the-report-templates).
+**A PDF report.** Seven Quarto templates in `templates/` read the Silver tables; see [The report templates](#the-report-templates).
 
 ```bash
 FINCOMMONS_ISSUER=529900ARBU9SBJFNX419 \
@@ -401,11 +401,12 @@ The arguments: `lei` (blanks are removed and letters put in upper case), `path` 
 
 ### The report templates
 
-Six Quarto templates in `templates/` read the Silver tables as parquet and render to PDF. All take the configuration file from `FINCOMMONS_CONFIG`.
+Seven Quarto templates in `templates/` read the Silver tables as parquet and render to PDF. All take the configuration file from `FINCOMMONS_CONFIG`.
 
 | Template | What it is | Further settings |
 |----------|-----------|------------------|
 | `esef-analyst-factsheet.qmd` | a factsheet on one issuer, some twenty pages | `FINCOMMONS_ISSUER`, `FINCOMMONS_PEER_COUNTRIES`, `FINCOMMONS_FINANCIAL` |
+| `esef-insurer-factsheet.qmd` | a factsheet on one insurer under IFRS 17, some ten pages | `FINCOMMONS_ISSUER`, `FINCOMMONS_PEER_COUNTRIES` |
 | `esef-sector-factsheet.qmd` | several issuers at once, against their market | `FINCOMMONS_PANEL`, `FINCOMMONS_FINANCIAL` |
 | `esef-quality-report.qmd` | what the checks found, over the whole record, some sixteen pages | first chunk |
 | `esef-coverage-report.qmd` | what the repository lists and what the issuers tagged, some sixteen pages | first chunk |
@@ -465,6 +466,25 @@ FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render esef-analyst-factsheet.qmd
 ```
 
 **The disclaimer is to be replaced for your own use.** The last page is a disclaimer, and the cover says in its first line and in its small print what the page states in full: the document is produced by a template and the issuer is an example, no warranty is given for the correctness or the completeness of a figure, nobody who made it is associated with the issuer or with any other body named on the pages, nothing in it is advice, and liability is disclaimed as far as the law allows, in the terms of Articles 7 and 8 of the EUPL the project is licensed under. Whoever renders the factsheet for a purpose of their own is responsible for what they publish: the disclaimer is written for a template published as an example, and the paragraph on the example, the line on the cover and the reference to the licence are to be replaced by terms that fit the use.
+
+#### A factsheet on one insurer
+
+`templates/esef-insurer-factsheet.qmd` is the factsheet for an insurer reporting under IFRS 17, which the one on an industrial issuer does not cover. An insurer has no revenue, cost of sales or EBIT. It has an insurance revenue, an insurance service result, and a financial result that sets what its investments earn against the interest accreting on its insurance liabilities, and the taxonomy has had concepts for each since IFRS 17 took effect in 2023. The template is written in R, renders to some ten pages and has Vienna Insurance Group AG as its example. Its pages are a cover, the latest year against the one before, the statement of profit or loss, thirteen indicators with their definitions, the statement of financial position, the cash flows and the figures per share, the insurer beside every other insurer of the lake, what was corrected and restated, and the filings read.
+
+**A year's figure is the latest the insurer reported for it.** Here it departs from the factsheet on an industrial issuer, which takes each year from its own report. An insurer's first year under IFRS 17 exists only as the comparative of the next report, so the figures come from the latest filing that reports the year, and what the year's own filing first said is kept beside them. The page on the tags lists every figure, of the six it watches, that changed by more than fifty thousand, and the disclaimer says that a column need not agree with the year's own report. Years before the first under IFRS 17 are not shown.
+
+**Plain mistakes in the tags are corrected, and the page says so.** An insurance service result above the insurance revenue it is earned on is a pair of tags the wrong way round, and the two are exchanged; Vienna Insurance Group's report on 2023 has it for both its years. The number of shares is not tagged. It is derived as the proposed dividend over the proposed dividend per share, and where that disagrees by a power of ten with the profit over the earnings per share, the dividend is read at the scale that agrees. A dividend paid per share above ten times the earnings per share is left out. The five identities of the statements are computed for every year and shown, each a line that should be nil.
+
+**An insurer's own subtotals are taken by LEI.** `extension_by_issuer` in the first chunk names, for an LEI, the concepts of the insurer's own taxonomy that stand for its investment result, its financial result and its operating result. A figure read from one carries a dagger. Vienna Insurance Group's three are listed; an insurer not listed has those lines left out and named under the table. The contractual service margin and the solvency ratio are not in the primary statements and are not shown.
+
+**The page on other insurers is every insurer in the lake.** An issuer belongs to it when it tags an insurance revenue above nil and an insurance service result for the issuer's latest year, which sets apart a bank that tags an insurance revenue of nil. `FINCOMMONS_PEER_COUNTRIES` narrows it to a list of countries. The figures are derived from concepts of the IFRS taxonomy alone and only ratios are compared, so a panel may mix currencies. Counted in a lake holding Austria and the Netherlands, it is five insurers.
+
+```bash
+FINCOMMONS_ISSUER=529900OOW8ELHOXWZP82 \
+FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render esef-insurer-factsheet.qmd
+```
+
+An issuer that tags no insurance revenue is refused, with a message pointing to the factsheet on an industrial issuer. The disclaimer is that of the factsheet on one issuer, except that the paragraph on correctness says how the years are chosen, and it is to be replaced for your own use in the same way.
 
 #### A factsheet on a sector
 

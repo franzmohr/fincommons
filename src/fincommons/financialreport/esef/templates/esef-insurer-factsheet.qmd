@@ -1,0 +1,1472 @@
+---
+lang: en
+format:
+  typst:
+    pdf-standard: ua-1
+    papersize: a4
+    fontsize: 9pt
+    margin:
+      top: 2.1cm
+      bottom: 1.9cm
+      left: 1.7cm
+      right: 1.7cm
+    mainfont: "Segoe UI"
+    section-numbering: ""
+brand:
+  color:
+    palette:
+      paper: "#FFFFFF"
+      ink: "#22282E"
+      ink-soft: "#5C666F"
+      red: "#C10016"
+      blue: "#0F4C81"
+    background: paper
+    foreground: ink
+    primary: blue
+
+  # No font is named beyond the one above, so nothing is fetched from a font
+  # service; a system without it falls back to the default of the renderer.
+  typography:
+    headings:
+      weight: bold
+      color: red
+knitr:
+  opts_chunk:
+    echo: false
+    message: false
+    warning: false
+    dev: "ragg_png"
+    dev.args: {bg: "white"}
+    dpi: 300
+    fig-width: 6.8
+    fig-height: 2.6
+execute:
+  # A chunk that fails stops the render, so that a factsheet whose figures
+  # could not be read is not written as a PDF of empty tables; see the
+  # factsheet on one industrial issuer for the case that taught it.
+  error: false
+---
+
+```{r setup}
+# --------------------------------------------------------------------------
+# What to set for an insurer
+# --------------------------------------------------------------------------
+
+# The path to the config file, whose esef section names the Silver layer of
+# the module. A chunk runs with the directory of this template as its working
+# directory, which is inside the installed package, so the path is taken from
+# the environment variable FINCOMMONS_CONFIG where it is set and is otherwise
+# a paths.yaml beside the template.
+config_path <- Sys.getenv("FINCOMMONS_CONFIG", "paths.yaml")
+
+# The insurer, by its LEI. This is Vienna Insurance Group AG; any insurer
+# whose country the esef pipeline has collected, and which reports under
+# IFRS 17, can be put here or named in the environment variable
+# FINCOMMONS_ISSUER, which wins where it is set.
+issuer_lei <- Sys.getenv("FINCOMMONS_ISSUER", "549300JCRU23I1THU176")
+
+if (!grepl("^[A-Z0-9]{20}$", issuer_lei)) {
+  stop("The issuer is given as \"", issuer_lei, "\", which is not an LEI. ",
+       "Set FINCOMMONS_ISSUER, or the issuer_lei of this chunk, to the ",
+       "twenty characters of one.")
+}
+
+# The number of financial years shown, counted back from the latest filing.
+# IFRS 17 applies from 2023, and the report on 2023 restates 2022 as its
+# comparative year, so an insurer has four years under the standard in the
+# reports on 2023 to 2025. A year before the first under IFRS 17 is not
+# shown, since its statements are of another kind (IFRS 4: premiums written
+# and earned, claims incurred, technical provisions) and set beside the
+# others would compare different things.
+n_years <- 4
+
+# Amounts are shown in millions of the currency of the report.
+scale <- 1e6
+
+# The point size of the text in a chart.
+chart_base_size <- 9
+
+# The language of the labels, "en" or "de". It also picks the filing where
+# an insurer files its report in both: the texts are taken from the one in
+# the language of the factsheet.
+report_lang <- "en"
+invisible(Sys.setlocale("LC_TIME", if (report_lang == "de") "German" else "C"))
+
+# The countries the insurers the issuer is put beside come from, as the
+# table of filings codes them: a comma-separated list such as "AT,NL" in the
+# environment variable FINCOMMONS_PEER_COUNTRIES. Left empty, the panel is
+# every insurer of the lake. Insurers are few -- a country lists a handful --
+# so the panel is not restricted to the issuer's country as the panel of the
+# factsheet on an industrial issuer is.
+peer_countries <- Sys.getenv("FINCOMMONS_PEER_COUNTRIES", "")
+
+# --------------------------------------------------------------------------
+# The concepts the factsheet is built from
+# --------------------------------------------------------------------------
+
+# Concepts of the IFRS taxonomy, by the key the code below refers to. A key
+# may name several concepts in order of preference, for a line an insurer
+# tags in more than one way. IFRS 17 gave the taxonomy its own concepts for
+# the lines of an insurer's statements -- insurance revenue, the insurance
+# service result, insurance finance income and expenses -- which is what
+# makes insurers comparable here at all. Expenses are tagged as positive
+# amounts and stand in the tables as the deductions they are; see `sign` in
+# the lines of the statements below.
+concepts <- c(
+  # Statement of profit or loss: the insurance service result
+  insurance_revenue = "ifrs-full:InsuranceRevenue",
+  insurance_service_expenses = "ifrs-full:InsuranceServiceExpensesFromInsuranceContractsIssued",
+  reinsurance_result = "ifrs-full:IncomeExpensesFromReinsuranceContractsHeldOtherThanFinanceIncomeExpenses",
+  insurance_service_result = "ifrs-full:InsuranceServiceResult",
+
+  # The financial result
+  interest_revenue = "ifrs-full:InterestRevenueCalculatedUsingEffectiveInterestMethod",
+  fvtpl_gains = "ifrs-full:GainsLossesOnFinancialAssetsAtFairValueThroughProfitOrLoss",
+  insurance_finance = "ifrs-full:InsuranceFinanceIncomeExpensesFromInsuranceContractsIssuedRecognisedInProfitOrLoss",
+  insurance_finance = "ifrs-full:InsuranceFinanceIncomeExpenses",
+  reinsurance_finance = "ifrs-full:FinanceIncomeExpensesFromReinsuranceContractsHeldRecognisedInProfitOrLoss",
+  associates_result = "ifrs-full:ShareOfProfitLossOfAssociatesAccountedForUsingEquityMethod",
+  associates_result = "ifrs-full:ShareOfProfitLossOfAssociatesAndJointVenturesAccountedForUsingEquityMethod",
+
+  # Below the financial result
+  other_income = "ifrs-full:OtherIncome",
+  other_expense = "ifrs-full:MiscellaneousOtherOperatingExpense",
+  other_expense = "ifrs-full:OtherExpenseByNature",
+  other_expense = "ifrs-full:OtherOperatingExpense",
+  finance_costs = "ifrs-full:FinanceCosts",
+  goodwill_impairment = "ifrs-full:ImpairmentLossRecognisedInProfitOrLossGoodwill",
+  profit_before_tax = "ifrs-full:ProfitLossBeforeTax",
+  income_tax = "ifrs-full:IncomeTaxExpenseContinuingOperations",
+  profit = "ifrs-full:ProfitLoss",
+  profit_owners = "ifrs-full:ProfitLossAttributableToOwnersOfParent",
+  profit_nci = "ifrs-full:ProfitLossAttributableToNoncontrollingInterests",
+  oci = "ifrs-full:OtherComprehensiveIncome",
+  comprehensive_income = "ifrs-full:ComprehensiveIncome",
+
+  # Statement of financial position
+  assets = "ifrs-full:Assets",
+  goodwill = "ifrs-full:Goodwill",
+  intangibles = "ifrs-full:IntangibleAssetsOtherThanGoodwill",
+  financial_assets = "ifrs-full:OtherFinancialAssets",
+  financial_assets = "ifrs-full:FinancialAssets",
+  investment_property = "ifrs-full:InvestmentProperty",
+  equity_method = "ifrs-full:InvestmentAccountedForUsingEquityMethod",
+  reinsurance_assets = "ifrs-full:ReinsuranceContractsHeldThatAreAssets",
+  insurance_assets = "ifrs-full:InsuranceContractsIssuedThatAreAssets",
+  cash = "ifrs-full:CashAndCashEquivalents",
+  equity_and_liabilities = "ifrs-full:EquityAndLiabilities",
+  equity = "ifrs-full:Equity",
+  equity_owners = "ifrs-full:EquityAttributableToOwnersOfParent",
+  nci = "ifrs-full:NoncontrollingInterests",
+  insurance_liabilities = "ifrs-full:InsuranceContractsIssuedThatAreLiabilities",
+  reinsurance_liabilities = "ifrs-full:ReinsuranceContractsHeldThatAreLiabilities",
+  financial_liabilities = "ifrs-full:OtherFinancialLiabilities",
+  financial_liabilities = "ifrs-full:FinancialLiabilities",
+  provisions = "ifrs-full:Provisions",
+
+  # Per share
+  eps = "ifrs-full:BasicEarningsLossPerShare",
+  eps = "ifrs-full:BasicAndDilutedEarningsLossPerShare",
+  dps = "ifrs-full:DividendsProposedOrDeclaredBeforeFinancialStatementsAuthorisedForIssueButNotRecognisedAsDistributionToOwnersPerShare",
+  dividend_proposed = "ifrs-full:DividendsProposedOrDeclaredBeforeFinancialStatementsAuthorisedForIssueButNotRecognisedAsDistributionToOwners",
+  dps_paid = "ifrs-full:DividendsRecognisedAsDistributionsToOwnersPerShare",
+
+  # Statement of cash flows
+  operating_cash_flow = "ifrs-full:CashFlowsFromUsedInOperatingActivities",
+  investing_cash_flow = "ifrs-full:CashFlowsFromUsedInInvestingActivities",
+  financing_cash_flow = "ifrs-full:CashFlowsFromUsedInFinancingActivities",
+  dividends_paid = "ifrs-full:DividendsPaidClassifiedAsFinancingActivities",
+  dividends_paid = "ifrs-full:DividendsPaid",
+  cash_change = "ifrs-full:IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchangeRateChanges"
+)
+
+# The concepts of an insurer's own taxonomy that the factsheet uses, by LEI.
+# They are the subtotals an insurer presents that the IFRS taxonomy has no
+# concept for, and the first thing to look at when the factsheet is pointed
+# at another insurer. A figure read from one carries a dagger wherever it is
+# shown, and the page on the tags names every one. Vienna Insurance Group
+# presents its investment result, its financial result (the investment
+# result less the insurance finance expenses) and a business operating
+# result under concepts of its own; an insurer not listed here has those
+# lines left out.
+extension_by_issuer <- list(
+  "549300JCRU23I1THU176" = c(
+    investment_result = "viennainsurancegroup:CapitalInvestmentResult",
+    financial_result = "viennainsurancegroup:TotalCapitalInvestmentResult",
+    operating_result = "viennainsurancegroup:BusinessOperatingResult")
+)
+extension_concepts <- extension_by_issuer[[issuer_lei]]
+if (is.null(extension_concepts)) extension_concepts <- character(0)
+
+# The texts of the latest report the page on the issuer quotes.
+text_concepts <- c(
+  name = "ifrs-full:NameOfReportingEntityOrOtherMeansOfIdentification",
+  legal_form = "ifrs-full:LegalFormOfEntity",
+  address = "ifrs-full:AddressOfRegisteredOfficeOfEntity",
+  domicile = "ifrs-full:DomicileOfEntity",
+  country = "ifrs-full:CountryOfIncorporation",
+  parent = "ifrs-full:NameOfParentEntity",
+  activities = "ifrs-full:DescriptionOfNatureOfEntitysOperationsAndPrincipalActivities"
+)
+
+# --------------------------------------------------------------------------
+# The corporate design and the packages
+# --------------------------------------------------------------------------
+
+# The corporate design is one script for the whole package, in the templates
+# directory at the root of it; a copy beside this template wins over it.
+library(ggplot2)
+design_file <- "r-corporate-design-functions-ggplot2.R"
+design_path <- c(design_file, file.path("..", "..", "..", "templates", design_file))
+design_path <- design_path[file.exists(design_path)]
+if (length(design_path) == 0) {
+  stop("The corporate design script ", design_file, " is neither beside this ",
+       "template nor in the templates directory of the package.")
+}
+source(design_path[1])
+
+library(dplyr)
+library(tidyr)
+library(yaml)
+library(arrow)
+
+fy_label <- function(date) {
+  y <- as.integer(format(date, "%Y"))
+  ifelse(format(date, "%m-%d") == "12-31", as.character(y),
+         paste0(y - 1, "/", sprintf("%02d", y %% 100)))
+}
+
+# --------------------------------------------------------------------------
+# The Silver layer
+# --------------------------------------------------------------------------
+
+yaml_paths <- read_yaml(config_path)
+path_silver <- yaml_paths[["esef"]][["silver"]]
+if (is.list(path_silver)) path_silver <- path_silver[["path"]]
+
+# arrow reads every parquet file under a directory, and a Delta table keeps
+# the files it replaced until it is vacuumed, so a Delta table read this way
+# counts a fact once for every time it was written; one is refused.
+for (table in c("filings", "facts")) {
+  if (dir.exists(file.path(path_silver, table, "_delta_log"))) {
+    stop("The ", table, " table of the esef module is a Delta table, which ",
+         "this template does not read. Write the Silver layer as parquet, ",
+         "or read the table through Spark.")
+  }
+}
+
+# One filing per financial year, chosen as the factsheet on an industrial
+# issuer chooses it: a filing the lake holds facts for, in the language of
+# the factsheet, with the fewest validation errors, processed last. A report
+# filed again with corrections is a filing of its own, and this picks the
+# corrected one where the first had errors.
+choose_filings <- function(filings, with_facts) {
+  filings %>%
+    mutate(has_facts = filing %in% with_facts) %>%
+    arrange(lei, period_end, !has_facts, coalesce(lang, "") != report_lang,
+            coalesce(errors, 0L), desc(processed)) %>%
+    group_by(lei, period_end) %>%
+    slice(1) %>%
+    ungroup() %>%
+    filter(has_facts) %>%
+    select(-has_facts) %>%
+    arrange(lei, period_end)
+}
+
+# --------------------------------------------------------------------------
+# The figures, one row per financial year
+# --------------------------------------------------------------------------
+
+# The facts of the primary statements: no dimensions, a value, and for a
+# flow a period of a year.
+statement_facts <- function(facts) {
+  facts %>%
+    filter(is.na(dimensions), !is.na(value),
+           is.na(prd_start) | abs(as.numeric(prd_end - prd_start) - 364.5) <= 1.5) %>%
+    distinct(lei, filing, period_end, concept, prd_end, value)
+}
+
+# An insurance service result above the insurance revenue it is earned on
+# cannot be right. A filing that tags the two the other way round -- Vienna
+# Insurance Group's report on 2023 did, for both of its years -- has its two
+# values exchanged here, and the page on the tags says so.
+fix_swapped_service_result <- function(f) {
+  rev <- concepts[["insurance_revenue"]]
+  isr <- concepts[["insurance_service_result"]]
+  pairs <- f %>%
+    filter(concept %in% c(rev, isr)) %>%
+    group_by(lei, filing, prd_end, concept) %>%
+    summarise(value = first(value), .groups = "drop") %>%
+    pivot_wider(names_from = "concept", values_from = "value")
+  if (!all(c(rev, isr) %in% names(pairs))) {
+    return(list(facts = f, notes = tibble(filing = character(), note = character())))
+  }
+  swapped <- pairs %>% filter(.data[[isr]] > .data[[rev]], .data[[rev]] > 0)
+  for (i in seq_len(nrow(swapped))) {
+    s <- swapped[i, ]
+    at <- f$filing == s$filing & f$prd_end == s$prd_end
+    f$value[at & f$concept == rev] <- s[[isr]]
+    f$value[at & f$concept == isr] <- s[[rev]]
+  }
+  notes <- swapped %>%
+    transmute(filing, note = tr(
+      paste0("The insurance revenue (", fmt(.data[[rev]] / scale, 1),
+             ") and the insurance service result (", fmt(.data[[isr]] / scale, 1),
+             ") of ", fy_label(prd_end), " are tagged under each other's concept; ",
+             "they are exchanged here."),
+      paste0("Versicherungsumsatz (", fmt(.data[[rev]] / scale, 1),
+             ") und versicherungstechnisches Ergebnis (", fmt(.data[[isr]] / scale, 1),
+             ") von ", fy_label(prd_end), " sind unter dem Konzept des jeweils ",
+             "anderen ausgezeichnet; sie werden hier getauscht.")))
+  list(facts = f, notes = notes)
+}
+
+# A year's figure is taken from the latest filing that reports it. This is
+# where the factsheet departs from the one on an industrial issuer, which
+# takes every year from its own filing: an insurer's first year under IFRS 17
+# exists only as the restated comparative of the next report, and a figure
+# a later report restates is the one the insurer stands by. What the year's
+# own filing first reported is kept beside it, and the page on the tags
+# lists every figure that changed.
+tag_figures <- function(f, lookup, latest = TRUE) {
+  f <- f %>% inner_join(lookup, by = "concept")
+  if (!latest) f <- f %>% filter(prd_end == period_end)
+  f %>%
+    group_by(lei, prd_end, key) %>%
+    arrange(desc(period_end), preference, .by_group = TRUE) %>%
+    slice(1) %>%
+    ungroup()
+}
+
+wide_of <- function(tagged, keys) {
+  wide <- tagged %>%
+    select(lei, period_end = prd_end, key, value) %>%
+    pivot_wider(names_from = "key", values_from = "value") %>%
+    arrange(lei, period_end)
+  for (key in setdiff(unique(keys), names(wide))) wide[[key]] <- NA_real_
+  wide
+}
+
+avg2 <- function(x) (x + lag(x)) / 2
+
+# The figures the statements do not carry under a concept of their own, and
+# the indicators. They are derived within each insurer, in the order of its
+# years, because the page on the market derives its panel by the same steps.
+derive <- function(wide) {
+  wide %>%
+    group_by(lei) %>%
+    arrange(period_end, .by_group = TRUE) %>%
+    mutate(
+      year = fy_label(period_end),
+      intangibles_all = coalesce(goodwill, 0) + coalesce(intangibles, 0),
+      investments = coalesce(financial_assets, 0) + coalesce(investment_property, 0) +
+        coalesce(equity_method, 0),
+      contract_assets = coalesce(reinsurance_assets, 0) + coalesce(insurance_assets, 0),
+      other_assets = assets - investments - intangibles_all - contract_assets - coalesce(cash, 0),
+      other_liabilities = equity_and_liabilities - equity - coalesce(insurance_liabilities, 0) -
+        coalesce(reinsurance_liabilities, 0) - coalesce(financial_liabilities, 0) -
+        coalesce(provisions, 0),
+      other_equity = equity - equity_owners - coalesce(nci, 0),
+
+      revenue_growth = (insurance_revenue / lag(insurance_revenue) - 1) * 100,
+      service_margin = insurance_service_result / insurance_revenue * 100,
+      service_expense_ratio = insurance_service_expenses / insurance_revenue * 100,
+      reinsurance_cost_ratio = -reinsurance_result / insurance_revenue * 100,
+      net_service_ratio = 100 - service_margin,
+      insurance_finance_ratio = -insurance_finance / avg2(insurance_liabilities) * 100,
+      interest_yield = interest_revenue / avg2(financial_assets) * 100,
+      pbt_margin = profit_before_tax / insurance_revenue * 100,
+      tax_rate = income_tax / profit_before_tax * 100,
+      roe = profit_owners / avg2(equity_owners) * 100,
+      roa = profit / avg2(assets) * 100,
+      equity_ratio = equity / assets * 100,
+      liabilities_to_equity = insurance_liabilities / equity,
+      payout = dps / eps * 100
+    ) %>%
+    ungroup()
+}
+
+keys_all <- c(names(concepts), names(extension_concepts))
+lookup <- bind_rows(
+  tibble(key = names(concepts), concept = unname(concepts),
+         preference = seq_along(concepts), extension = FALSE),
+  tibble(key = names(extension_concepts), concept = unname(extension_concepts),
+         preference = length(concepts) + seq_along(extension_concepts),
+         extension = rep(TRUE, length(extension_concepts))))
+```
+
+```{r formats}
+big_mark <- if (report_lang == "de") "." else ","
+decimal_mark <- if (report_lang == "de") "," else "."
+
+fmt <- function(x, digits = 0) {
+  x <- ifelse(!is.na(x) & abs(x) < 0.5 / 10^digits, 0, x)
+  ifelse(!is.finite(x), "–",
+         formatC(x, format = "f", digits = digits, big.mark = big_mark,
+                 decimal.mark = decimal_mark))
+}
+
+fmt_signed <- function(x, digits = 1) {
+  ifelse(is.na(x), "–",
+         paste0(ifelse(x > 0, "+", ""),
+                formatC(x, format = "f", digits = digits, big.mark = big_mark,
+                        decimal.mark = decimal_mark)))
+}
+
+tr <- function(en, de) if (report_lang == "de") de else en
+
+wrap_caption <- function(text, width = 125) {
+  paste(strwrap(text, width = width), collapse = "\n")
+}
+
+typst_escape <- function(x) {
+  x <- gsub("\\\\", "\\\\\\\\", x)
+  gsub("\"", "\\\\\"", x)
+}
+```
+
+```{r read}
+filings_all <- open_dataset(file.path(path_silver, "filings")) %>%
+  filter(lei == issuer_lei) %>%
+  collect()
+if (nrow(filings_all) == 0) {
+  stop("The table of filings lists no filing of ", issuer_lei, ". The table lists ",
+       "every country, so the LEI is likely wrong.")
+}
+with_facts <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(lei == issuer_lei) %>%
+  select("filing") %>%
+  distinct() %>%
+  collect()
+filings <- choose_filings(filings_all, with_facts$filing)
+if (nrow(filings) == 0) {
+  stop("No filing of ", issuer_lei, " has facts in the Silver layer. Run the esef ",
+       "pipeline for the issuer's country first.")
+}
+
+facts <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(lei == issuer_lei, filing %in% filings$filing) %>%
+  collect()
+
+fixed <- fix_swapped_service_result(statement_facts(facts))
+corrections <- fixed$notes
+tagged <- tag_figures(fixed$facts, lookup)
+wide <- derive(wide_of(tagged, keys_all))
+
+# The years under IFRS 17: those with an insurance revenue. An issuer with
+# none is not an insurer reporting under the standard, and the factsheet on
+# an industrial issuer is the one for it.
+wide <- wide %>% filter(!is.na(insurance_revenue), insurance_revenue > 0)
+if (nrow(wide) == 0) {
+  stop("No filing of ", issuer_lei, " tags ifrs-full:InsuranceRevenue, so the ",
+       "issuer reports no insurance business under IFRS 17. The factsheet on ",
+       "an industrial issuer, esef-analyst-factsheet.qmd, is the one for it.")
+}
+# One year more than shown is kept for the averages of the indicators.
+if (nrow(wide) > n_years) wide <- wide %>% slice_tail(n = n_years)
+
+years <- wide$year
+n_shown <- nrow(wide)
+max_date <- max(wide$period_end)
+cur <- wide %>% slice_tail(n = 1) %>% as.list()
+prv <- if (n_shown > 1) wide %>% slice(n_shown - 1) %>% as.list() else cur
+
+latest <- filings %>% filter(period_end == max(period_end))
+issuer_name <- latest$name
+
+currency <- facts %>%
+  filter(concept == concepts[["assets"]], grepl("^iso4217:", unit)) %>%
+  slice_tail(n = 1) %>%
+  pull("unit") %>%
+  sub("^iso4217:", "", x = .)
+if (length(currency) == 0) currency <- ""
+amount_label <- tr(paste0(currency, " million"), paste0("Mio. ", currency))
+
+extension_used <- tagged %>%
+  filter(extension, prd_end %in% wide$period_end) %>%
+  count(key, concept, name = "years")
+is_extension <- function(key) key %in% extension_used$key
+
+# What the year's own filing first reported, for the page on the tags.
+first_wide <- wide_of(tag_figures(fixed$facts, lookup, latest = FALSE), keys_all)
+
+texts <- facts %>%
+  filter(filing == latest$filing, !is.na(text), is.na(dimensions)) %>%
+  inner_join(tibble(key = names(text_concepts), concept = unname(text_concepts)),
+             by = "concept") %>%
+  group_by(key) %>%
+  slice(1) %>%
+  ungroup()
+text_of <- function(key) {
+  value <- texts$text[texts$key == key]
+  if (length(value) == 0) NA_character_ else gsub("\\s+", " ", value[1])
+}
+
+source_caption <- caption_corporate_design(
+  source = tr("ESEF annual financial reports, filings.xbrl.org.",
+             "ESEF-Finanzberichte, filings.xbrl.org."),
+  last = format(max_date, tr("%d %b %Y", "%d.%m.%Y")),
+  lang = report_lang)
+
+scale_x_years <- function(...) {
+  scale_x_date(expand = c(.02, 0), breaks = wide$period_end, labels = fy_label, ...)
+}
+```
+
+```{r per-share}
+# The number of shares is not tagged. It is derived from a proposed dividend
+# and the dividend per share proposed with it. Where the two disagree by a
+# power of ten against the profit and the earnings per share, the total is
+# taken to carry the wrong scale -- Vienna Insurance Group tagged its
+# dividend proposed for 2024 a thousand times too large -- and the page on
+# the tags says so. The earnings per share are taken as reported: an insurer
+# with hybrid capital deducts its coupon from them, so they are not the
+# profit over the shares.
+share_estimates <- wide %>%
+  transmute(period_end, year,
+            raw = dividend_proposed / dps,
+            implied = profit_owners / eps) %>%
+  filter(!is.na(raw), is.finite(raw), raw > 0) %>%
+  mutate(power = ifelse(is.na(implied) | implied <= 0, 0, round(log10(raw / implied))),
+         shares = raw / 10^power)
+n_shares <- if (nrow(share_estimates)) median(share_estimates$shares) else NA_real_
+wide$bvps <- wide$equity_owners / n_shares
+cur$bvps <- wide$bvps[n_shown]
+
+scale_notes <- share_estimates %>%
+  filter(power != 0) %>%
+  transmute(year, note = tr(
+    paste0("The dividend proposed for ", year, " is tagged as ",
+           fmt(wide$dividend_proposed[match(year, wide$year)] / 1e9, 1),
+           " billion, ", fmt(10^power), " times the dividend per share proposed with it ",
+           "would make it; it is read as ",
+           fmt(wide$dividend_proposed[match(year, wide$year)] / 10^power / scale, 1),
+           " million."),
+    paste0("Die für ", year, " vorgeschlagene Dividende ist mit ",
+           fmt(wide$dividend_proposed[match(year, wide$year)] / 1e9, 1),
+           " Mrd. ausgezeichnet, dem ", fmt(10^power), "-Fachen dessen, was die ",
+           "Dividende je Aktie ergibt; sie wird mit ",
+           fmt(wide$dividend_proposed[match(year, wide$year)] / 10^power / scale, 1),
+           " Mio. gelesen.")))
+
+# A dividend paid per share above ten times the earnings per share is not a
+# dividend but a tag with the wrong scale, and is not used.
+paid_notes <- wide %>%
+  filter(!is.na(dps_paid), !is.na(eps), dps_paid > 10 * abs(eps)) %>%
+  transmute(year, note = tr(
+    paste0("The dividend per share paid in ", year, " is tagged as ",
+           fmt(dps_paid, 2), " ", currency, ", against earnings per share of ",
+           fmt(eps, 2), "; it is not used."),
+    paste0("Die in ", year, " gezahlte Dividende je Aktie ist mit ",
+           fmt(dps_paid, 2), " ", currency, " ausgezeichnet, bei einem Ergebnis je ",
+           "Aktie von ", fmt(eps, 2), "; sie wird nicht verwendet.")))
+```
+
+```{r lines}
+# The tables: one row per line or indicator, one column per financial year.
+# `spec` holds the key, the labels, the unit ("amount" in millions, "raw" as
+# held, "pct" a percentage the key already holds, "signed" one with its
+# sign, "times" a multiple), the decimals, a sign of -1 for a line the
+# statements deduct, and a style ("total" for a sum, "sub" for a line below
+# the one above it).
+line_spec <- function(...) {
+  spec <- tribble(...)
+  if (!"sign" %in% names(spec)) spec$sign <- 1
+  if (!"style" %in% names(spec)) spec$style <- ""
+  spec
+}
+
+mark_of <- function(key) ifelse(vapply(key, is_extension, logical(1)), "†", "")
+
+format_line <- function(values, unit, digits) {
+  switch(unit,
+         amount = fmt(values / scale, digits),
+         signed = fmt_signed(values, digits),
+         times = ifelse(is.na(values), "–", paste0(fmt(values, digits), "×")),
+         fmt(values, digits))
+}
+
+# A line no year states is left out and named under the table, as on the
+# factsheet on an industrial issuer: a row of dashes reads as a figure of
+# nil, where what it means is that the report says nothing.
+render_lines <- function(spec, data = wide, unit_header = "", drop_empty = TRUE) {
+  label <- if (report_lang == "de") spec$de else spec$en
+  empty <- vapply(spec$key, function(k) !k %in% names(data) || all(is.na(data[[k]])), logical(1))
+  omitted <- if (drop_empty) label[empty] else character(0)
+  if (drop_empty) {
+    spec <- spec[!empty, , drop = FALSE]
+    label <- label[!empty]
+  }
+  out <- tibble(item = paste0(label, mark_of(spec$key)))
+  out$item <- ifelse(spec$style == "sub", paste0(" ", out$item), out$item)
+  for (i in seq_len(nrow(data))) {
+    out[[data$year[i]]] <- vapply(seq_len(nrow(spec)), function(j) {
+      format_line(data[[spec$key[j]]][i] * spec$sign[j], spec$unit[j], spec$digits[j])
+    }, character(1))
+  }
+  bold <- spec$style == "total"
+  for (column in names(out)) {
+    out[[column]] <- ifelse(bold & nzchar(out[[column]]),
+                            paste0("**", out[[column]], "**"), out[[column]])
+  }
+  table <- knitr::kable(out, col.names = c(unit_header, names(out)[-1]),
+                        align = paste0("l", strrep("r", ncol(out) - 1)))
+  if (length(omitted) == 0) return(table)
+  knitr::asis_output(paste0(
+    paste(table, collapse = "\n"), "\n\n*",
+    tr("Not shown, the reports stating no figure for them in any of the years: ",
+       "Nicht gezeigt, weil die Berichte in keinem der Jahre eine Zahl dafür ausweisen: "),
+    paste(omitted, collapse = ", "), ".*\n"))
+}
+```
+
+```{r charts}
+# The charts follow the factsheet on an industrial issuer: no series is told
+# apart by colour alone, the bars of several figures stand in a panel each,
+# and each chart carries a text alternative written from its figures, which
+# the chunk hands on as its `fig-alt`.
+chart_data <- function(keys, labels, scale_by = scale, data = wide) {
+  data %>%
+    select(all_of(c("period_end", keys))) %>%
+    pivot_longer(-"period_end", names_to = "var") %>%
+    mutate(value = value / scale_by,
+           var = factor(var, levels = keys, labels = wrap_labels(labels, 34)))
+}
+
+chart_alt <- function(kind, d, unit, digits = 0) {
+  d <- d %>% mutate(var = gsub("\n", " ", as.character(var)), year = fy_label(period_end))
+  describe <- function(s) {
+    x <- d %>% filter(var == s, !is.na(value)) %>% arrange(period_end)
+    if (nrow(x) == 0) return(paste0(s, tr(": not stated", ": nicht angegeben")))
+    out <- paste0(s, " ", fmt(x$value[nrow(x)], digits), tr(" in ", " in "), x$year[nrow(x)])
+    if (nrow(x) > 1) {
+      out <- paste0(out, " (", fmt(x$value[1], digits), tr(" in ", " in "), x$year[1], ")")
+    }
+    out
+  }
+  what <- switch(kind,
+    stacked = tr("Stacked bar chart", "Gestapeltes Säulendiagramm"),
+    bars = tr("Bar charts, one panel per figure,", "Säulendiagramme, ein Feld je Größe,"),
+    lines = tr("Line chart", "Liniendiagramm"))
+  paste0(what, " (", unit, ")", tr(", by financial year from ", ", je Geschäftsjahr von "),
+         fy_label(min(d$period_end)), tr(" to ", " bis "), fy_label(max(d$period_end)), ". ",
+         paste(vapply(unique(d$var), describe, character(1)), collapse = "; "), ".")
+}
+
+chart_bars <- function(keys, labels, subtitle = amount_label, scale_by = scale,
+                       digits = 0, data = wide) {
+  d <- chart_data(keys, labels, scale_by, data)
+  ggplot(d, aes(x = period_end, y = value, fill = var)) +
+    geom_col(width = 250) +
+    geom_zeroline() +
+    facet_wrap(~var, ncol = min(3, length(keys))) +
+    scale_x_years() +
+    scale_y_continuous(labels = function(x) fmt(x, digits)) +
+    scale_fill_manual(values = palette_accessible, guide = "none") +
+    labs(caption = wrap_caption(source_caption), subtitle = subtitle,
+         alt = chart_alt("bars", d, subtitle, digits)) +
+    theme_corporate_design(base_size = chart_base_size, axis.title = element_blank())
+}
+
+chart_lines <- function(keys, labels, subtitle = "%", digits = 0, data = wide) {
+  d <- chart_data(keys, labels, 1, data)
+  ggplot(d %>% filter(!is.na(value)),
+         aes(x = period_end, y = value, colour = var, linetype = var, shape = var)) +
+    geom_line(linewidth = linewidth_corporate_design) +
+    geom_point(size = 1.6) +
+    geom_zeroline() +
+    scale_x_years() +
+    scale_y_continuous(labels = function(x) fmt(x, digits)) +
+    scale_colour_accessible() +
+    scale_linetype_accessible() +
+    scale_shape_manual(values = shapes_accessible) +
+    labs(caption = wrap_caption(source_caption), subtitle = subtitle,
+         alt = chart_alt("lines", d, subtitle, digits)) +
+    guides(colour = guide_legend(ncol = 3)) +
+    theme_corporate_design(base_size = chart_base_size, axis.title = element_blank(),
+                           legend.key.width = grid::unit(2.2, "lines"))
+}
+
+# A stack names its parts in a legend under the chart; the parts are also
+# told apart by the white edge between them and their order, which is the
+# order of the legend.
+chart_stacked <- function(keys, labels, subtitle = amount_label, data = wide) {
+  d <- chart_data(keys, labels, scale, data)
+  ggplot(d, aes(x = period_end, y = value, fill = var)) +
+    geom_col(width = 250, colour = "white", linewidth = 0.25) +
+    geom_zeroline() +
+    scale_x_years() +
+    scale_y_continuous(labels = function(x) fmt(x)) +
+    scale_fill_stack() +
+    guides(fill = guide_legend(ncol = 2)) +
+    labs(caption = wrap_caption(source_caption), subtitle = subtitle,
+         alt = chart_alt("stacked", d, subtitle)) +
+    theme_corporate_design(base_size = chart_base_size, axis.title = element_blank())
+}
+```
+
+```{r title, results='asis'}
+typst_document_title(paste0(
+  if (report_lang == "de") "ESEF-Versicherer-Factsheet, " else "ESEF insurer factsheet, ",
+  issuer_name, ", ", years[n_shown]))
+# A cell of a table or of the grid on the cover is narrow, and justified
+# text in it stretches its words apart; it is set ragged.
+cat("\n```{=typst}\n#set text(lang: \"", report_lang, "\")\n",
+    "#show table.cell: set par(justify: false)\n",
+    "#show grid.cell: set par(justify: false)\n```\n\n", sep = "")
+```
+
+```{r cover, results='asis'}
+ts <- function(x) {
+  if (length(x) == 0 || is.na(x)) x <- "–"
+  paste0("\"", typst_escape(as.character(x)), "\"")
+}
+typst_kv <- function(items) {
+  rows <- vapply(seq_along(items), function(i) {
+    paste0("  text(size: 7.5pt, fill: soft, ", ts(names(items)[i]), "),\n",
+           "  text(size: 8.5pt, ", ts(items[[i]]), "),")
+  }, character(1))
+  paste0("#grid(columns: (3.3cm, 1fr), row-gutter: 5.5pt, column-gutter: 6pt,\n",
+         paste(rows, collapse = "\n"), "\n)")
+}
+
+period_range <- paste0(years[1], " – ", years[n_shown])
+
+identity_items <- list()
+identity_items[[tr("Legal entity identifier", "Rechtsträgerkennung")]] <- issuer_lei
+identity_items[[tr("Legal form", "Rechtsform")]] <- text_of("legal_form")
+identity_items[[tr("Domicile", "Sitz")]] <- coalesce(text_of("address"), text_of("domicile"))
+identity_items[[tr("Parent", "Mutterunternehmen")]] <- text_of("parent")
+identity_items[[tr("Reporting currency", "Berichtswährung")]] <- currency
+identity_items[[tr("Financial years", "Geschäftsjahre")]] <- period_range
+identity_items[[tr("Filings read", "Gelesene Einreichungen")]] <-
+  as.character(sum(filings$period_end >= min(wide$period_end)))
+
+summary_items <- list()
+summary_items[[tr("Insurance revenue", "Versicherungsumsatz")]] <-
+  paste(fmt(cur$insurance_revenue / scale), amount_label)
+summary_items[[tr("Insurance service result", "Versicherungstechnisches Ergebnis")]] <-
+  paste(fmt(cur$insurance_service_result / scale), amount_label)
+summary_items[[tr("Insurance service margin", "Versicherungstechnische Marge")]] <-
+  paste0(fmt(cur$service_margin, 1), " %")
+summary_items[[tr("Profit for the year", "Jahresergebnis")]] <-
+  paste(fmt(cur$profit / scale), amount_label)
+summary_items[[tr("Return on equity", "Eigenkapitalrendite")]] <- paste0(fmt(cur$roe, 1), " %")
+summary_items[[tr("Equity to total assets", "Eigenkapitalquote")]] <-
+  paste0(fmt(cur$equity_ratio, 1), " %")
+summary_items[[tr("Earnings per share", "Ergebnis je Aktie")]] <-
+  paste(fmt(cur$eps, 2), currency)
+
+notice <- tr(
+  paste("Compiled from the insurer's own annual financial reports as tagged",
+        "in Inline XBRL and published by filings.xbrl.org, from the facts of",
+        "the primary statements alone. The indicators are computed by this",
+        "factsheet and are not the insurer's own key performance indicators.",
+        "This document is produced by a template of the open-source project",
+        "fincommons and the insurer is an example: it is a summary of",
+        "published accounts, given without warranty as to correctness or",
+        "completeness, without any association with the insurer, and it is",
+        "not investment advice. The disclaimer on the last page applies."),
+  paste("Erstellt aus den Finanzberichten des Versicherers, wie sie in Inline",
+        "XBRL ausgezeichnet und von filings.xbrl.org veröffentlicht wurden,",
+        "allein aus den Fakten der Hauptbestandteile des Abschlusses. Die",
+        "Kennzahlen werden von diesem Factsheet berechnet und sind nicht die",
+        "des Versicherers. Dieses Dokument wird von einer Vorlage des",
+        "Open-Source-Projekts fincommons erzeugt und der Versicherer ist ein",
+        "Beispiel: ohne Gewähr für Richtigkeit und Vollständigkeit, ohne jede",
+        "Verbindung zum Versicherer und keine Anlageberatung. Es gilt der",
+        "Haftungsausschluss auf der letzten Seite."))
+
+cat("```{=typst}\n")
+cat("#set page(numbering: none)\n")
+cat("#let soft = rgb(\"#5C666F\")\n")
+cat("#let rule = rgb(\"#DCE1E5\")\n")
+cat("#let accent = rgb(\"#C10016\")\n\n")
+cat("#v(1.4cm)\n")
+cat("#text(size: 8pt, tracking: 1.6pt, fill: soft, ",
+    ts(toupper(tr("Insurer factsheet · Example", "Versicherer-Factsheet · Beispiel"))),
+    ")\n", sep = "")
+cat("#v(4pt)\n#line(length: 100%, stroke: 1.2pt + accent)\n#v(14pt)\n")
+cat("#text(size: 25pt, weight: \"bold\", ", ts(issuer_name), ")\n", sep = "")
+cat("#v(3pt)\n")
+cat("#text(size: 10.5pt, fill: soft, ",
+    ts(tr("Annual financial reports under IFRS 17 in the European Single Electronic Format",
+          "Finanzberichte nach IFRS 17 im European Single Electronic Format")), ")\n", sep = "")
+cat("#v(28pt)\n")
+cat("#grid(columns: (1fr, 1fr), column-gutter: 16pt,\n")
+cat("  [#text(size: 8pt, weight: \"bold\", ", ts(tr("The insurer", "Der Versicherer")),
+    ")\n  #v(6pt)\n  ", typst_kv(identity_items), "],\n", sep = "")
+cat("  [#text(size: 8pt, weight: \"bold\", ",
+    ts(paste(tr("Financial year", "Geschäftsjahr"), years[n_shown])),
+    ")\n  #v(6pt)\n  ", typst_kv(summary_items), "]\n)\n", sep = "")
+activities <- text_of("activities")
+if (!is.na(activities)) {
+  if (nchar(activities) > 700) activities <- paste0(substr(activities, 1, 700), " …")
+  cat("#v(18pt)\n#text(size: 8pt, weight: \"bold\", ",
+      ts(tr("In the insurer's words", "In den Worten des Versicherers")), ")\n#v(4pt)\n",
+      "#text(size: 8.5pt, style: \"italic\", ", ts(activities), ")\n", sep = "")
+}
+cat("#v(1fr)\n#line(length: 100%, stroke: 0.5pt + rule)\n#v(6pt)\n")
+cat("#text(size: 7pt, fill: soft, ", ts(notice), ")\n", sep = "")
+cat("#v(8pt)\n")
+cat("#text(size: 7pt, fill: soft, ",
+    ts(paste0(tr("Compiled on ", "Erstellt am "),
+              format(Sys.Date(), tr("%d %B %Y", "%d.%m.%Y")), ". ",
+              tr("Source: filings.xbrl.org, XBRL International.",
+                 "Quelle: filings.xbrl.org, XBRL International."))), ")\n", sep = "")
+cat("\n#set page(\n")
+cat("  header: [#set text(size: 7pt, fill: soft)\n",
+    "    #grid(columns: (1fr, auto), ",
+    "[#text(weight: \"bold\", ", ts(issuer_name), ") #h(6pt) ",
+    "#text(", ts(paste(tr("Insurer factsheet", "Versicherer-Factsheet"), "·", period_range)),
+    ")], [#text(", ts(tr("ESEF annual report data", "ESEF-Berichtsdaten")), ")])\n",
+    "    #v(-4pt) #line(length: 100%, stroke: 0.5pt + rule)],\n", sep = "")
+cat("  footer: [#set text(size: 7pt, fill: soft)\n",
+    "    #line(length: 100%, stroke: 0.5pt + rule) #v(-2pt)\n",
+    "    #grid(columns: (1fr, auto), ",
+    "[#text(", ts(tr("Source: ESEF annual financial reports, filings.xbrl.org. Own calculations.",
+                     "Quelle: ESEF-Finanzberichte, filings.xbrl.org. Eigene Berechnungen.")),
+    ")], [#context counter(page).display()])],\n", sep = "")
+cat("  numbering: \"1\",\n)\n")
+cat("```\n")
+```
+
+{{< pagebreak >}}
+
+## `r tr("At a glance", "Auf einen Blick")`
+
+```{r basis, results='asis'}
+cat(tr(
+  paste0("The figures are read from the consolidated financial statements ",
+         issuer_name, " filed in the European Single Electronic Format, from ",
+         "the facts of its primary statements alone, for the financial years ",
+         period_range, " under IFRS 17. Amounts are in ", amount_label, ". A year's ",
+         "figure comes from the latest filing that reports it, so a year restated ",
+         "in the next report shows its restated amount; the page on the tags lists ",
+         "what was restated, and what was corrected. A figure read from a concept ",
+         "of the insurer's own, which has no counterpart in the IFRS taxonomy, is ",
+         "marked †."),
+  paste0("Die Zahlen stammen aus den Konzernabschlüssen, die ", issuer_name,
+         " im European Single Electronic Format eingereicht hat, allein aus den ",
+         "Fakten der Hauptbestandteile, für die Geschäftsjahre ", period_range,
+         " nach IFRS 17. Beträge in ", amount_label, ". Die Zahl eines Jahres ",
+         "stammt aus der letzten Einreichung, die es ausweist, sodass ein im ",
+         "Folgebericht angepasstes Jahr den angepassten Betrag zeigt; die Seite ",
+         "zu den Auszeichnungen nennt, was angepasst und was berichtigt wurde. ",
+         "Eine Zahl aus einem eigenen Konzept des Versicherers ist mit † markiert.")))
+```
+
+```{r glance}
+panel <- tribble(
+  ~key,                        ~en,                                   ~de,                                     ~unit,    ~digits,
+  "insurance_revenue",         "Insurance revenue",                   "Versicherungsumsatz",                   "amount", 0,
+  "insurance_service_result",  "Insurance service result",            "Versicherungstechnisches Ergebnis",     "amount", 0,
+  "profit_before_tax",         "Profit before tax",                   "Ergebnis vor Steuern",                  "amount", 0,
+  "profit",                    "Profit for the year",                 "Jahresergebnis",                        "amount", 0,
+  "profit_owners",             "Profit, owners of the parent",        "Ergebnis, Eigentümer",                  "amount", 0,
+  "eps",                       "Earnings per share",                  "Ergebnis je Aktie",                     "raw",    2,
+  "assets",                    "Total assets",                        "Bilanzsumme",                           "amount", 0,
+  "insurance_liabilities",     "Insurance contract liabilities",      "Versicherungsvertragliche Verbindlichkeiten", "amount", 0,
+  "equity",                    "Equity",                              "Eigenkapital",                          "amount", 0,
+  "service_margin",            "Insurance service margin",            "Versicherungstechnische Marge",         "pct",    1,
+  "roe",                       "Return on equity",                    "Eigenkapitalrendite",                   "pct",    1,
+  "equity_ratio",              "Equity to total assets",              "Eigenkapitalquote",                     "pct",    1
+)
+
+change_of <- function(key, unit) {
+  now <- cur[[key]]
+  before <- prv[[key]]
+  if (is.null(now) || is.na(now) || is.na(before)) return("–")
+  if (unit == "pct") return(paste0(fmt_signed(now - before, 1), " pp"))
+  if (before == 0) return("–")
+  paste0(fmt_signed((now / before - 1) * 100, 1), " %")
+}
+
+temp <- panel %>%
+  rowwise() %>%
+  mutate(item = paste0(if (report_lang == "de") de else en, mark_of(key)),
+         unit_shown = case_when(unit == "amount" ~ amount_label, unit == "pct" ~ "%",
+                                unit == "raw" ~ currency, TRUE ~ ""),
+         before_value = format_line(prv[[key]], unit, digits),
+         latest_value = format_line(cur[[key]], unit, digits),
+         delta = change_of(key, unit)) %>%
+  ungroup() %>%
+  select("item", "unit_shown", "before_value", "latest_value", "delta")
+knitr::kable(temp, col.names = c("", tr("Unit", "Einheit"), years[n_shown - 1],
+                                 years[n_shown], tr("Change", "Veränderung")),
+             align = "llrrr")
+```
+
+```{r glance-chart}
+#| fig-height: 2.4
+#| fig-alt: !expr alt_glance
+chart_glance <- chart_bars(
+  c("insurance_revenue", "insurance_service_result", "profit"),
+  c(tr("Insurance revenue", "Versicherungsumsatz"),
+    tr("Insurance service result", "Versicherungstechnisches Ergebnis"),
+    tr("Profit for the year", "Jahresergebnis")))
+alt_glance <- get_alt_text(chart_glance)
+chart_glance
+```
+
+{{< pagebreak >}}
+
+## `r tr("Profit or loss", "Gewinn- und Verlustrechnung")`
+
+```{r income-statement}
+render_lines(line_spec(
+  ~key,                        ~en,                                                   ~de,                                                     ~unit,    ~digits, ~sign, ~style,
+  "insurance_revenue",         "Insurance revenue",                                   "Versicherungsumsatz",                                   "amount", 1, 1,  "total",
+  "insurance_service_expenses", "Insurance service expenses",                         "Versicherungstechnischer Aufwand",                      "amount", 1, -1, "",
+  "reinsurance_result",        "Net result from reinsurance contracts held",          "Ergebnis aus gehaltenen Rückversicherungsverträgen",    "amount", 1, 1,  "",
+  "insurance_service_result",  "Insurance service result",                            "Versicherungstechnisches Ergebnis",                     "amount", 1, 1,  "total",
+  "interest_revenue",          "Interest revenue at effective interest",              "Zinserträge nach der Effektivzinsmethode",              "amount", 1, 1,  "sub",
+  "fvtpl_gains",               "Gains on financial assets at fair value through profit or loss", "Gewinne aus finanziellen Vermögenswerten zum beizulegenden Zeitwert", "amount", 1, 1, "sub",
+  "investment_result",         "Investment result",                                   "Kapitalanlageergebnis",                                 "amount", 1, 1,  "",
+  "insurance_finance",         "Insurance finance income or expenses, contracts issued", "Versicherungstechnisches Finanzergebnis, ausgegebene Verträge", "amount", 1, 1, "",
+  "reinsurance_finance",       "Finance income or expenses, reinsurance contracts held", "Finanzergebnis, gehaltene Rückversicherungsverträge",   "amount", 1, 1,  "",
+  "associates_result",         "Share of profit of associates",                       "Ergebnis aus assoziierten Unternehmen",                 "amount", 1, 1,  "",
+  "financial_result",          "Financial result",                                    "Finanzergebnis",                                        "amount", 1, 1,  "total",
+  "other_income",              "Other income",                                        "Sonstige Erträge",                                      "amount", 1, 1,  "",
+  "other_expense",             "Other expenses",                                      "Sonstige Aufwendungen",                                 "amount", 1, -1, "",
+  "operating_result",          "Business operating result",                           "Operatives Ergebnis",                                   "amount", 1, 1,  "total",
+  "finance_costs",             "Finance costs",                                       "Finanzierungsaufwand",                                  "amount", 1, -1, "",
+  "goodwill_impairment",       "Impairment of goodwill",                              "Wertminderung des Firmenwerts",                         "amount", 1, -1, "",
+  "profit_before_tax",         "Profit before tax",                                   "Ergebnis vor Steuern",                                  "amount", 1, 1,  "total",
+  "income_tax",                "Income tax",                                          "Ertragsteuern",                                         "amount", 1, -1, "",
+  "profit",                    "Profit for the year",                                 "Jahresergebnis",                                        "amount", 1, 1,  "total",
+  "profit_nci",                "Non-controlling interests",                           "Nicht beherrschende Anteile",                           "amount", 1, 1,  "sub",
+  "profit_owners",             "Owners of the parent",                                "Eigentümer des Mutterunternehmens",                     "amount", 1, 1,  "sub"),
+  unit_header = amount_label)
+```
+
+```{r margins-chart}
+#| fig-height: 2.6
+#| fig-alt: !expr alt_margins
+chart_margins <- chart_lines(
+  c("service_margin", "pbt_margin", "roe"),
+  c(tr("Insurance service margin", "Versicherungstechnische Marge"),
+    tr("Profit before tax to insurance revenue", "Ergebnis vor Steuern zu Versicherungsumsatz"),
+    tr("Return on equity", "Eigenkapitalrendite")), digits = 0)
+alt_margins <- get_alt_text(chart_margins)
+chart_margins
+```
+
+```{r income-text, results='asis'}
+cat(tr(
+  paste0("The insurance service result is what the insurance business earns before ",
+         "investments: the insurance revenue less the expenses of serving the ",
+         "contracts and the net cost of reinsurance. The financial result puts ",
+         "what the investments earn against the interest that accretes on the ",
+         "insurance liabilities. ",
+         if (nrow(extension_used))
+           "The lines marked † are subtotals the insurer presents under concepts of its own."
+         else ""),
+  paste0("Das versicherungstechnische Ergebnis ist, was das Versicherungsgeschäft vor ",
+         "Kapitalanlagen verdient: Versicherungsumsatz abzüglich des Aufwands aus ",
+         "den Verträgen und der Nettokosten der Rückversicherung. Das Finanzergebnis ",
+         "stellt den Ertrag der Kapitalanlagen der Aufzinsung der ",
+         "Versicherungsverbindlichkeiten gegenüber. ",
+         if (nrow(extension_used))
+           "Die mit † markierten Zeilen sind Zwischensummen, die der Versicherer unter eigenen Konzepten ausweist."
+         else "")))
+```
+
+{{< pagebreak >}}
+
+## `r tr("Indicators", "Kennzahlen")`
+
+```{r ratios}
+render_lines(line_spec(
+  ~key,                       ~en,                                     ~de,                                            ~unit,    ~digits,
+  "revenue_growth",           "Insurance revenue, growth",             "Versicherungsumsatz, Wachstum",                "signed", 1,
+  "service_margin",           "Insurance service margin",              "Versicherungstechnische Marge",                "pct",    1,
+  "service_expense_ratio",    "Insurance service expense ratio",       "Versicherungstechnische Aufwandsquote",        "pct",    1,
+  "reinsurance_cost_ratio",   "Net reinsurance cost ratio",            "Nettokostenquote der Rückversicherung",        "pct",    1,
+  "net_service_ratio",        "Net insurance service ratio",           "Versicherungstechnische Nettoquote",           "pct",    1,
+  "insurance_finance_ratio",  "Insurance finance expense ratio",       "Versicherungstechnische Finanzaufwandsquote",  "pct",    1,
+  "interest_yield",           "Interest yield on financial assets",    "Zinsrendite der finanziellen Vermögenswerte",  "pct",    1,
+  "pbt_margin",               "Profit before tax to insurance revenue", "Ergebnis vor Steuern zu Versicherungsumsatz", "pct",    1,
+  "tax_rate",                 "Effective tax rate",                    "Effektiver Steuersatz",                        "pct",    1,
+  "roe",                      "Return on equity",                      "Eigenkapitalrendite",                          "pct",    1,
+  "roa",                      "Return on assets",                      "Gesamtkapitalrendite",                         "pct",    2,
+  "equity_ratio",             "Equity to total assets",                "Eigenkapitalquote",                            "pct",    1,
+  "liabilities_to_equity",    "Insurance liabilities to equity",       "Versicherungsverbindlichkeiten zu Eigenkapital", "times", 1),
+  unit_header = "%", drop_empty = FALSE)
+```
+
+```{r definitions, results='asis'}
+definitions <- tribble(
+  ~en, ~de,
+  "**Insurance service margin** -- the insurance service result over the insurance revenue.",
+  "**Versicherungstechnische Marge** -- versicherungstechnisches Ergebnis über Versicherungsumsatz.",
+  "**Insurance service expense ratio** -- the insurance service expenses over the insurance revenue. **Net reinsurance cost ratio** -- the net expense from reinsurance contracts held, before their finance income, over the insurance revenue.",
+  "**Versicherungstechnische Aufwandsquote** -- versicherungstechnischer Aufwand über Versicherungsumsatz. **Nettokostenquote der Rückversicherung** -- Nettoaufwand aus gehaltenen Rückversicherungsverträgen vor deren Finanzergebnis über Versicherungsumsatz.",
+  "**Net insurance service ratio** -- the two together, over all lines of business. It is not the combined ratio an insurer reports for property and casualty, which the primary statements do not show.",
+  "**Versicherungstechnische Nettoquote** -- beide zusammen, über alle Sparten. Sie ist nicht die Schaden-Kosten-Quote, die ein Versicherer für die Schaden- und Unfallversicherung berichtet und die die Hauptbestandteile nicht zeigen.",
+  "**Insurance finance expense ratio** -- the insurance finance expenses of the contracts issued, in profit or loss, over the average insurance contract liabilities. **Interest yield** -- the interest revenue at effective interest over the average financial assets.",
+  "**Versicherungstechnische Finanzaufwandsquote** -- versicherungstechnischer Finanzaufwand der ausgegebenen Verträge in der GuV über den durchschnittlichen versicherungsvertraglichen Verbindlichkeiten. **Zinsrendite** -- Zinserträge nach der Effektivzinsmethode über den durchschnittlichen finanziellen Vermögenswerten.",
+  "**Return on equity** -- the profit attributable to the owners of the parent over the average of their equity at the start and the end of the year. **Return on assets** -- the profit for the year over the average total assets.",
+  "**Eigenkapitalrendite** -- Ergebnis der Eigentümer über dem Durchschnitt ihres Eigenkapitals zu Jahresbeginn und Jahresende. **Gesamtkapitalrendite** -- Jahresergebnis über der durchschnittlichen Bilanzsumme.",
+  "**Not shown** -- the contractual service margin and the solvency ratio, which an insurer discloses in its notes and in its solvency and financial condition report and does not tag in the primary statements.",
+  "**Nicht gezeigt** -- die vertragliche Servicemarge und die Solvenzquote, die ein Versicherer im Anhang und im Bericht über Solvabilität und Finanzlage angibt und nicht in den Hauptbestandteilen auszeichnet.")
+cat(paste0("- ", if (report_lang == "de") definitions$de else definitions$en, collapse = "\n"))
+```
+
+{{< pagebreak >}}
+
+## `r tr("Financial position", "Vermögenslage")`
+
+```{r balance-sheet}
+render_lines(line_spec(
+  ~key,                      ~en,                                          ~de,                                              ~unit,    ~digits, ~style,
+  "intangibles_all",         "Goodwill and other intangible assets",       "Firmenwert und sonstige immaterielle Vermögenswerte", "amount", 1, "",
+  "financial_assets",        "Financial assets",                           "Finanzielle Vermögenswerte",                     "amount", 1, "",
+  "investment_property",     "Investment property",                        "Als Finanzinvestition gehaltene Immobilien",     "amount", 1, "",
+  "equity_method",           "Investments in associates",                  "At-equity-Beteiligungen",                        "amount", 1, "",
+  "reinsurance_assets",      "Reinsurance contract assets",                "Vermögenswerte aus Rückversicherungsverträgen",  "amount", 1, "",
+  "insurance_assets",        "Insurance contract assets",                  "Vermögenswerte aus Versicherungsverträgen",      "amount", 1, "",
+  "cash",                    "Cash and cash equivalents",                  "Zahlungsmittel",                                 "amount", 1, "",
+  "other_assets",            "Other assets",                               "Sonstige Vermögenswerte",                        "amount", 1, "",
+  "assets",                  "Total assets",                               "Bilanzsumme",                                    "amount", 1, "total",
+  "equity_owners",           "Equity of the owners of the parent",         "Eigenkapital der Eigentümer",                    "amount", 1, "",
+  "nci",                     "Non-controlling interests",                  "Nicht beherrschende Anteile",                    "amount", 1, "",
+  "equity",                  "Equity",                                     "Eigenkapital",                                   "amount", 1, "total",
+  "insurance_liabilities",   "Insurance contract liabilities",             "Versicherungsvertragliche Verbindlichkeiten",    "amount", 1, "",
+  "reinsurance_liabilities", "Reinsurance contract liabilities",           "Verbindlichkeiten aus Rückversicherungsverträgen", "amount", 1, "",
+  "financial_liabilities",   "Financial liabilities, subordinated included", "Finanzielle Verbindlichkeiten, inkl. nachrangiger", "amount", 1, "",
+  "provisions",              "Provisions",                                 "Rückstellungen",                                 "amount", 1, "",
+  "other_liabilities",       "Other liabilities",                          "Sonstige Verbindlichkeiten",                     "amount", 1, "",
+  "equity_and_liabilities",  "Total equity and liabilities",               "Summe Eigenkapital und Schulden",                "amount", 1, "total"),
+  unit_header = amount_label)
+```
+
+```{r assets-chart}
+#| fig-height: 2.9
+#| fig-alt: !expr alt_assets
+wide <- wide %>% mutate(other_assets_all = intangibles_all + coalesce(cash, 0) + other_assets,
+                        property_and_associates = coalesce(investment_property, 0) + coalesce(equity_method, 0),
+                        other_funding = equity_and_liabilities - equity - coalesce(insurance_liabilities, 0))
+chart_assets <- chart_stacked(
+  c("financial_assets", "property_and_associates", "contract_assets", "other_assets_all"),
+  c(tr("Financial assets", "Finanzielle Vermögenswerte"),
+    tr("Investment property and associates", "Immobilien und Beteiligungen"),
+    tr("Reinsurance and insurance contract assets", "Vermögenswerte aus Verträgen"),
+    tr("Other assets", "Sonstige Vermögenswerte")),
+  subtitle = paste(tr("Assets,", "Aktiva,"), amount_label))
+alt_assets <- get_alt_text(chart_assets)
+chart_assets
+```
+
+```{r bs-text, results='asis'}
+cat(tr(
+  "The other assets and the other liabilities are the remainder of the total: receivables, tax assets and liabilities, right-of-use assets, payables and the like.",
+  "Sonstige Vermögenswerte und Verbindlichkeiten sind der Rest der Summe: Forderungen, Steuern, Nutzungsrechte, Verbindlichkeiten aus Lieferungen und Ähnliches."))
+```
+
+{{< pagebreak >}}
+
+## `r tr("Cash flows and per share", "Cashflows und je Aktie")`
+
+```{r cash-flow}
+render_lines(line_spec(
+  ~key,                  ~en,                                             ~de,                                             ~unit,    ~digits, ~sign, ~style,
+  "operating_cash_flow", "Cash flow from operating activities",           "Cashflow aus der Betriebstätigkeit",            "amount", 1, 1,  "",
+  "investing_cash_flow", "Cash flow from investing activities",           "Cashflow aus der Investitionstätigkeit",        "amount", 1, 1,  "",
+  "financing_cash_flow", "Cash flow from financing activities",           "Cashflow aus der Finanzierungstätigkeit",       "amount", 1, 1,  "",
+  "dividends_paid",      "Dividends paid",                                "Gezahlte Dividenden",                           "amount", 1, -1, "sub",
+  "cash_change",         "Change in cash before exchange differences",    "Veränderung der Zahlungsmittel vor Wechselkurseffekten", "amount", 1, 1, "total"),
+  unit_header = amount_label)
+```
+
+```{r per-share-table}
+render_lines(line_spec(
+  ~key,     ~en,                                        ~de,                                         ~unit, ~digits,
+  "eps",    "Earnings per share",                       "Ergebnis je Aktie",                         "raw", 2,
+  "dps",    "Dividend per share proposed for the year", "Vorgeschlagene Dividende je Aktie",         "raw", 2,
+  "payout", "Payout ratio, %",                          "Ausschüttungsquote, %",                     "pct", 1,
+  "bvps",   "Book value per share",                     "Buchwert je Aktie",                         "raw", 2),
+  unit_header = currency, drop_empty = FALSE)
+```
+
+```{r per-share-text, results='asis'}
+cat(tr(
+  paste0("The book value per share is the equity of the owners of the parent over ",
+         if (is.na(n_shares)) "a number of shares the reports give no means to derive"
+         else paste(fmt(n_shares / 1e6, 1), "million shares"),
+         ". The number of shares is not tagged; it is derived as the proposed ",
+         "dividend over the proposed dividend per share. The earnings per share are ",
+         "as reported, after the coupon on any hybrid capital, so they are not the ",
+         "profit over the shares. The payout ratio is the proposed dividend per ",
+         "share over the earnings per share."),
+  paste0("Der Buchwert je Aktie ist das Eigenkapital der Eigentümer über ",
+         if (is.na(n_shares)) "einer Aktienzahl, die sich aus den Berichten nicht ableiten lässt"
+         else paste(fmt(n_shares / 1e6, 1), "Mio. Aktien"),
+         ". Die Aktienzahl ist nicht ausgezeichnet; sie wird als vorgeschlagene ",
+         "Dividende über der vorgeschlagenen Dividende je Aktie abgeleitet. Das ",
+         "Ergebnis je Aktie ist das berichtete, nach dem Kupon auf Hybridkapital. ",
+         "Die Ausschüttungsquote ist die vorgeschlagene Dividende je Aktie über dem ",
+         "Ergebnis je Aktie.")))
+```
+
+{{< pagebreak >}}
+
+## `r tr("Beside other insurers", "Im Vergleich mit anderen Versicherern")`
+
+```{r peers}
+# Every insurer of the lake whose filings tag an insurance revenue for the
+# issuer's latest year, read by the same steps from concepts of the IFRS
+# taxonomy alone, so that a ratio is compared with a ratio computed the same
+# way. Ratios hold across currencies, so a panel may mix them.
+insurer_leis <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(concept == "ifrs-full:InsuranceRevenue") %>%
+  select("lei", "country") %>%
+  distinct() %>%
+  collect()
+if (nzchar(peer_countries)) {
+  wanted <- trimws(strsplit(peer_countries, ",")[[1]])
+  insurer_leis <- insurer_leis %>% filter(country %in% wanted | lei == issuer_lei)
+}
+peer_filings_all <- open_dataset(file.path(path_silver, "filings")) %>%
+  filter(lei %in% insurer_leis$lei) %>%
+  collect()
+peer_facts_all <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(lei %in% insurer_leis$lei) %>%
+  collect()
+peer_filings <- choose_filings(peer_filings_all, unique(peer_facts_all$filing))
+peer_facts <- peer_facts_all %>% filter(filing %in% peer_filings$filing)
+core_lookup <- lookup %>% filter(!extension)
+peer_wide <- derive(wide_of(
+  tag_figures(fix_swapped_service_result(statement_facts(peer_facts))$facts, core_lookup),
+  names(concepts))) %>%
+  # A bank that tags an insurance revenue of nil, as one in the lake does,
+  # is not an insurer; an insurer states its insurance service result.
+  filter(format(period_end, "%Y") == format(max_date, "%Y"),
+         coalesce(insurance_revenue, 0) > 0, !is.na(insurance_service_result))
+
+names_of <- peer_filings %>%
+  group_by(lei) %>%
+  slice_max(period_end, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  select(lei, name, country)
+peer_wide <- peer_wide %>%
+  left_join(names_of, by = "lei") %>%
+  mutate(short = sub(" (AG|N\\.V\\.|Ltd\\.|SE|S\\.A\\.|plc|PLC|Aktiengesellschaft).*$", "", name),
+         short = ifelse(nchar(short) > 28, paste0(substr(short, 1, 27), "…"), short),
+         short = paste0(short, " (", country, ")"),
+         is_issuer = lei == issuer_lei) %>%
+  arrange(desc(is_issuer), desc(insurance_revenue))
+
+# Short column heads, so that the names of the insurers keep their width;
+# each indicator is defined on the page of indicators.
+peer_keys <- tribble(
+  ~key,                     ~en,               ~de,
+  "revenue_growth",         "Revenue growth",  "Umsatzwachstum",
+  "service_margin",         "Service margin",  "Marge",
+  "reinsurance_cost_ratio", "Reinsurance cost", "Rückversicherung",
+  "pbt_margin",             "PBT margin",      "Vorsteuermarge",
+  "tax_rate",               "Tax rate",        "Steuersatz",
+  "roe",                    "ROE",             "EK-Rendite",
+  "equity_ratio",           "Equity ratio",    "EK-Quote")
+temp <- tibble(insurer = peer_wide$short)
+for (i in seq_len(nrow(peer_keys))) {
+  temp[[if (report_lang == "de") peer_keys$de[i] else peer_keys$en[i]]] <-
+    fmt(peer_wide[[peer_keys$key[i]]], 1)
+}
+temp$insurer <- ifelse(peer_wide$is_issuer, paste0("**", temp$insurer, "**"), temp$insurer)
+# The insurers stand in the rows and the indicators in the columns, so that
+# a panel of any size fits the width of the page.
+knitr::kable(temp, col.names = c(paste0(tr("Insurer", "Versicherer"), ", ", format(max_date, "%Y"), ", %"),
+                                 names(temp)[-1]),
+             align = paste0("l", strrep("r", ncol(temp) - 1)))
+```
+
+```{r peers-chart}
+#| fig-height: 2.6
+#| fig-alt: !expr alt_peers
+d <- peer_wide %>%
+  select(short, is_issuer, service_margin, roe, equity_ratio) %>%
+  pivot_longer(c(service_margin, roe, equity_ratio), names_to = "var") %>%
+  mutate(var = factor(var, levels = c("service_margin", "roe", "equity_ratio"),
+                      labels = c(tr("Service margin, %", "Marge, %"),
+                                 tr("Return on equity, %", "Eigenkapitalrendite, %"),
+                                 tr("Equity ratio, %", "Eigenkapitalquote, %"))),
+         short = factor(short, levels = rev(peer_wide$short)),
+         who = ifelse(is_issuer, tr("The insurer", "Der Versicherer"), tr("Other insurers", "Andere Versicherer")))
+chart_peers <- ggplot(d, aes(x = value, y = short, fill = who)) +
+  geom_col(width = 0.7) +
+  facet_wrap(~var, scales = "free_x") +
+  scale_fill_manual(values = c(palette_accessible[2], palette_accessible[1]),
+                    breaks = c(tr("The insurer", "Der Versicherer"), tr("Other insurers", "Andere Versicherer"))) +
+  labs(caption = wrap_caption(source_caption),
+       alt = paste0(tr("Bar charts of three indicators for ", "Balkendiagramme dreier Kennzahlen für "),
+                    nrow(peer_wide), tr(" insurers in ", " Versicherer in "), format(max_date, "%Y"), ": ",
+                    paste(vapply(seq_len(nrow(peer_wide)), function(i)
+                      paste0(peer_wide$short[i], " ", fmt(peer_wide$service_margin[i], 1), " / ",
+                             fmt(peer_wide$roe[i], 1), " / ", fmt(peer_wide$equity_ratio[i], 1)),
+                      character(1)), collapse = "; "), ".")) +
+  theme_corporate_design(base_size = chart_base_size, axis.title = element_blank())
+alt_peers <- get_alt_text(chart_peers)
+chart_peers
+```
+
+```{r peers-text, results='asis'}
+countries <- sort(unique(peer_wide$country))
+cat(tr(
+  paste0("The panel holds every insurer of the lake whose ESEF filings tag an ",
+         "insurance revenue under IFRS 17 for ", format(max_date, "%Y"), ", ",
+         nrow(peer_wide), " in all, from ", paste(countries, collapse = ", "),
+         ". It is not a sector in the strict sense: an insurer writing mainly life ",
+         "and pension business earns its result differently from a composite or ",
+         "a property and casualty insurer, and its insurance service margin and ",
+         "its equity ratio mean something else. Every figure is derived from ",
+         "concepts of the IFRS taxonomy alone. An insurer with equity instruments ",
+         "beside the equity of the parent and the non-controlling interests, such ",
+         "as hybrid capital, has its return on equity divided by the equity of the ",
+         "parent as it tags it."),
+  paste0("Das Panel umfasst jeden Versicherer im Data Lake, dessen ESEF-Einreichungen ",
+         "für ", format(max_date, "%Y"), " einen Versicherungsumsatz nach IFRS 17 ",
+         "auszeichnen, insgesamt ", nrow(peer_wide), ", aus ",
+         paste(countries, collapse = ", "), ". Es ist keine Branche im engen Sinn: ",
+         "ein Lebensversicherer verdient sein Ergebnis anders als ein ",
+         "Kompositversicherer, und Marge und Eigenkapitalquote bedeuten bei ihm ",
+         "anderes. Jede Zahl stammt allein aus Konzepten der IFRS-Taxonomie.")))
+```
+
+{{< pagebreak >}}
+
+## `r tr("The tags", "Die Auszeichnungen")`
+
+```{r corrections, results='asis'}
+notes <- c(
+  if (nrow(corrections)) paste0("`", corrections$filing, "`: ", corrections$note),
+  if (nrow(scale_notes)) scale_notes$note,
+  if (nrow(paid_notes)) paid_notes$note)
+cat("**", tr("What was corrected or left out.", "Was berichtigt oder weggelassen wurde."), "**\n\n", sep = "")
+if (length(notes)) {
+  cat(paste0("- ", notes, collapse = "\n"), "\n\n")
+} else {
+  cat(tr("Nothing.", "Nichts."), "\n\n")
+}
+```
+
+```{r restated, results='asis'}
+restated_keys <- c(insurance_revenue = tr("Insurance revenue", "Versicherungsumsatz"),
+                   insurance_service_result = tr("Insurance service result", "Versicherungstechnisches Ergebnis"),
+                   profit = tr("Profit for the year", "Jahresergebnis"),
+                   equity = tr("Equity", "Eigenkapital"),
+                   insurance_liabilities = tr("Insurance contract liabilities", "Versicherungsvertragliche Verbindlichkeiten"),
+                   assets = tr("Total assets", "Bilanzsumme"))
+rows <- list()
+for (k in names(restated_keys)) {
+  for (i in seq_len(n_shown)) {
+    pe <- wide$period_end[i]
+    a <- first_wide[[k]][first_wide$period_end == pe]
+    b <- wide[[k]][i]
+    if (length(a) == 1 && !is.na(a) && !is.na(b) && abs(a - b) > scale / 20) {
+      rows[[length(rows) + 1]] <- tibble(item = restated_keys[[k]], year = wide$year[i],
+                                         first = fmt(a / scale, 1), latest = fmt(b / scale, 1),
+                                         change = fmt_signed((b - a) / scale, 1))
+    }
+  }
+}
+cat("**", tr("Restated years.", "Angepasste Jahre."), "** ",
+    tr("A figure as the year's own filing first reported it, and as the latest filing that reports the year gives it, after the corrections above.",
+       "Eine Zahl, wie die Einreichung des Jahres sie zuerst berichtete und wie die letzte Einreichung sie nennt, nach den Berichtigungen oben."),
+    "\n\n", sep = "")
+if (length(rows)) {
+  print(knitr::kable(bind_rows(rows),
+                     col.names = c("", tr("Year", "Jahr"), tr("First reported", "Zuerst berichtet"),
+                                   tr("Latest", "Zuletzt"), tr("Change", "Veränderung")),
+                     align = "lrrrr"))
+} else {
+  cat(tr("None.", "Keine."), "\n")
+}
+```
+
+```{r checks, results='asis'}
+# The statements state each of these as the sum of the others. A difference
+# points at a tag to look at before the figure is used.
+checks <- wide %>%
+  transmute(year,
+            diff_balance = assets - equity_and_liabilities,
+            diff_service = insurance_service_result - insurance_revenue +
+              insurance_service_expenses - reinsurance_result,
+            diff_profit = profit - profit_before_tax + income_tax,
+            diff_owners = profit - profit_owners - coalesce(profit_nci, 0),
+            diff_ci = comprehensive_income - profit - oci)
+check_rows <- tribble(
+  ~key,           ~en,                                                                    ~de,
+  "diff_balance", "Total assets less total equity and liabilities",                       "Aktiva abzüglich Passiva",
+  "diff_service", "Insurance service result less revenue, service expenses and reinsurance", "Versicherungstechnisches Ergebnis abzüglich Umsatz, Aufwand und Rückversicherung",
+  "diff_profit",  "Profit less profit before tax plus the tax",                           "Jahresergebnis abzüglich Vorsteuerergebnis plus Steuern",
+  "diff_owners",  "Profit less the owners' and the non-controlling share",                "Jahresergebnis abzüglich Anteile",
+  "diff_ci",      "Comprehensive income less profit and other comprehensive income",      "Gesamtergebnis abzüglich Jahresergebnis und sonstiges Ergebnis")
+temp <- tibble(item = if (report_lang == "de") check_rows$de else check_rows$en)
+for (i in seq_len(n_shown)) {
+  value <- unlist(checks[i, check_rows$key])
+  value[!is.na(value) & abs(value) < scale / 100] <- 0
+  temp[[years[i]]] <- fmt(value / scale, 1)
+}
+cat("**", tr("Do the statements add up?", "Gehen die Abschlüsse auf?"), "** ",
+    tr("Each line should be nil.", "Jede Zeile sollte null sein."), "\n\n", sep = "")
+print(knitr::kable(temp, col.names = c(amount_label, years), align = paste0("l", strrep("r", n_shown))))
+```
+
+```{r extensions, results='asis'}
+n_concepts <- facts %>%
+  filter(filing %in% filings$filing[filings$period_end >= min(wide$period_end)],
+         is.na(dimensions)) %>%
+  distinct(concept)
+n_own <- sum(!grepl("^ifrs-full:", n_concepts$concept))
+cat("\n", tr(
+  paste0("Of the ", nrow(n_concepts), " concepts the insurer tags in the primary ",
+         "statements of these filings, ", n_own, " are its own. ",
+         if (nrow(extension_used))
+           paste0("Used on these pages, and marked †: ",
+                  paste0("`", extension_used$concept, "`", collapse = ", "), ".")
+         else "None is used on these pages."),
+  paste0("Von den ", nrow(n_concepts), " Konzepten, die der Versicherer in den ",
+         "Hauptbestandteilen dieser Einreichungen auszeichnet, sind ", n_own, " eigene. ",
+         if (nrow(extension_used))
+           paste0("Auf diesen Seiten verwendet und mit † markiert: ",
+                  paste0("`", extension_used$concept, "`", collapse = ", "), ".")
+         else "Keines wird auf diesen Seiten verwendet.")), "\n", sep = "")
+```
+
+{{< pagebreak >}}
+
+## `r tr("The filings behind the figures", "Die Einreichungen hinter den Zahlen")`
+
+```{r filings-table}
+temp <- filings_all %>%
+  filter(period_end >= min(wide$period_end) - 1) %>%
+  arrange(desc(period_end), filing) %>%
+  transmute(filing,
+            period_end = format(period_end, "%Y-%m-%d"),
+            lang = coalesce(lang, ""),
+            used = ifelse(filing %in% filings$filing, tr("yes", "ja"), ""),
+            errors = coalesce(errors, 0L),
+            warnings = coalesce(warnings, 0L))
+knitr::kable(temp, col.names = c(tr("Filing", "Einreichung"), tr("Period end", "Stichtag"),
+                                 tr("Language", "Sprache"), tr("Used", "Verwendet"),
+                                 tr("Errors", "Fehler"), tr("Warnings", "Warnungen")),
+             align = "lllcrr")
+```
+
+```{r sources, results='asis'}
+cat(tr(
+  paste0("The reports are the insurer's own publications, collected from ",
+         "filings.xbrl.org, the repository XBRL International runs, which ",
+         "gathers the filings of the officially appointed mechanisms of the ",
+         "member states. Where a report was filed more than once, the filing used ",
+         "is the one in the language of the factsheet with the fewest validation ",
+         "errors. The figures were read into the data lake by the `esef` module ",
+         "of fincommons and this factsheet reads them from its Silver layer."),
+  paste0("Die Berichte sind eigene Veröffentlichungen des Versicherers, bezogen von ",
+         "filings.xbrl.org, dem Repositorium von XBRL International, das die ",
+         "Einreichungen der amtlich bestellten Systeme der Mitgliedstaaten sammelt. ",
+         "Wurde ein Bericht mehrfach eingereicht, wird die Einreichung in der ",
+         "Sprache des Factsheets mit den wenigsten Validierungsfehlern verwendet. ",
+         "Die Zahlen wurden mit dem Modul `esef` von fincommons in den Data Lake ",
+         "geladen und von dessen Silver-Schicht gelesen.")))
+```
+
+{{< pagebreak >}}
+
+## `r tr("Disclaimer", "Haftungsausschluss")`
+
+```{=typst}
+#set text(size: 8pt)
+```
+
+```{r disclaimer, results='asis'}
+# The disclaimer of the factsheet on an industrial issuer, with one change:
+# a figure here is the latest the insurer reported for its year, not the
+# first, and the paragraph on correctness says so.
+cat(tr(
+  paste0(
+    "**An example, not a service.** This document is produced by a template ",
+    "of the open-source project fincommons, which is published to show what ",
+    "the annual financial reports filed in the European Single Electronic ",
+    "Format contain and how they can be read. The insurer is an example, ",
+    "chosen because its filings are public. The document is not a financial ",
+    "product, not a research publication, not an investor communication and ",
+    "not a service rendered to anyone. It is produced automatically, no one ",
+    "reviews it before it is produced, and whoever renders or passes it on ",
+    "is responsible for what they do with it.\n\n",
+    "**No warranty as to correctness.** The template and this document are ",
+    "provided as is and without warranty of any kind, express or implied, ",
+    "including as to accuracy, absence of errors, merchantability or ",
+    "fitness for any purpose. A figure can be wrong because the report it was ",
+    "read from tagged it wrongly, because a concept of the taxonomy was used ",
+    "for something other than what is assumed here, because the repository's ",
+    "copy of a filing is faulty, or because a figure derived on these pages ",
+    "is derived differently from the way the insurer derives the figure it ",
+    "calls by that name. Where a tag is plainly wrong, the page on the tags ",
+    "says what was corrected. The audited financial statements of the insurer ",
+    "are the authoritative source and prevail wherever they differ from ",
+    "anything shown here. A figure is shown as the latest report gives it for ",
+    "its year, so a column need not agree with what the year's own report first ",
+    "stated.\n\n",
+    "**No warranty as to completeness.** These pages hold what the primary ",
+    "statements tag and nothing beyond it: the notes, the management report, ",
+    "the solvency and financial condition report and every non-financial ",
+    "disclosure are not in here. Nothing may be inferred from the absence of ",
+    "a figure.\n\n",
+    "**No association.** Neither this document, nor the template, nor ",
+    "whoever compiled either is associated with, affiliated to, endorsed, ",
+    "authorised, sponsored, commissioned or reviewed by the insurer, by XBRL ",
+    "International, by the officially appointed mechanism of any member ",
+    "state or by any other body named on these pages. The names of insurers ",
+    "are used only to identify publicly available documents.\n\n",
+    "**No advice and no reliance.** Nothing here is investment, legal, tax ",
+    "or accounting advice, an offer, a solicitation or a recommendation to ",
+    "buy, to hold or to sell any financial instrument, and nothing here ",
+    "should be relied upon for such a decision or for any other purpose.\n\n",
+    "**No liability.** To the extent the applicable law permits, the ",
+    "authors and contributors of the template and whoever made this ",
+    "document available accept no liability for any direct or indirect ",
+    "damage of any kind arising out of the template, out of this document ",
+    "or out of the use of either. The template is distributed under the ",
+    "European Union Public Licence, version 1.2, whose Articles 7 and 8 ",
+    "disclaim warranty and liability, and this notice is to be read with ",
+    "them; where such a disclaimer is void under the applicable law, it ",
+    "applies as far as that law allows."),
+  paste0(
+    "**Ein Beispiel, keine Dienstleistung.** Dieses Dokument wird von einer ",
+    "Vorlage des Open-Source-Projekts fincommons erzeugt, die zeigen soll, ",
+    "was die im European Single Electronic Format eingereichten ",
+    "Finanzberichte enthalten und wie sie gelesen werden können. Der ",
+    "Versicherer ist ein Beispiel, gewählt weil seine Einreichungen ",
+    "öffentlich sind. Das Dokument ist kein Finanzprodukt, keine ",
+    "Finanzanalyse, keine Mitteilung an Anleger und keine Dienstleistung. Es ",
+    "wird automatisch erzeugt, niemand prüft es davor, und wer es erzeugt ",
+    "oder weitergibt, ist selbst dafür verantwortlich.\n\n",
+    "**Keine Gewähr für die Richtigkeit.** Die Vorlage und dieses Dokument ",
+    "werden ohne jede Gewähr bereitgestellt. Eine Zahl kann falsch sein, weil ",
+    "der Bericht sie falsch ausgezeichnet hat, weil ein Konzept der Taxonomie ",
+    "anders verwendet wurde als hier angenommen, weil die Kopie einer ",
+    "Einreichung fehlerhaft ist, oder weil eine hier abgeleitete Zahl anders ",
+    "abgeleitet wird als die gleichnamige des Versicherers. Wo eine ",
+    "Auszeichnung offensichtlich falsch ist, nennt die Seite zu den ",
+    "Auszeichnungen die Berichtigung. Maßgeblich sind die geprüften ",
+    "Abschlüsse des Versicherers. Eine Zahl wird so gezeigt, wie der letzte ",
+    "Bericht sie für ihr Jahr nennt.\n\n",
+    "**Keine Gewähr für die Vollständigkeit.** Diese Seiten enthalten, was ",
+    "die Hauptbestandteile auszeichnen, und nichts darüber hinaus. Aus dem ",
+    "Fehlen einer Zahl ist nichts zu schließen.\n\n",
+    "**Keine Verbindung.** Weder dieses Dokument noch die Vorlage noch wer ",
+    "eines von beiden erstellt hat steht in einer Verbindung zum ",
+    "Versicherer, zu XBRL International oder zu einer anderen hier genannten ",
+    "Stelle.\n\n",
+    "**Keine Beratung.** Nichts hiervon ist eine Anlage-, Rechts-, Steuer- ",
+    "oder Bilanzierungsberatung oder eine Empfehlung zum Kauf, Halten oder ",
+    "Verkauf eines Finanzinstruments.\n\n",
+    "**Keine Haftung.** Soweit das anwendbare Recht es zulässt, haften die ",
+    "Urheber und Beitragenden der Vorlage und wer dieses Dokument ",
+    "bereitgestellt hat nicht für Schäden jeder Art aus der Vorlage, diesem ",
+    "Dokument oder ihrer Verwendung. Die Vorlage wird unter der European ",
+    "Union Public Licence, Version 1.2, verbreitet, deren Artikel 7 und 8 ",
+    "Gewährleistung und Haftung ausschließen.")))
+```

@@ -4,6 +4,23 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.14.0
+
+### Added
+
+- `esef`: a report template, `templates/esef-insurer-factsheet.qmd`, for a
+  factsheet on one insurer reporting under IFRS 17, with Vienna Insurance
+  Group AG as its example. It holds the statement of profit or loss built on
+  the insurance revenue, the insurance service result and the financial
+  result; thirteen indicators; the financial position, cash flows and
+  figures per share; and the insurer beside every other insurer of the lake.
+  A year's figures are the latest the insurer reported for it, with what the
+  year's own report first said kept beside them. An insurance service result
+  tagged in place of the insurance revenue, a dividend tagged at the wrong
+  scale and a dividend per share that cannot be one are corrected or left
+  out, and a page says which. The insurer is chosen with `FINCOMMONS_ISSUER`
+  and the panel narrowed with `FINCOMMONS_PEER_COUNTRIES`.
+
 ## 0.13.0
 
 ### Added

@@ -50,6 +50,8 @@ Until there is, the report templates of the module do in R what that table would
 
 - an *analyst factsheet* on one issuer, its statements, indicators and texts over the years it filed, and its latest year beside the other issuers of its market -- each issuer's financial year ending in the twelve months up to the issuer's own, banks and insurers set apart, every figure derived alike from concepts of the IFRS taxonomy alone, and no median shown for an indicator fewer than ten of them could be computed for;
 
+- an *insurer factsheet* on one insurer under IFRS 17 -- its insurance revenue, its insurance service result and its financial result, the indicators they make, and every other insurer of the lake beside it. It takes each year from the latest report on it, since an insurer's first year under the standard exists only as a restated comparative, and it says what it corrected where a tag is plainly wrong;
+
 - a *sector factsheet* on a panel of issuers, each year beside the years around it and beside the market it was filed in, which can reach past ESEF to issuers filing with the Commission or on EDINET where the combined tables of the lake hold them;
 
 - a *coverage report* on what the repository lists and what the issuers tagged, and so on how many issuers a factsheet could be built for;
