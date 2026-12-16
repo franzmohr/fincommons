@@ -1339,6 +1339,12 @@ def test_the_bics_are_brought_in_and_kept_as_their_contract_says(spark, lake):
     assert mapping.update_gleif_mapping(spark, lake, "bic", session=MicSession(answers)) \
         == ["20261030", "20261127"]
 
+    # A second run asks GLEIF for its list and downloads none of the files
+    # imported already.
+    again = MicSession(answers)
+    assert mapping.update_gleif_mapping(spark, lake, "bic", session=again) == []
+    assert again.calls == [page]
+
     table = mapping.connect_to_mapping(spark, lake, "bic")
     assert sorted((r.bic, r.lei, r.valid_to and str(r.valid_to)) for r in table.collect()) \
         == [("BANKATWWXXX", "L1", None), ("BANKATWWXXX", "L2", "2026-11-26")]
