@@ -194,7 +194,7 @@ esef.export_esef_reports(spark, "paths.yaml", "529900ARBU9SBJFNX419",
                          "porr.ods", years=5)
 ```
 
-**A PDF report.** Seven Quarto templates in `templates/` read the Silver tables; see [The report templates](#the-report-templates).
+**A PDF report.** Eight Quarto templates in `templates/` read the Silver tables; see [The report templates](#the-report-templates).
 
 ```bash
 FINCOMMONS_ISSUER=529900ARBU9SBJFNX419 \
@@ -401,12 +401,13 @@ The arguments: `lei` (blanks are removed and letters put in upper case), `path` 
 
 ### The report templates
 
-Seven Quarto templates in `templates/` read the Silver tables as parquet and render to PDF. All take the configuration file from `FINCOMMONS_CONFIG`.
+Eight Quarto templates in `templates/` read the Silver tables as parquet and render to PDF. All take the configuration file from `FINCOMMONS_CONFIG`.
 
 | Template | What it is | Further settings |
 |----------|-----------|------------------|
 | `esef-analyst-factsheet.qmd` | a factsheet on one issuer, some twenty pages | `FINCOMMONS_ISSUER`, `FINCOMMONS_PEER_COUNTRIES`, `FINCOMMONS_FINANCIAL` |
 | `esef-insurer-factsheet.qmd` | a factsheet on one insurer under IFRS 17, some ten pages | `FINCOMMONS_ISSUER`, `FINCOMMONS_PEER_COUNTRIES` |
+| `esef-bank-factsheet.qmd` | a factsheet on one bank against the rest of its sector, some ten pages | `FINCOMMONS_ISSUER`, `FINCOMMONS_PEER_COUNTRIES` |
 | `esef-sector-factsheet.qmd` | several issuers at once, against their market | `FINCOMMONS_PANEL`, `FINCOMMONS_FINANCIAL` |
 | `esef-quality-report.qmd` | what the checks found, over the whole record, some sixteen pages | first chunk |
 | `esef-coverage-report.qmd` | what the repository lists and what the issuers tagged, some sixteen pages | first chunk |
@@ -485,6 +486,23 @@ FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render esef-insurer-factsheet.qmd
 ```
 
 An issuer that tags no insurance revenue is refused, with a message pointing to the factsheet on an industrial issuer. The disclaimer is that of the factsheet on one issuer, except that the paragraph on correctness says how the years are chosen, and it is to be replaced for your own use in the same way.
+
+#### A factsheet on one bank
+
+`templates/esef-bank-factsheet.qmd` is the factsheet for a bank, measured against the other banks of its country. It is written in R, renders to some ten pages and has Erste Group Bank AG as its example. Its pages are a cover, the latest year against the one before, the statement of profit or loss from the net interest and fee income down to the profit of the owners, thirteen indicators with their definitions, the statement of financial position with a chart of the funding, the cash flows and the figures per share, the bank against the sector, the checks and the restatements, and the filings read. Like the factsheet on an insurer, it takes a year's figures from the latest filing that reports it and lists what the year's own filing first said where the two differ.
+
+**Two figures are derived, and only where they can be.** The operating expenses are the staff expenses, the other administrative expenses and the depreciation, and are derived only where a bank tags the first two apart: `AdministrativeExpense` is the other administrative expenses at one bank and all of them at the next, and a bank that tags only it leaves open which. The operating income is the profit before tax with the operating expenses and the impairment under IFRS 9 added back, so it holds every line of income, the other operating result and the bank levies among them, however a bank presents them. The cost-income ratio rests on both, and could be derived for six of the nineteen Austrian banks in the lake.
+
+**A bank tags its balance sheet in one of two ways.** One presents its loans and deposits by counterparty and tags `LoansAndAdvancesToCustomers`, another presents its financial assets by measurement and tags only the part of its loans at amortised cost, or, as Raiffeisen Bank International does, no loans to customers at all. The factsheet takes the first it finds, says which years have none, leaves those years out of the chart of the funding, and leaves the indicators that rest on them empty. Erste Group's reports on 2022 and 2023 tag none; its report on 2025 does.
+
+**The benchmark is the rest of the sector.** It is every bank of the bank's country -- or of the countries in `FINCOMMONS_PEER_COUNTRIES` -- whose report for the same year the lake holds, found by its fees and commissions together with a line only a bank presents: loans to or deposits from customers, a net interest income, or impairment under IFRS 9 on a line of its own. An issuer tagging an insurance revenue above nil is not one. The page sets out eight indicators for every bank of it, ordered by total assets, with the median of the others, and a chart places the bank among them on six of them. It is the listed sector and not the whole, and a group and a subsidiary filing on its own both stand in it. `extension_by_issuer` names an issuer's own concepts as in the factsheet on an insurer; Erste Group's levies on banking activities are listed.
+
+```bash
+FINCOMMONS_ISSUER=529900B9P29R8W03IX88 \
+FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render esef-bank-factsheet.qmd
+```
+
+An issuer that tags no fees and commissions, or nothing only a bank presents beside them, is refused with a message pointing to the factsheets on an industrial issuer and on an insurer. The capital ratios and the liquidity ratios are not in the primary statements and are not shown. The disclaimer is that of the factsheet on an insurer and is to be replaced for your own use in the same way.
 
 #### A factsheet on a sector
 

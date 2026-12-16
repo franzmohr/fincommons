@@ -20,6 +20,15 @@ release may change the public API, which `tests/test_public_api.py` lists.
   scale and a dividend per share that cannot be one are corrected or left
   out, and a page says which. The insurer is chosen with `FINCOMMONS_ISSUER`
   and the panel narrowed with `FINCOMMONS_PEER_COUNTRIES`.
+- `esef`: a report template, `templates/esef-bank-factsheet.qmd`, for a
+  factsheet on one bank measured against the other banks of its country,
+  with Erste Group Bank AG as its example: net interest and fee income,
+  operating expenses, cost of risk and profit; thirteen indicators; the
+  balance sheet and its funding; and eight indicators for every bank of the
+  sector beside their median. The operating expenses and the cost-income
+  ratio are derived only where a bank tags its staff and its other
+  administrative expenses apart, and a year whose report tags no loans to
+  or deposits from customers is named rather than charted.
 
 ## 0.13.0
 
