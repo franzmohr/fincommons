@@ -260,6 +260,17 @@ def test_only_the_years_asked_for_are_collected(data_lake, repository):
         [AT2["attributes"]["json_url"], DE["attributes"]["json_url"]])
 
 
+def test_only_the_issuers_asked_for_are_collected(data_lake, repository):
+    esef.update_bronze_esef(data_lake, [])
+    lei = esef.read_filings(data_lake)[name(DE)]["LEI"]
+    repository.requests.clear()
+
+    outcome = esef.update_bronze_esef(data_lake, ["AT", "DE"], leis=[lei.lower()])
+
+    assert outcome["collected"] == 1
+    assert repository.downloads() == [DE["attributes"]["json_url"]]
+
+
 def test_a_report_that_fails_is_set_aside_and_the_others_are_collected(
         data_lake, repository, caplog):
     repository.files[AT["attributes"]["json_url"]] = b"<html>Not found</html>"

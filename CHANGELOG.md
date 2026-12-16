@@ -8,6 +8,10 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Added
 
+- `esef`: `update_esef` and `update_bronze_esef` take `leis`, to collect
+  the reports of some issuers of the countries rather than of all of them,
+  such as the banks of the European Union for the benchmark of the bank
+  factsheet.
 - `esef`: a report template, `templates/esef-insurer-factsheet.qmd`, for a
   factsheet on one insurer reporting under IFRS 17, with Vienna Insurance
   Group AG as its example. It holds the statement of profit or loss built on
@@ -21,12 +25,13 @@ release may change the public API, which `tests/test_public_api.py` lists.
   out, and a page says which. The insurer is chosen with `FINCOMMONS_ISSUER`
   and the panel narrowed with `FINCOMMONS_PEER_COUNTRIES`.
 - `esef`: a report template, `templates/esef-bank-factsheet.qmd`, for a
-  factsheet on one bank measured against the other banks of its country,
-  with Erste Group Bank AG as its example: net interest and fee income,
-  operating expenses, cost of risk and profit; thirteen indicators; the
-  balance sheet and its funding; and eight indicators for every bank of the
-  sector beside their median. The operating expenses and the cost-income
-  ratio are derived only where a bank tags its staff and its other
+  factsheet on one bank measured against the listed banks of the European
+  Union, with Erste Group Bank AG as its example: net interest and fee
+  income, operating expenses, cost of risk and profit; thirteen indicators;
+  the balance sheet and its funding; eight indicators beside the quartiles
+  of the other banks and the median of those of its country; and the twenty
+  largest banks, their size converted into euro. The operating expenses and
+  the cost-income ratio are derived only where a bank tags its staff and its other
   administrative expenses apart, and a year whose report tags no loans to
   or deposits from customers is named rather than charted.
 

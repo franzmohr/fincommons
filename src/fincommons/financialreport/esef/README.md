@@ -224,6 +224,7 @@ The arguments:
 |----------|--------------|
 | `countries` | the countries whose reports are collected and read, `["AT"]`; the table of filings lists every country whatever is asked for |
 | `years` | collect only the reports of filings whose period ends in these years |
+| `leis` | collect only the reports of filings under these LEIs, such as the banks of the countries; a country collected this way holds the facts of those issuers alone |
 | `full=True` | rebuild every country of the table of facts, which is how the table follows a new version of the reader |
 | `packages=True` | collect the report packages into the Bronze layer as well |
 | `file_format` | `'parquet'` or `'delta'`; left out, the configuration file and the tables on disk decide |
@@ -489,13 +490,21 @@ An issuer that tags no insurance revenue is refused, with a message pointing to 
 
 #### A factsheet on one bank
 
-`templates/esef-bank-factsheet.qmd` is the factsheet for a bank, measured against the other banks of its country. It is written in R, renders to some ten pages and has Erste Group Bank AG as its example. Its pages are a cover, the latest year against the one before, the statement of profit or loss from the net interest and fee income down to the profit of the owners, thirteen indicators with their definitions, the statement of financial position with a chart of the funding, the cash flows and the figures per share, the bank against the sector, the checks and the restatements, and the filings read. Like the factsheet on an insurer, it takes a year's figures from the latest filing that reports it and lists what the year's own filing first said where the two differ.
+`templates/esef-bank-factsheet.qmd` is the factsheet for a bank, measured against the listed banks of the European Union. It is written in R, renders to some ten pages and has Erste Group Bank AG as its example. Its pages are a cover, the latest year against the one before, the statement of profit or loss from the net interest and fee income down to the profit of the owners, thirteen indicators with their definitions, the statement of financial position with a chart of the funding, the cash flows and the figures per share, the bank against the banks of the Union and the largest of them, the checks and the restatements, and the filings read. Like the factsheet on an insurer, it takes a year's figures from the latest filing that reports it and lists what the year's own filing first said where the two differ.
 
 **Two figures are derived, and only where they can be.** The operating expenses are the staff expenses, the other administrative expenses and the depreciation, and are derived only where a bank tags the first two apart: `AdministrativeExpense` is the other administrative expenses at one bank and all of them at the next, and a bank that tags only it leaves open which. The operating income is the profit before tax with the operating expenses and the impairment under IFRS 9 added back, so it holds every line of income, the other operating result and the bank levies among them, however a bank presents them. The cost-income ratio rests on both, and could be derived for six of the nineteen Austrian banks in the lake.
 
 **A bank tags its balance sheet in one of two ways.** One presents its loans and deposits by counterparty and tags `LoansAndAdvancesToCustomers`, another presents its financial assets by measurement and tags only the part of its loans at amortised cost, or, as Raiffeisen Bank International does, no loans to customers at all. The factsheet takes the first it finds, says which years have none, leaves those years out of the chart of the funding, and leaves the indicators that rest on them empty. Erste Group's reports on 2022 and 2023 tag none; its report on 2025 does.
 
-**The benchmark is the rest of the sector.** It is every bank of the bank's country -- or of the countries in `FINCOMMONS_PEER_COUNTRIES` -- whose report for the same year the lake holds, found by its fees and commissions together with a line only a bank presents: loans to or deposits from customers, a net interest income, or impairment under IFRS 9 on a line of its own. An issuer tagging an insurance revenue above nil is not one. The page sets out eight indicators for every bank of it, ordered by total assets, with the median of the others, and a chart places the bank among them on six of them. It is the listed sector and not the whole, and a group and a subsidiary filing on its own both stand in it. `extension_by_issuer` names an issuer's own concepts as in the factsheet on an insurer; Erste Group's levies on banking activities are listed.
+**The benchmark is the listed banks of the European Union.** It is every bank of a member state whose report for the same year the lake holds -- or only those of the countries in `FINCOMMONS_PEER_COUNTRIES`, `AT` for the bank's sector at home -- found by its fees and commissions together with a line only a bank presents: loans to or deposits from customers, a net interest income, or impairment under IFRS 9 on a line of its own. An issuer whose insurance revenue is more than three times its fee and commission income is an insurer and not one, which keeps NN Group and ASR out and the banks that own an insurer, BNP Paribas, Crédit Agricole, KBC or CaixaBank, in. One page sets the bank's eight indicators beside the lower quartile, the median and the upper quartile of the other banks, its rank among them, and the median of the other banks of its own country, and a chart places it among them on six of them, the banks of its country set apart. The next page lists the twenty largest banks of the benchmark with the bank, by total assets converted into euro at the ECB's reference rate of their period end, read from the exchange rates of `fincommons.exchangerate` where the configuration file names them. It is the listed sector as far as its reports reach filings.xbrl.org and not the whole: German banks, which file with the Unternehmensregister, are missing, and a group and a subsidiary filing on its own both stand in it. `extension_by_issuer` names an issuer's own concepts as in the factsheet on an insurer; Erste Group's levies on banking activities are listed.
+
+**Collecting the banks of the Union.** Collecting every report of every member state is some 13,000 filings; the banks alone are a few hundred. `update_esef` and `update_bronze_esef` take `leis`, so the lake can hold every issuer of some countries and only the banks of the rest. The LEIs of the banks are taken from the entity master data of [`fincommons.entitymasterdata`](../../entitymasterdata/README.md): the issuers it lists as credit institutions, and those it lists as the ultimate parent of one that are not insurers. The factsheet's own detection then drops the industrial groups among those parents that own a captive bank.
+
+```python
+banks = ...   # the LEIs of the banks, from the entity master data
+esef.update_esef(spark, "paths.yaml", ["BE", "DK", "ES", "FI", "FR", "IT", "SE"],
+                 leis=banks)
+```
 
 ```bash
 FINCOMMONS_ISSUER=529900B9P29R8W03IX88 \
@@ -761,8 +770,8 @@ All are importable from `fincommons.financialreport.esef`.
 | Function | What it does |
 |----------|--------------|
 | **Update** | |
-| `update_esef(spark, config_path, countries, years=None, full=False, file_format=None, packages=False, contact=None)` | the whole pipeline in one call: Bronze and Silver; returns the outcome with `failed` and `failed_sources` |
-| `update_bronze_esef(config_path, countries, years=None, packages=False, contact=None)` | collect the indexes and the reports of some countries into the Bronze layer |
+| `update_esef(spark, config_path, countries, years=None, full=False, file_format=None, packages=False, contact=None, leis=None)` | the whole pipeline in one call: Bronze and Silver; returns the outcome with `failed` and `failed_sources` |
+| `update_bronze_esef(config_path, countries, years=None, packages=False, contact=None, leis=None)` | collect the indexes and the reports of some countries into the Bronze layer |
 | `update_silver_esef(spark, config_path, full=False, file_format=None, countries=None)` | rebuild the table of filings, and the countries of the facts whose reports changed |
 | `update_silver_esef_quality(spark, config_path, countries=None, file_format=None)` | run the checks and rebuild the table of issues, replacing the countries named |
 | `create_directory_tree(config_path)` | create the directories of a local lake; `update_esef` calls it |

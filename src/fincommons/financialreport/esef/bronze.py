@@ -330,7 +330,7 @@ def collect_package(config_path, filing, contact=None):
 
 
 def update_bronze_esef(config_path, countries, years=None, packages=False,
-                       contact=None):
+                       contact=None, leis=None):
     """Collect the indexes and the reports of some countries into the Bronze layer.
 
     Every index is brought up to date, and then the report of each filing of
@@ -355,6 +355,10 @@ def update_bronze_esef(config_path, countries, years=None, packages=False,
     contact: str, optional
         A contact the user agent names, an e-mail address or a web page, as
         the repository asks of a client that uses it routinely.
+    leis: list of str, optional
+        Collect only the reports of filings under these LEIs, such as the
+        banks of some countries, rather than of every issuer of the
+        countries. Every issuer where left out.
 
     Returns
     -------
@@ -397,8 +401,11 @@ def update_bronze_esef(config_path, countries, years=None, packages=False,
                 outcome["failed_sources"].append(f"bronze/index/{year}")
 
         wanted = None if years is None else {int(y) for y in years}
+        issuers = None if leis is None else {str(lei).upper() for lei in leis}
         for filing in read_filings(config_path).values():
             if filing["COUNTRY"] not in countries:
+                continue
+            if issuers is not None and str(filing["LEI"]).upper() not in issuers:
                 continue
             if wanted is not None and filing["PERIODEND"].year not in wanted:
                 continue

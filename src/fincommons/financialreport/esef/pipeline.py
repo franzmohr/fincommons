@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 def update_esef(spark, config_path, countries, years=None, full=False,
-                file_format=None, packages=False, contact=None):
+                file_format=None, packages=False, contact=None, leis=None):
     """Brings the ESEF filings of some countries up to date, from the repository to the tables.
 
     This is the call a job scheduler makes. It sets up the directory tree,
@@ -56,6 +56,11 @@ def update_esef(spark, config_path, countries, years=None, full=False,
     contact: str, optional
         A contact the user agent names, as the repository asks of a client
         that uses it routinely.
+    leis: list of str, optional
+        Collect only the reports of filings under these LEIs; see
+        :func:`update_bronze_esef`. The facts of a country are rebuilt from
+        the reports the Bronze layer holds of it, so a country collected for
+        some issuers alone holds the facts of those issuers alone.
 
     Returns
     -------
@@ -80,7 +85,8 @@ def update_esef(spark, config_path, countries, years=None, full=False,
     ) as outcome:
         create_directory_tree(config_path)
         stages = (
-            update_bronze_esef(config_path, countries, years, packages, contact),
+            update_bronze_esef(config_path, countries, years, packages, contact,
+                               leis),
             update_silver_esef(spark, config_path, full, file_format, countries),
         )
         outcome["failed"] = sum(stage["failed"] for stage in stages)

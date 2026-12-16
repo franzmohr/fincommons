@@ -89,10 +89,22 @@ invisible(Sys.setlocale("LC_TIME", if (report_lang == "de") "German" else "C"))
 
 # The countries the banks the issuer is measured against come from, as the
 # table of filings codes them: a comma-separated list such as "AT,DE" in the
-# environment variable FINCOMMONS_PEER_COUNTRIES. Left empty, it is the
-# bank's own country, so that the benchmark is the rest of its banking
-# sector as far as the sector files annual reports in ESEF.
-peer_countries <- Sys.getenv("FINCOMMONS_PEER_COUNTRIES", "")
+# environment variable FINCOMMONS_PEER_COUNTRIES. Left empty, or set to
+# "EU", it is every member state of the European Union, so that the
+# benchmark is the EU's listed banks as far as the lake holds their ESEF
+# reports; "AT" holds it to the bank's own sector at home. The banks of the
+# bank's own country are set apart in the chart and given a median of their
+# own whatever the benchmark.
+peer_countries <- Sys.getenv("FINCOMMONS_PEER_COUNTRIES", "EU")
+eu_members <- c("AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR",
+                "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL",
+                "PL", "PT", "RO", "SK", "SI", "ES", "SE")
+
+# The currency the size of the banks is compared in, converted with the
+# ECB's reference rates of the exchangerate section of the configuration
+# file at each bank's period end. Only the size is converted: every other
+# figure of the comparison is a ratio, the same in any currency.
+target_ccy <- "EUR"
 
 # --------------------------------------------------------------------------
 # The concepts the factsheet is built from
@@ -268,6 +280,22 @@ for (table in c("filings", "facts")) {
          "this template does not read. Write the Silver layer as parquet, ",
          "or read the table through Spark.")
   }
+}
+
+# The ECB's reference rates against the euro, from fincommons.exchangerate,
+# to compare the size of banks that report in krona, zloty or forint. The
+# table is read only if the configuration file names it; without it the
+# size of a bank that does not report in euro is left blank.
+path_fx <- yaml_paths[["exchangerate"]][["silver"]]
+if (is.list(path_fx)) path_fx <- path_fx[["path"]]
+fx <- NULL
+if (!is.null(path_fx) && dir.exists(file.path(path_fx, "exchangerate")) &&
+    !dir.exists(file.path(path_fx, "exchangerate", "_delta_log"))) {
+  fx <- open_dataset(file.path(path_fx, "exchangerate")) %>%
+    filter(base == target_ccy) %>%
+    select(ref_date, quote, value) %>%
+    collect() %>%
+    mutate(ref_date = as.Date(ref_date))
 }
 
 # One filing per financial year: a filing the lake holds facts for, in the
@@ -466,10 +494,12 @@ prv <- if (n_shown > 1) wide %>% slice(n_shown - 1) %>% as.list() else cur
 
 issuer_name <- latest$name
 issuer_country <- latest$country
-peer_countries <- if (nzchar(peer_countries)) {
-  toupper(trimws(strsplit(peer_countries, ",")[[1]]))
-} else issuer_country
+peer_countries <- toupper(trimws(strsplit(peer_countries, ",")[[1]]))
 peer_countries <- peer_countries[nzchar(peer_countries)]
+peer_is_eu <- length(peer_countries) == 0 || identical(peer_countries, "EU")
+if (peer_is_eu) peer_countries <- eu_members
+peer_label <- if (peer_is_eu) tr("the European Union", "der Europäischen Union") else
+  paste(peer_countries, collapse = ", ")
 
 currency <- facts %>%
   filter(concept == concepts[["assets"]], grepl("^iso4217:", unit)) %>%
@@ -846,8 +876,8 @@ cat(tr(
          "next report shows its restated amount; the page on the tags lists what ",
          "was restated. A figure read from a concept of the bank's own, which has ",
          "no counterpart in the IFRS taxonomy, is marked †. The bank is measured ",
-         "against the other banks of ", paste(peer_countries, collapse = ", "),
-         " that file in ESEF, on the page before the tags."),
+         "against the other banks of ", peer_label,
+         " that file in ESEF, on the two pages before the tags."),
   paste0("Die Zahlen stammen aus den Konzernabschlüssen, die ", issuer_name,
          " im European Single Electronic Format eingereicht hat, allein aus den ",
          "Fakten der Hauptbestandteile, für die Geschäftsjahre ", period_range,
@@ -855,7 +885,8 @@ cat(tr(
          "letzten Einreichung, die es ausweist, sodass ein im Folgebericht ",
          "angepasstes Jahr den angepassten Betrag zeigt. Eine Zahl aus einem ",
          "eigenen Konzept der Bank ist mit † markiert. Die Bank wird an den ",
-         "anderen Banken aus ", paste(peer_countries, collapse = ", "),
+         "anderen Banken ", if (peer_is_eu) "der Europäischen Union" else
+           paste("aus", peer_label),
          " gemessen, die im ESEF berichten.")))
 ```
 
@@ -1164,7 +1195,7 @@ cat(tr(
 
 {{< pagebreak >}}
 
-## `r tr("Against the sector", "Im Vergleich mit dem Sektor")`
+## `r if (peer_is_eu) tr("Against the banks of the EU", "Im Vergleich mit den Banken der EU") else tr("Against the sector", "Im Vergleich mit dem Sektor")`
 
 ```{r peers}
 # Every bank of the peer countries that files in ESEF, read by the same steps
@@ -1178,10 +1209,22 @@ peer_facts_all <- open_dataset(file.path(path_silver, "facts")) %>%
   filter(country %in% peer_countries,
          concept %in% c(unname(concepts), "ifrs-full:InsuranceRevenue")) %>%
   collect()
-insurers <- peer_facts_all %>%
-  filter(concept == "ifrs-full:InsuranceRevenue", is.na(dimensions), value > 0) %>%
-  pull("lei") %>%
-  unique()
+# A bank that owns an insurer reports an insurance revenue as well -- BNP
+# Paribas, Crédit Agricole, KBC, CaixaBank -- so an issuer is taken for an
+# insurer only where its insurance revenue is more than three times its fee
+# and commission income, as at NN Group or ASR, whose fees are a few per cent
+# of it, and not at a bancassurer, whose fees are of the same order.
+largest_of <- function(k) peer_facts_all %>%
+  filter(concept == k, is.na(dimensions), !is.na(value)) %>%
+  group_by(lei) %>%
+  summarise(value = max(value), .groups = "drop")
+insurers <- largest_of("ifrs-full:InsuranceRevenue") %>%
+  rename(insurance = value) %>%
+  filter(insurance > 0) %>%
+  left_join(largest_of(concepts[["fee_income"]]) %>% rename(fees = value), by = "lei") %>%
+  left_join(largest_of(concepts[["net_fee_income"]]) %>% rename(net_fees = value), by = "lei") %>%
+  filter(is.na(coalesce(fees, net_fees)) | insurance > 3 * coalesce(fees, net_fees)) %>%
+  pull("lei")
 bank_leis <- intersect(
   unique(peer_facts_all$lei[peer_facts_all$concept %in% bank_fee_concepts]),
   unique(peer_facts_all$lei[peer_facts_all$concept %in% bank_book_concepts]))
@@ -1201,54 +1244,113 @@ names_of <- peer_filings %>%
   slice_max(period_end, n = 1, with_ties = FALSE) %>%
   ungroup() %>%
   select(lei, name, country)
+
+# The currency of each bank, from the unit of its total assets, and its total
+# assets in the target currency at the reference rate of its period end, or
+# the last one quoted before it.
+ccy_of <- peer_facts_all %>%
+  filter(filing %in% peer_filings$filing, concept == concepts[["assets"]],
+         is.na(dimensions), !is.na(unit)) %>%
+  arrange(prd_end) %>%
+  group_by(lei) %>%
+  slice_tail(n = 1) %>%
+  ungroup() %>%
+  transmute(lei, ccy = toupper(sub("(?i)^iso4217:", "", unit, perl = TRUE)))
+rate_on <- function(ccy, day) {
+  if (is.na(ccy)) return(NA_real_)
+  if (ccy == target_ccy) return(1)
+  if (is.null(fx)) return(NA_real_)
+  r <- fx %>% filter(quote == ccy, ref_date <= day, ref_date > day - 14)
+  if (nrow(r) == 0) NA_real_ else r$value[which.max(r$ref_date)]
+}
 abbreviate_name <- function(x) {
   # A name the register holds in capitals is set in title case, so that
-  # the table does not shout some banks' names and not others'.
+  # the table does not shout some banks' names and not others'. A word of
+  # up to three letters stays in capitals, being an acronym (ING, OTP, BNG),
+  # unless it is one of the particles of a name (de, of, e), and so do a
+  # few longer acronyms of banks.
+  x <- gsub("[\"“”]", "", x)
+  particles <- c("de", "del", "della", "dei", "di", "do", "da", "du", "des", "la",
+                 "le", "of", "and", "und", "e", "y", "et", "the", "für", "per",
+                 "van", "von", "der", "den", "het", "ter", "zu", "w")
   caps <- x == toupper(x)
-  x[caps] <- tools::toTitleCase(tolower(x[caps]))
-  x <- sub(" (Aktiengesellschaft|AG|N\\.V\\.|SE|S\\.A\\.|plc)( .*)?$", "", x, ignore.case = TRUE)
+  x[caps] <- vapply(x[caps], function(name) {
+    words <- strsplit(tolower(name), " ", fixed = TRUE)[[1]]
+    words <- ifelse((nchar(gsub("[^[:alpha:]]", "", words)) <= 3 & !words %in% particles) |
+                      words %in% c("bpce", "hsbc", "sfil", "bawag", "noba"),
+                    toupper(words),
+                    ifelse(words %in% particles, words,
+                           paste0(toupper(substr(words, 1, 1)), substring(words, 2))))
+    name <- paste(words, collapse = " ")
+    paste0(toupper(substr(name, 1, 1)), substring(name, 2))
+  }, character(1), USE.NAMES = FALSE)
+  x <- sub(paste0(" (Aktiengesellschaft|AG|N\\.V\\.|SE|S\\.A\\.|S\\.p\\.A\\.|SpA|plc|p\\.l\\.c\\.|",
+                  "Oyj|Abp|ASA|A/S|AB|SA|AS|Aktiebolag|Limited|A\\.E\\.|Sociedad An[oó]nima|Nyrt\\.?|",
+                  "U\\.A\\.|d\\.d\\.|a\\.s\\.|Societ[aà]'? per Azioni|Spółka Akcyjna|",
+                  "dioničko društvo|Akciju Sabiedrība|Zártkörűen Működő Részvénytársaság|",
+                  "Nyilvánosan Működő Részvénytársaság|Public Company Limited|Αν[ωώ]νυμ[ηο][σς]?)",
+                  "([ ,].*)?$"), "", x, ignore.case = TRUE)
+  x <- sub(" \\(publ\\)", "", x, ignore.case = TRUE)
+  x <- sub(",? - ?$|,$", "", trimws(x))
   x <- sub("Bank für Arbeit und Wirtschaft und Österreichische Postsparkasse", "", x)
-  x <- gsub("\\s+", " ", trimws(x))
-  ifelse(nchar(x) > 34, paste0(substr(x, 1, 33), "…"), x)
+  x <- gsub("\\s+", " ", trimws(sub(",$", "", trimws(x))))
+  ifelse(nchar(x) > 25, paste0(substr(x, 1, 24), "…"), x)
 }
 peer_wide <- peer_wide %>%
   left_join(names_of, by = "lei") %>%
-  mutate(short = abbreviate_name(name),
-         is_issuer = lei == issuer_lei) %>%
-  arrange(desc(assets))
+  left_join(ccy_of, by = "lei") %>%
+  mutate(rate = mapply(rate_on, ccy, period_end),
+         assets_target = assets / rate,
+         short = abbreviate_name(name),
+         is_issuer = lei == issuer_lei,
+         is_home = country == issuer_country & !is_issuer) %>%
+  arrange(desc(coalesce(assets_target, -Inf)))
+others <- peer_wide %>% filter(!is_issuer)
+home <- peer_wide %>% filter(is_home)
 
 peer_keys <- tribble(
-  ~key,             ~en,               ~de,             ~digits,
-  "roe",            "Return on equity", "EK-Rendite",   1,
-  "roa",            "Return on assets", "GK-Rendite",   2,
-  "nii_to_assets",  "NII / assets",    "ZÜ / Bilanz",   2,
-  "fee_share",      "Fee share",       "Prov.-anteil",  1,
-  "cost_income",    "Cost-income",     "CIR",           1,
-  "cost_of_risk",   "Cost of risk",    "Risikokosten",  2,
-  "loan_to_deposit", "Loans / deposits", "Kredit / Einlagen", 1,
-  "equity_ratio",   "Equity ratio",    "EK-Quote",      1)
+  ~key,             ~en,                              ~de,                                 ~digits,
+  "roe",            "Return on equity",               "Eigenkapitalrendite",               1,
+  "roa",            "Return on assets",               "Gesamtkapitalrendite",              2,
+  "nii_to_assets",  "Net interest income to assets",  "Zinsüberschuss zu Bilanzsumme",     2,
+  "fee_share",      "Fee share of operating income",  "Provisionsanteil am Betriebsertrag", 1,
+  "cost_income",    "Cost-income ratio",              "Aufwand-Ertrag-Relation",           1,
+  "cost_of_risk",   "Cost of risk",                   "Risikokosten",                      2,
+  "loan_to_deposit", "Loans to deposits",             "Kredite zu Einlagen",               1,
+  "equity_ratio",   "Equity to total assets",         "Eigenkapitalquote",                 1)
 
-temp <- tibble(bank = peer_wide$short,
-               size = fmt(peer_wide$assets / 1e9, 1))
-for (i in seq_len(nrow(peer_keys))) {
-  temp[[if (report_lang == "de") peer_keys$de[i] else peer_keys$en[i]]] <-
-    fmt(peer_wide[[peer_keys$key[i]]], peer_keys$digits[i])
+q <- function(v, p) if (sum(!is.na(v)) < 4) NA_real_ else unname(quantile(v, p, na.rm = TRUE))
+rank_of <- function(v, x) {
+  if (is.na(x)) return("–")
+  paste0(sum(v > x, na.rm = TRUE) + 1, tr(" of ", " von "), sum(!is.na(v)) + 1)
 }
-temp$bank <- ifelse(peer_wide$is_issuer, paste0("**", temp$bank, "**"), temp$bank)
-others <- peer_wide %>% filter(!is_issuer)
-median_row <- c(tr("**Median of the others**", "**Median der anderen**"), "",
-                vapply(seq_len(nrow(peer_keys)), function(i)
-                  fmt(median(others[[peer_keys$key[i]]], na.rm = TRUE), peer_keys$digits[i]),
-                  character(1)))
-temp <- rbind(temp, setNames(as.list(median_row), names(temp)))
-knitr::kable(temp,
-             col.names = c(paste0(tr("Bank, ", "Bank, "), format(max_date, "%Y")),
-                           tr("Total assets, bn", "Bilanzsumme, Mrd."), names(temp)[-(1:2)]),
-             align = paste0("l", strrep("r", ncol(temp) - 1)))
+summary_tab <- tibble(
+  indicator = if (report_lang == "de") peer_keys$de else peer_keys$en,
+  bank = mapply(function(k, d) fmt(peer_wide[[k]][peer_wide$is_issuer], d),
+                peer_keys$key, peer_keys$digits),
+  q1 = mapply(function(k, d) fmt(q(others[[k]], 0.25), d), peer_keys$key, peer_keys$digits),
+  med = mapply(function(k, d) fmt(q(others[[k]], 0.5), d), peer_keys$key, peer_keys$digits),
+  q3 = mapply(function(k, d) fmt(q(others[[k]], 0.75), d), peer_keys$key, peer_keys$digits),
+  rank = mapply(function(k) rank_of(others[[k]], peer_wide[[k]][peer_wide$is_issuer]),
+                peer_keys$key),
+  n = vapply(peer_keys$key, function(k) as.character(sum(!is.na(others[[k]]))), character(1)),
+  home_med = mapply(function(k, d) fmt(if (sum(!is.na(home[[k]])) == 0) NA_real_ else
+                                         median(home[[k]], na.rm = TRUE), d),
+                    peer_keys$key, peer_keys$digits))
+knitr::kable(summary_tab,
+             col.names = c(paste0(tr("Per cent, ", "Prozent, "), format(max_date, "%Y")),
+                           tr("The bank", "Die Bank"),
+                           tr("Lower quartile", "Unteres Quartil"),
+                           tr("Median", "Median"),
+                           tr("Upper quartile", "Oberes Quartil"),
+                           tr("Rank", "Rang"),
+                           tr("Banks", "Banken"),
+                           paste0(tr("Median, ", "Median, "), issuer_country)),
+             align = "lrrrrrrr")
 ```
 
 ```{r peers-chart}
-#| fig-height: 2.4
+#| fig-height: 2.7
 #| fig-alt: !expr alt_peers
 chart_keys <- c("roe", "cost_income", "cost_of_risk", "nii_to_assets", "fee_share", "equity_ratio")
 chart_labels <- c(tr("Return on equity, %", "Eigenkapitalrendite, %"),
@@ -1257,13 +1359,28 @@ chart_labels <- c(tr("Return on equity, %", "Eigenkapitalrendite, %"),
                   tr("Net interest income to assets, %", "Zinsüberschuss zu Bilanz, %"),
                   tr("Fee share, %", "Provisionsanteil, %"),
                   tr("Equity to assets, %", "Eigenkapitalquote, %"))
+who_levels <- c(tr("The bank", "Die Bank"),
+                paste0(tr("Other banks of ", "Andere Banken aus "), issuer_country),
+                tr("Banks of other countries", "Banken anderer Länder"))
 d <- peer_wide %>%
-  select(short, is_issuer, all_of(chart_keys)) %>%
+  select(short, is_issuer, is_home, all_of(chart_keys)) %>%
   pivot_longer(all_of(chart_keys), names_to = "var") %>%
   filter(!is.na(value), is.finite(value)) %>%
   mutate(var = factor(var, levels = chart_keys, labels = chart_labels),
-         who = factor(ifelse(is_issuer, tr("The bank", "Die Bank"), tr("Other banks", "Andere Banken")),
-                      levels = c(tr("The bank", "Die Bank"), tr("Other banks", "Andere Banken"))))
+         who = factor(ifelse(is_issuer, who_levels[1], ifelse(is_home, who_levels[2], who_levels[3])),
+                      levels = who_levels))
+# A few banks lie far out on a ratio, a bank in run-off with a cost of risk
+# of several per cent, say; the axis of a panel stops at the 5th and 95th
+# percentiles and a bank beyond them is drawn at the edge, so that the bulk
+# of the sample is not squeezed into a corner.
+d <- d %>%
+  group_by(var) %>%
+  mutate(lo = quantile(value[!is_issuer], 0.05), hi = quantile(value[!is_issuer], 0.95),
+         lo = pmin(lo, value[is_issuer][1], na.rm = TRUE),
+         hi = pmax(hi, value[is_issuer][1], na.rm = TRUE),
+         clipped = value < lo | value > hi,
+         value = pmin(pmax(value, lo), hi)) %>%
+  ungroup()
 medians <- d %>% filter(!is_issuer) %>% group_by(var) %>% summarise(median = median(value))
 describe_rank <- function(k, label) {
   v <- peer_wide[[k]]
@@ -1276,19 +1393,25 @@ describe_rank <- function(k, label) {
 chart_peers <- ggplot(d, aes(x = value, y = 0)) +
   geom_vline(data = medians, aes(xintercept = median), linetype = "dashed",
              colour = "grey45", linewidth = 0.4) +
-  geom_point(data = d %>% filter(!is_issuer), aes(shape = who), colour = palette_accessible[1],
-             size = 1.8, alpha = 0.7, position = position_jitter(height = 0.25, width = 0, seed = 1)) +
-  geom_point(data = d %>% filter(is_issuer), aes(shape = who), colour = palette_accessible[2],
-             size = 3) +
+  geom_point(data = d %>% filter(who == who_levels[3]), aes(shape = who, colour = who),
+             size = 1.3, alpha = 0.45, position = position_jitter(height = 0.28, width = 0, seed = 1)) +
+  geom_point(data = d %>% filter(who == who_levels[2]), aes(shape = who, colour = who),
+             size = 1.8, alpha = 0.9, position = position_jitter(height = 0.28, width = 0, seed = 2)) +
+  geom_point(data = d %>% filter(is_issuer), aes(shape = who, colour = who), size = 3) +
   facet_wrap(~var, scales = "free_x", ncol = 3) +
   scale_y_continuous(limits = c(-0.6, 0.6), breaks = NULL) +
-  scale_shape_manual(values = c(18, 16), name = NULL) +
-  labs(caption = wrap_caption(paste(tr("The dashed line is the median of the other banks.",
-                                       "Die gestrichelte Linie ist der Median der anderen Banken."),
-                                    source_caption)),
+  scale_shape_manual(values = setNames(c(18, 17, 16), who_levels), name = NULL, drop = TRUE) +
+  scale_colour_manual(values = setNames(c(palette_accessible[2], palette_accessible[4],
+                                          "grey45"), who_levels),
+                      name = NULL, drop = TRUE) +
+  labs(caption = wrap_caption(paste(
+         tr("The dashed line is the median of the other banks. A bank beyond the 5th or 95th percentile is drawn at the edge of its panel.",
+            "Die gestrichelte Linie ist der Median der anderen Banken. Eine Bank jenseits des 5. oder 95. Perzentils steht am Rand ihres Felds."),
+         source_caption)),
        alt = paste0(tr("Dot plots of six indicators for ", "Punktdiagramme von sechs Kennzahlen für "),
                     nrow(peer_wide), tr(" banks in ", " Banken in "), format(max_date, "%Y"),
-                    tr(", the bank set apart. ", ", die Bank hervorgehoben. "),
+                    tr(", the bank and the other banks of its country set apart. ",
+                       ", die Bank und die anderen Banken ihres Landes hervorgehoben. "),
                     paste(mapply(describe_rank, chart_keys, chart_labels), collapse = "; "), ".")) +
   theme_corporate_design(base_size = chart_base_size, axis.title = element_blank())
 alt_peers <- get_alt_text(chart_peers)
@@ -1297,23 +1420,85 @@ chart_peers
 
 ```{r peers-text, results='asis'}
 n_cost <- sum(!is.na(peer_wide$cost_income))
+by_country <- peer_wide %>% count(country, sort = TRUE)
+country_list <- paste0(by_country$country, " ", by_country$n, collapse = ", ")
+n_unsized <- sum(is.na(peer_wide$assets_target))
 cat(tr(
-  paste0("The sector is every bank of ", paste(peer_countries, collapse = ", "),
-         " that files its annual report in ESEF and whose report for ",
-         format(max_date, "%Y"), " the lake holds, ", nrow(peer_wide), " in all, ",
-         "ordered by total assets in ", currency, " billion, and told from other ",
-         "issuers by the lines only a bank presents. It is the listed sector, not ",
-         "the whole, and a group and a subsidiary filing on its own both stand in ",
-         "it. Every figure is derived from concepts of the IFRS taxonomy alone; the ",
-         "cost-income ratio could be derived for ", n_cost, " of the banks, those ",
-         "that tag their staff and their other administrative expenses apart."),
-  paste0("Der Sektor umfasst jede Bank aus ", paste(peer_countries, collapse = ", "),
+  paste0("The benchmark is every bank of ", peer_label, " that files its annual ",
+         "report in ESEF and whose report for ", format(max_date, "%Y"),
+         " the lake holds, ", nrow(peer_wide), " with the bank (", country_list,
+         "), told from other issuers by the lines only a bank presents. It is the ",
+         "listed sector as far as its reports reach the repository of filings.xbrl.org, ",
+         "not the whole",
+         if ("DE" %in% peer_countries) ": German banks, which file with the Unternehmensregister, are missing, and" else ";",
+         " a group and a subsidiary filing on its own both stand in it. ",
+         "The quartiles and the median are those of the other banks, the rank counts ",
+         "from the highest value. Every figure is derived from concepts of the IFRS ",
+         "taxonomy alone; the cost-income ratio could be derived for ", n_cost,
+         " of the banks, those that tag their staff and their other administrative ",
+         "expenses apart."),
+  paste0("Vergleichsmaßstab ist jede Bank ", if (peer_is_eu) "der Europäischen Union" else
+           paste("aus", peer_label),
          ", die ihren Jahresfinanzbericht im ESEF einreicht und deren Bericht für ",
-         format(max_date, "%Y"), " im Data Lake liegt, insgesamt ", nrow(peer_wide),
-         ", geordnet nach Bilanzsumme in Mrd. ", currency, ". Es ist der ",
-         "kapitalmarktorientierte Sektor, nicht der ganze. Ein Konzern und eine ",
-         "eigenständig berichtende Tochter stehen beide darin. Die ",
+         format(max_date, "%Y"), " im Data Lake liegt, mit der Bank ", nrow(peer_wide),
+         " (", country_list, "). Es ist der kapitalmarktorientierte Sektor, soweit ",
+         "seine Berichte filings.xbrl.org erreichen, nicht der ganze",
+         if ("DE" %in% peer_countries) ": deutsche Banken, die beim Unternehmensregister einreichen, fehlen" else "",
+         ". Quartile und Median sind ",
+         "die der anderen Banken, der Rang zählt vom höchsten Wert. Die ",
          "Aufwand-Ertrag-Relation ließ sich für ", n_cost, " der Banken ableiten.")))
+```
+
+{{< pagebreak >}}
+
+## `r tr("The largest banks of the benchmark", "Die größten Banken des Vergleichs")`
+
+```{r peers-largest}
+n_largest <- 20
+largest <- peer_wide %>%
+  mutate(pos = row_number()) %>%
+  filter(pos <= n_largest | is_issuer)
+temp <- tibble(
+  bank = ifelse(largest$is_issuer, paste0("**", largest$short, "**"), largest$short),
+  country = largest$country,
+  size = fmt(largest$assets_target / 1e9, 0))
+for (k in c("roe", "cost_income", "cost_of_risk", "nii_to_assets", "fee_share", "equity_ratio")) {
+  temp[[k]] <- fmt(largest[[k]], peer_keys$digits[peer_keys$key == k])
+}
+median_row <- c(tr("**Median of the others**", "**Median der anderen**"), "",
+                fmt(median(others$assets_target, na.rm = TRUE) / 1e9, 0),
+                vapply(c("roe", "cost_income", "cost_of_risk", "nii_to_assets", "fee_share",
+                         "equity_ratio"),
+                       function(k) fmt(median(others[[k]], na.rm = TRUE),
+                                       peer_keys$digits[peer_keys$key == k]), character(1)))
+temp <- rbind(temp, setNames(as.list(median_row), names(temp)))
+knitr::kable(temp,
+             col.names = c(paste0(tr("Bank, ", "Bank, "), format(max_date, "%Y")),
+                           tr("Country", "Land"),
+                           paste0(tr("Total assets, bn ", "Bilanzsumme, Mrd. "), target_ccy),
+                           tr("Return on equity", "EK-Rendite"),
+                           tr("Cost-income", "CIR"),
+                           tr("Cost of risk", "Risikokosten"),
+                           tr("NII / assets", "ZÜ / Bilanz"),
+                           tr("Fee share", "Prov.-anteil"),
+                           tr("Equity ratio", "EK-Quote")),
+             align = "llrrrrrrr")
+```
+
+```{r peers-largest-text, results='asis'}
+cat(tr(
+  paste0("The ", n_largest, " largest banks of the benchmark by total assets, in ",
+         target_ccy, " billion at the ECB's reference rate of their period end",
+         if (!any(seq_len(min(n_largest, nrow(peer_wide))) == which(peer_wide$is_issuer)))
+           ", and the bank below them" else "",
+         ". Ratios in per cent, as on the page before",
+         if (n_unsized > 0) paste0("; the size of ", n_unsized, " bank",
+                                   if (n_unsized > 1) "s" else "",
+                                   " reporting in a currency the rate table does not quote is left blank, and they are listed last") else "",
+         "."),
+  paste0("Die ", n_largest, " größten Banken des Vergleichs nach Bilanzsumme, in Mrd. ",
+         target_ccy, " zum EZB-Referenzkurs ihres Stichtags. Kennzahlen in Prozent wie ",
+         "auf der Seite davor.")))
 ```
 
 {{< pagebreak >}}
