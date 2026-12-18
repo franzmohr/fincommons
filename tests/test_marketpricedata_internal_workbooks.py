@@ -120,6 +120,16 @@ def test_the_interbank_swap_quotes_are_pillars_the_curves_read(codes):
         assert curves.tenor_in_years(tenor) > 0
 
 
+@pytest.mark.parametrize("index, ticker, ric", [("STIBOR", "SKSW", "SEKAB3S"), ("NIBOR", "NKSW", "NOKAB6O")])
+def test_the_krona_and_krone_swaps_are_asked_of_every_terminal(index, ticker, ric):
+    for tenor in ("2Y", "3Y", "4Y", "5Y", "7Y", "10Y"):
+        row = mp.load_internal_codes().set_index("instr_id").loc[f"IRS-{index}-{tenor}"]
+        assert (row["bloomberg"], row["refinitiv"]) == (f"{ticker}{tenor[:-1]} Curncy", f"{ric}{tenor}=")
+        for vendor, code in (("bloomberg", row["bloomberg"]), ("refinitiv", row["refinitiv"]),
+                             ("datastream", f"<{row['refinitiv']}>")):
+            assert code in requested(shipped(vendor), vendor)["irs"]
+
+
 def test_the_bond_futures_are_asked_for_their_settlement_price(codes):
     futures = codes[codes["sheet"] == "futures"]
     assert {"FUT-FGBL", "FUT-FGBM", "FUT-FGBS"} <= set(futures["instr_id"])
