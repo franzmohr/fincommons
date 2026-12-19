@@ -40,4 +40,4 @@ outputPorts:
       The entity master data set as it stands, one row per entity: the versions
       in force of the main table.
     contractId: fincommons.entitymasterdata.silver.compact
-    version: 1.2.0
+    version: 1.2.1

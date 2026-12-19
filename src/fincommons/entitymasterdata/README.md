@@ -491,7 +491,9 @@ em.update_silver_entitymasterdata(spark, config_path)
 * `file_format`: The format `compact` is stored in, `'parquet'` or `'delta'`. Where it is left out, the configuration file decides: a Silver layer addressed by path is written as parquet, and a table that exists already keeps the format it is stored in. See [Storage format and catalogue](#storage-format-and-catalogue) for what the choice amounts to. The history is a Delta table whatever is asked.
 * `day`: The day the build describes, today where it is left out. The public history is read as it stood on that day, and has to have begun by then.
 
-**Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are all kept, since there is nothing to match them on, and the history knows them by their `internal_id_1`.
+**Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are kept, since there is nothing in the public data to match them on, and the history knows them by their `internal_id_1`.
+
+**An internal identifier stands in one row of the result,** in each of the columns `internal_id_1` to `internal_id_4`, so a lookup by it finds one entity and one `id`. The list is made to hold this before it is combined; see [One row per internal identifier](#one-row-per-internal-identifier).
 
 **`mic`, `bic` and `permid` are the exception to the proprietary description winning:** they are GLEIF's statement of which codes belong to an lei rather than a description of the entity, so they are taken by lei whichever source describes the entity, and the proprietary list has no column for them.
 
@@ -510,7 +512,7 @@ if that file exists, and expects a comma-separated file with a header row and th
 | Column | Content |
 | --- | --- |
 | `lei` | The LEI of the entity, where it has one. An entity without one is kept as it stands. |
-| `internal_id_1` to `internal_id_4` | The identifiers the organisation knows the entity by. Any that are not used may be left out of the file, except `internal_id_1` where the list holds an entity without an LEI: the history knows such an entity by it. |
+| `internal_id_1` to `internal_id_4` | The identifiers the organisation knows the entity by, each given to one entity only. Any that are not used may be left out of the file, except `internal_id_1` where the list holds an entity without an LEI: the history knows such an entity by it. |
 | `name` | The name of the entity. |
 | `country` | The ISO-2 code of its country. |
 | `sector`, `subsector` | The sector, in the vocabulary of the [sector table](#sectors). |
@@ -522,7 +524,21 @@ The columns are taken from the header, so they may come in any order and the ide
 * without an `lei` column, which would displace nothing;
 * with a column the table above does not name -- `Sector` for `sector`, `LEI` for `lei`, say, or a `mic` column -- which would otherwise be dropped when the table is written, with everything the list says under it;
 * that describes an LEI more than once, however it is spelled, since the choice between the two rows would then be left to the order Spark reads them in;
-* that holds an entity with neither an LEI nor an `internal_id_1`, or two entities without an LEI under the same `internal_id_1` (blanks around it aside), since the history could not tell such an entity from the next one.
+* that holds an entity with neither an LEI nor an `internal_id_1`, since the history could not tell such an entity from the next one;
+* that gives an internal identifier to more than one entity, as set out below.
+
+##### One row per internal identifier
+
+Rows of the list that hold the same identifier in the same column, blanks around it aside, describe the same entity, and so do rows joined through a third. What happens to them depends on whether they can be made one row without a guess:
+
+| Rows sharing an identifier | Result |
+| --- | --- |
+| One has an LEI, the others none, and they agree on every other identifier | One row. The row with the LEI describes the entity and takes over the identifiers only the others hold; their name, sector and other columns are dropped. A warning names the LEIs. |
+| They have different LEIs | Refused: which LEI the identifier stands for is the organisation's to say. |
+| None has an LEI | Refused: nothing says which row describes the entity. |
+| They share one identifier and differ in another, such as a fund filed under its manager's | Refused: one of the two identifiers would be lost. |
+
+The message counts the cases of each kind and gives up to three examples with the column, the identifier and the LEIs. The columns are separate systems of identifiers: the same code in `internal_id_1` of one row and `internal_id_2` of another is no duplicate. A column that is shared on purpose, such as the number of a group, does not belong in `internal_id_*`.
 
 An entity of the list without an LEI that is given one later begins anew under it: the version under its `internal_id_1` ends, and one under the LEI begins.
 
@@ -699,7 +715,7 @@ pytest tests/test_entitymasterdata.py
 - **An update is refused because of the format.** `compact` keeps the format it is stored in, and parquet is refused for a table in a catalogue. Delete the directory before the first update in the new format.
 - **An update is refused with "Move it aside".** The `public` or `main` table was written before the module kept a history, as one row per entity. Move the directory aside, run `rebuild_entitymasterdata_history`, then `update_silver_entitymasterdata`.
 - **An update is refused because the day is before the last one applied.** A history is carried forward one day at a time. Run `rebuild_entitymasterdata_history` to take in an earlier day of the public history.
-- **The proprietary list is refused.** It has no `lei` column (an upper-case `LEI` header among them), a column the [list's table](#the-proprietary-list) does not name, an LEI described twice, or an entity without an LEI whose `internal_id_1` is missing or shared with another.
+- **The proprietary list is refused.** It has no `lei` column (an upper-case `LEI` header among them), a column the [list's table](#the-proprietary-list) does not name, an LEI described twice, an entity without an LEI whose `internal_id_1` is missing, or an internal identifier given to [more than one entity](#one-row-per-internal-identifier).
 - **A warning names a malformed LEI.** A register carries an LEI that does not have eighteen letters or digits and two check digits even after normalisation; it will not match GLEIF.
 - **A warning says a register has never been imported.** Its download failed and the Bronze layer holds no copy, so the table is built without it and its entities lack their sector. The download's error, logged before, says why: `Connection reset by peer` in the handshake is a network that filters by host, a `403` the site refusing the request. Place the register in the landing zone by hand, or have the host allowed.
 - **A warning names MFI categories.** The ECB used a category the module does not recognise; those entities have sector `MFI`.

@@ -3461,8 +3461,97 @@ def test_two_internal_entities_without_an_lei_may_not_share_an_identifier(spark,
     write_internal(built, pandas.DataFrame(
         {"lei": [None, None], "internal_id_1": ["A1", "A1 "], "name": ["One", "Two"]}))
 
-    with pytest.raises(ValueError, match="internal_id_1 given to more than one.*A1"):
+    with pytest.raises(ValueError, match="more than one entity without an LEI.*internal_id_1 A1"):
         em.update_silver_entitymasterdata(spark, built)
+
+
+@pytest.mark.parametrize("column", em.INTERNAL_ID_COLUMNS)
+def test_an_internal_identifier_given_to_two_leis_is_refused(spark, built, column):
+    """Which of the two LEIs the identifier stands for is the organisation's to
+    say; the table would otherwise give it two ids."""
+    write_internal(built, pandas.DataFrame(
+        {"lei": ["LEI1", "LEI2"], column: ["A1", " A1"], "name": ["One", "Two"]}))
+
+    with pytest.raises(ValueError, match=f"more than one LEI.*{column} A1: LEI1, LEI2"):
+        em.update_silver_entitymasterdata(spark, built)
+
+
+def test_an_internal_identifier_other_than_the_first_is_not_shared_without_an_lei(spark, built):
+    write_internal(built, pandas.DataFrame(
+        {"lei": [None, None], "internal_id_1": ["A1", "A2"], "internal_id_3": ["C", "C"]}))
+
+    with pytest.raises(ValueError, match="more than one entity without an LEI.*internal_id_3 C"):
+        em.update_silver_entitymasterdata(spark, built)
+
+
+def test_an_entity_listed_with_and_without_its_lei_is_one_entity(spark, built):
+    """The row with the LEI describes it, and takes over the identifiers only
+    the others hold, so that none of them is lost. The rows are joined through
+    any of the four columns, and through one another."""
+    write_internal(built, pandas.DataFrame({
+        "lei": ["LEI1", None, None, None],
+        "internal_id_1": ["A1", "A1 ", "A1", "B1"],
+        "internal_id_2": [None, "X", None, None],
+        "internal_id_3": [None, None, "Y", None],
+        "name": ["One", "One without", "One again", "Other"],
+        "sector": [None, "CDTI", None, None]}))
+
+    em.update_silver_entitymasterdata(spark, built)
+    frame = main(spark, built)
+
+    one = frame[frame.internal_id_1 == "A1"]
+    assert list(one.lei) == ["LEI1"]
+    assert list(one["name"]) == ["One"] and one.sector.isna().all()
+    assert (one.iloc[0].internal_id_2, one.iloc[0].internal_id_3) == ("X", "Y")
+    assert sorted(frame.lei.dropna()) == ["LEI1", "LEI2"]
+    assert list(frame[frame.lei.isna()].internal_id_1) == ["B1"]
+
+
+def test_rows_joined_by_an_identifier_may_not_disagree_on_another(spark, built):
+    """A fund that shares its second identifier with its manager is not its
+    manager: merging them would lose the identifier one of them is known by."""
+    write_internal(built, pandas.DataFrame(
+        {"lei": ["LEI1", None], "internal_id_1": ["A1", "A2"], "internal_id_2": ["G", "G"]}))
+
+    with pytest.raises(ValueError, match="disagree on another.*internal_id_2 G: internal_id_1 A1, A2"):
+        em.update_silver_entitymasterdata(spark, built)
+
+
+def test_rows_joined_only_through_a_third_row_may_not_hold_two_leis(spark, built):
+    write_internal(built, pandas.DataFrame(
+        {"lei": ["LEI1", "LEI2", None], "internal_id_1": ["A1", None, "A1"],
+         "internal_id_2": [None, "X", "X"]}))
+
+    with pytest.raises(ValueError, match="more than one LEI.*internal_id_1 A1, internal_id_2 X: LEI1, LEI2"):
+        em.update_silver_entitymasterdata(spark, built)
+
+
+def test_the_same_code_in_two_identifier_columns_is_no_duplicate(spark, built):
+    """Each column is a system of identifiers of its own, and an empty one
+    stands for no entity."""
+    write_internal(built, pandas.DataFrame(
+        {"lei": ["LEI1", "LEI2"], "internal_id_1": ["7", "8"], "internal_id_2": ["8", "7"],
+         "internal_id_3": [" ", " "]}))
+
+    em.update_silver_entitymasterdata(spark, built)
+    frame = main(spark, built)
+
+    assert entity(frame, "LEI1").internal_id_2 == "8"
+    assert frame.internal_id_3.isna().all()
+
+
+def test_an_entity_given_its_lei_later_stands_in_compact_once(spark, built):
+    write_internal(built, pandas.DataFrame(
+        {"lei": [None], "internal_id_1": ["A1"], "name": ["One"]}))
+    today = datetime.date.today()
+    em.update_silver_entitymasterdata(spark, built, day=today)
+    write_internal(built, pandas.DataFrame(
+        {"lei": ["LEI1", None], "internal_id_1": ["A1", "A1"], "name": ["One", "One"]}))
+    em.update_silver_entitymasterdata(spark, built, day=today + datetime.timedelta(days=1))
+
+    frame = main(spark, built)
+
+    assert list(frame[frame.internal_id_1 == "A1"].lei) == ["LEI1"]
 
 
 @pytest.mark.parametrize("table", ["public", "main"])

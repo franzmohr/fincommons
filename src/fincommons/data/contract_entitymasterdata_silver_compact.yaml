@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.compact
 name: compact
-version: 1.2.0
+version: 1.2.1
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -59,7 +59,7 @@ schema:
     LEI order.
   dataGranularityDescription: >-
     One row per entity: one per LEI, and one per entity of the proprietary list
-    without an LEI.
+    without an LEI. An internal identifier names one entity and stands in one row.
   quality:
   - name: one_row_per_id
     description: No id is given to two rows.
@@ -159,6 +159,14 @@ schema:
     - property: source
       value: INTERNALID_1
       vendor: fincommons
+    quality:
+    - name: one_row_per_internal_id_1
+      description: No internal identifier 1 has more than one row; the rows without one aside.
+      type: library
+      metric: duplicateValues
+      mustBe: 0
+      dimension: uniqueness
+      severity: error
   - name: internal_id_2
     businessName: Internal identifier 2
     logicalType: string
@@ -176,6 +184,14 @@ schema:
     - property: source
       value: INTERNALID_2
       vendor: fincommons
+    quality:
+    - name: one_row_per_internal_id_2
+      description: No internal identifier 2 has more than one row; the rows without one aside.
+      type: library
+      metric: duplicateValues
+      mustBe: 0
+      dimension: uniqueness
+      severity: error
   - name: internal_id_3
     businessName: Internal identifier 3
     logicalType: string
@@ -193,6 +209,14 @@ schema:
     - property: source
       value: INTERNALID_3
       vendor: fincommons
+    quality:
+    - name: one_row_per_internal_id_3
+      description: No internal identifier 3 has more than one row; the rows without one aside.
+      type: library
+      metric: duplicateValues
+      mustBe: 0
+      dimension: uniqueness
+      severity: error
   - name: internal_id_4
     businessName: Internal identifier 4
     logicalType: string
@@ -210,6 +234,14 @@ schema:
     - property: source
       value: INTERNALID_4
       vendor: fincommons
+    quality:
+    - name: one_row_per_internal_id_4
+      description: No internal identifier 4 has more than one row; the rows without one aside.
+      type: library
+      metric: duplicateValues
+      mustBe: 0
+      dimension: uniqueness
+      severity: error
   - name: mic
     businessName: Market identifier codes
     logicalType: array

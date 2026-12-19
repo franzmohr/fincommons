@@ -329,6 +329,150 @@ def warn_of_malformed_leis(data, source, lei="lei"):
     )
 
 
+def trimmed_internal_id(column):
+    """Return the expression that writes a proprietary identifier without its surrounding blanks.
+
+    An identifier written ``"A1 "`` in one row and ``"A1"`` in another is the
+    same one, and has to be it in the table as well. One that holds nothing
+    but blanks is null, the absence of an identifier.
+    """
+    # \p{Z} catches the non-breaking space a spreadsheet leaves, which trim
+    # does not.
+    cleaned = func.regexp_replace(
+        func.col(column).cast("string"), r"^[\s\p{Z}]+|[\s\p{Z}]+$", "")
+    return func.when(cleaned != "", cleaned)
+
+
+def shared_internal_ids(internal):
+    """Find the rows of the proprietary list that share an internal identifier.
+
+    An identifier names one entity, so the rows holding the same one in the
+    same column describe the same entity, and so do rows joined through a
+    third. Where exactly one LEI is among them and they agree on every
+    identifier, they can be made one row; see :func:`merge_shared_internal_ids`.
+    Everything else would take a guess and is reported instead: two LEIs under
+    one identifier, rows none of which has an LEI, and rows that share one
+    identifier and differ in another, such as a fund filed under its
+    manager's. The same code in two different columns is no match, since each
+    column is a system of identifiers of its own.
+
+    Only the rows holding a repeated identifier are collected to the driver.
+
+    Parameters
+    ----------
+    internal: pyspark.sql.DataFrame
+        The proprietary list, its LEIs normalised and its identifiers trimmed.
+
+    Returns
+    -------
+    tuple
+        The groups that can be made one row, a list of tuples of the LEI and
+        one value per column of :data:`INTERNAL_ID_COLUMNS`, and the problems
+        found, a list of text.
+    """
+    columns = [column for column in INTERNAL_ID_COLUMNS if column in internal.columns]
+    if not columns:
+        return [], []
+    holding = internal.select("lei", *columns)
+    for column in columns:
+        repeated = internal.filter(func.col(column).isNotNull()) \
+            .groupBy(column).count().filter(func.col("count") > 1) \
+            .select(column, func.lit(True).alias(f"_shares_{column}"))
+        holding = holding.join(repeated, on = column, how = "left")
+    rows = holding.filter(reduce(
+        lambda a, b: a | b, [func.col(f"_shares_{c}").isNotNull() for c in columns]
+    )).collect()
+
+    # Join the rows into groups, through whichever identifier they share.
+    parent = list(range(len(rows)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first = {}
+    for i, row in enumerate(rows):
+        for column in columns:
+            if row[f"_shares_{column}"]:
+                parent[root(i)] = root(first.setdefault((column, row[column]), i))
+    groups = {}
+    for i, row in enumerate(rows):
+        groups.setdefault(root(i), []).append(row)
+
+    merged, two_leis, no_lei, differing = [], [], [], []
+    for members in groups.values():
+        leis = sorted({row["lei"] for row in members if row["lei"] is not None})
+        values = {column: sorted({row[column] for row in members
+                                  if row[column] is not None}) for column in columns}
+        shared = ", ".join(sorted({f"{column} {row[column]}" for row in members
+                                   for column in columns if row[f"_shares_{column}"]}))
+        conflicts = [f"{column} {', '.join(found)}"
+                     for column, found in values.items() if len(found) > 1]
+        if len(leis) > 1:
+            two_leis.append(f"{shared}: {', '.join(leis)}")
+        elif not leis:
+            no_lei.append(shared)
+        elif conflicts:
+            differing.append(f"{shared}: {'; '.join(conflicts)}")
+        else:
+            merged.append((leis[0], *[values[column][0] if values.get(column) else None
+                                      for column in INTERNAL_ID_COLUMNS]))
+
+    problems = [
+        f"{len(found)} {what}, e.g. [{' | '.join(sorted(found)[:3])}]"
+        for found, what in (
+            (two_leis, "cases of an internal identifier given to more than one LEI"),
+            (no_lei, "cases of an internal identifier given to more than one entity "
+                     "without an LEI"),
+            (differing, "cases of rows that share an internal identifier but disagree "
+                        "on another"),
+        ) if found
+    ]
+    return merged, problems
+
+
+def merge_shared_internal_ids(internal, merged, source):
+    """Make one row of the rows that describe an entity with and without its LEI.
+
+    The row with the LEI describes the entity, and takes over the identifiers
+    only the others hold, so that the entity is still found under each of
+    them. What else the others say is dropped, as a public row is where the
+    list describes its LEI.
+
+    Parameters
+    ----------
+    internal: pyspark.sql.DataFrame
+        The proprietary list with every column of :data:`INTERNAL_ID_COLUMNS`.
+    merged: list of tuple
+        The groups found by :func:`shared_internal_ids`.
+    source: str
+        Where the list was read from, for the log.
+    """
+    if not merged:
+        return internal
+    logger.warning(
+        "Entities the proprietary list holds both with and without their LEI "
+        "are kept as one, described by the row with the LEI",
+        extra=context(module="entitymasterdata", layer="silver", source="INTERNAL",
+                      path=source, count=len(merged),
+                      leis="|".join(sorted(group[0] for group in merged)[:5])),
+    )
+    groups = internal.sparkSession.createDataFrame(
+        merged, ", ".join(["_lei string"] + [f"_{c} string" for c in INTERNAL_ID_COLUMNS]))
+    without_lei = internal.filter(func.col("lei").isNull())
+    for column in INTERNAL_ID_COLUMNS:
+        without_lei = without_lei.join(
+            groups.select(func.col(f"_{column}").alias(column)).dropna(),
+            on = column, how = "left_anti")
+    with_lei = internal.filter(func.col("lei").isNotNull()) \
+        .join(groups, func.col("lei") == func.col("_lei"), how = "left") \
+        .select(*[func.coalesce(func.col(c), func.col(f"_{c}")).alias(c)
+                  if c in INTERNAL_ID_COLUMNS else func.col(c) for c in internal.columns])
+    return with_lei.unionByName(without_lei)
+
+
 def check_internal_list(internal, source):
     """Refuse a proprietary list the combination would misread.
 
@@ -345,23 +489,33 @@ def check_internal_list(internal, source):
 
     An entity the list holds without an LEI is known from one build of the
     history to the next by its ``internal_id_1`` alone, so such an entity has
-    to carry one, and no two of them the same: an entity without either could
-    not be told from the next one, and its history would be a new entity on
-    every build.
+    to carry one: an entity without either could not be told from the next
+    one, and its history would be a new entity on every build.
+
+    An internal identifier given to more than one entity is refused as well,
+    in whichever of the four columns, because a lookup by it would find two
+    rows of the finished table. The one case that is no contradiction, an
+    entity listed both with and without its LEI, is not refused but returned;
+    see :func:`shared_internal_ids`.
 
     Parameters
     ----------
     internal: pyspark.sql.DataFrame
-        The proprietary list, its LEIs normalised.
+        The proprietary list, its LEIs normalised and its identifiers trimmed.
     source: str
         Where it was read from, for the message.
+
+    Returns
+    -------
+    list of tuple
+        The groups of rows to be made one by :func:`merge_shared_internal_ids`.
 
     Raises
     ------
     ValueError
         Naming each problem found.
     """
-    found = []
+    found, merged = [], []
     if "lei" not in internal.columns:
         found.append("no lei column")
     unknown = [column for column in internal.columns if column not in INTERNAL_COLUMNS]
@@ -379,19 +533,7 @@ def check_internal_list(internal, source):
             found.append(f"{count} LEIs described more than once, e.g. {examples}")
         without_lei = internal.filter(func.col("lei").isNull())
         if "internal_id_1" in internal.columns:
-            internal_id = func.trim(func.col("internal_id_1"))
-            unkeyed = without_lei.filter(
-                internal_id.isNull() | (internal_id == "")).count()
-            repeated = without_lei.filter(internal_id.isNotNull() & (internal_id != "")) \
-                .groupBy(internal_id.alias("_internal_id")).count() \
-                .filter(func.col("count") > 1)
-            repeats = repeated.count()
-            if repeats:
-                examples = sorted(row["_internal_id"] for row in repeated.limit(3).collect())
-                found.append(
-                    f"{repeats} internal_id_1 given to more than one entity without "
-                    f"an LEI, e.g. {examples}"
-                )
+            unkeyed = without_lei.filter(func.col("internal_id_1").isNull()).count()
         else:
             unkeyed = without_lei.count()
         if unkeyed:
@@ -399,11 +541,14 @@ def check_internal_list(internal, source):
                 f"{unkeyed} entities with neither an LEI nor an internal_id_1, "
                 "which the history knows an entity by"
             )
+        merged, shared = shared_internal_ids(internal)
+        found.extend(shared)
     if found:
         raise ValueError(
             f"The proprietary entity master data in {source} cannot be combined "
             f"as it is: " + "; ".join(found) + "."
         )
+    return merged
 
 
 def with_silver_names(data):
@@ -436,6 +581,10 @@ def read_internal_list(spark, path):
     use may be left out of it; :func:`check_internal_list` holds the header to
     :data:`INTERNAL_COLUMNS` instead, the snake_case names of the Silver table.
 
+    In the list returned, an internal identifier is held by one row, in each
+    of the four columns: an entity listed both with and without its LEI is
+    made one row, and any other identifier held twice is refused.
+
     Parameters
     ----------
     spark: pyspark.sql.session.SparkSession
@@ -447,8 +596,11 @@ def read_internal_list(spark, path):
     internal = with_normalised_lei(
         internal, "INTERNAL", columns=("lei", "ultimate_parent_lei", "amc")
     ) if "lei" in internal.columns else internal
-    check_internal_list(internal, path)
-    return with_internal_id_columns(internal)
+    for column in INTERNAL_ID_COLUMNS:
+        if column in internal.columns:
+            internal = internal.withColumn(column, trimmed_internal_id(column))
+    merged = check_internal_list(internal, path)
+    return merge_shared_internal_ids(with_internal_id_columns(internal), merged, path)
 
 
 def first_per_lei(data, order):
@@ -1906,9 +2058,10 @@ def update_silver_entitymasterdata(spark, config_path, file_format = None, day =
     Where an LEI is described by both, the proprietary description wins in
     full: the public row is dropped rather than filled in from, because a list
     an organisation maintains itself states what that organisation holds the
-    entity to be. Entities the proprietary list carries without an LEI are kept
-    as they are, since there is nothing to match them on, and are known to the
-    history by their ``internal_id_1``.
+    entity to be. Entities the proprietary list carries without an LEI are
+    kept, since there is nothing to match them on in the public data, and are
+    known to the history by their ``internal_id_1``. No internal identifier is
+    held by two rows of the result; see :func:`read_internal_list`.
 
     Parameters
     ----------
@@ -2218,6 +2371,9 @@ __all__ = [
     "PUBLIC_COLUMNS",
     "active_relationship",
     "check_internal_list",
+    "merge_shared_internal_ids",
+    "shared_internal_ids",
+    "trimmed_internal_id",
     "combine_registers",
     "first_per_lei",
     "latest_bronze_file",
