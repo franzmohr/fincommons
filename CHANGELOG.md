@@ -4,6 +4,18 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.13.3
+
+### Fixed
+
+- `entitymasterdata`: a quotation mark within a value of the internal list is
+  read as part of the value where it is written twice, as pandas, R and Excel
+  write it. A name such as `Verein "Haus", Wien` was cut at the comma before,
+  without an error, and the rest of it read as the country and the country as
+  the sector. An entity that was misread gets a new version in the history at
+  the next update; the earlier versions keep the wrong values. A list that
+  puts a backslash before a quotation mark instead has to write it twice.
+
 ## 0.13.2
 
 ### Fixed
