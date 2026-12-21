@@ -69,6 +69,14 @@ def test_a_monthly_ecb_series_says_it_is_monthly_and_by_which_code():
     assert any("once a month" in note for note in described.notes)
 
 
+def test_a_monthly_ecb_series_is_described_as_dated_where_the_silver_stage_dates_it():
+    # update_silver_ecb_fm_monthly_* date a month to its last day, not its first.
+    described = mp.describe_instrument("YLD-US10Y-M")
+
+    assert any("last day of its month" in note for note in described.notes)
+    assert not any("first of its month" in note for note in described.notes)
+
+
 def test_the_description_prints_as_a_record():
     text = str(mp.describe_instrument("EUR/VND"))
 
