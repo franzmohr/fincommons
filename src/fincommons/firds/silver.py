@@ -143,15 +143,23 @@ def read_dltins_partition(spark, config_path, datadt, records=()):
     records: tuple of str
         The record types to read, as :func:`read_bronze_partition` takes them.
     """
-    frames = [
-        read_bronze_partition(spark, path, datadt, records=records)
-        for path in dltins_partitions(config_path, datadt)
-    ]
-    if not frames:
+    folders = dltins_partitions(config_path, datadt)
+    if not folders:
         raise RuntimeError(
             f"The Bronze layer holds no delta partition for {datadt} under "
             "any message definition."
         )
+    # A folder whose partition is the empty one the Bronze layer leaves for a
+    # file without records has nothing to add, and reading it would refuse
+    # the date although the other folder holds its records.
+    holding = [
+        path for path in folders
+        if _holds_parquet(os.path.join(path, PARTITION_PREFIX + datadt))
+    ]
+    frames = [
+        read_bronze_partition(spark, path, datadt, records=records)
+        for path in holding or folders
+    ]
     # Both folders are read through the paths of SOURCE_FIELDS and cast to the
     # types named there, so the frames agree whichever definition they came
     # from and can simply be put together.
@@ -496,9 +504,16 @@ def _partition_holds_records(config_path, datadt):
     # itself has to be joined on: walking the folder would find the files of
     # every other date in it and call an empty partition full.
     return any(
-        name.endswith(".parquet")
+        _holds_parquet(os.path.join(folder, PARTITION_PREFIX + datadt))
         for folder in dltins_partitions(config_path, datadt)
-        for _, _, names in os.walk(os.path.join(folder, PARTITION_PREFIX + datadt))
+    )
+
+
+def _holds_parquet(partition):
+    """Whether the directory ``partition`` holds a Parquet file."""
+    return any(
+        name.endswith(".parquet")
+        for _, _, names in os.walk(partition)
         for name in names
     )
 

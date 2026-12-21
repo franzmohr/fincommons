@@ -2012,6 +2012,24 @@ def read_partition(spark, config, datadt):
     )
 
 
+def test_a_day_split_across_definitions_with_one_part_empty_is_read(spark, config):
+    """A day whose files sit under two message definitions, one of which held
+    no records and left only the empty partition the Bronze layer makes for
+    it. The date holds records, so the update applies it, and the read must
+    not then refuse the empty folder for holding no file."""
+    common.create_directory_tree(config)
+    day = date(2016, 9, 4)
+    write_partition(spark, config, day, [new_record("ISIN1")], RECORD_SCHEMA)
+    os.makedirs(os.path.join(common.path_bronze_auth_036_001_02(config),
+                             silver.PARTITION_PREFIX + format_reference_date(day)))
+
+    rows = silver.read_dltins_partition(
+        spark, config, format_reference_date(day), records=history.ACTION_TYPES
+    ).collect()
+
+    assert [r["NewRcrd"]["FinInstrmGnlAttrbts"]["Id"] for r in rows] == ["ISIN1"]
+
+
 def test_a_partition_written_with_two_schemas_is_read_as_one(spark, config, caplog):
     """A field the pipeline reads was written as a double in one file and as a
     decimal in another. Reading them together would ask Parquet to convert one
