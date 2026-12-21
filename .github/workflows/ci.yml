@@ -147,7 +147,7 @@ jobs:
       # Every job of the matrix fetches the Delta jars from Maven as its
       # session starts, so the cache earns its keep more here than it would
       # with one job, and it spares the jobs a Maven that does not answer.
-      # Spark 4.2 keeps them in ~/.ivy2.5.2 rather than ~/.ivy2, which
+      # Spark 4 keeps them in ~/.ivy2.5.2 rather than ~/.ivy2, which
       # older versions use; the cache holds both.
       - uses: actions/cache@v6
         with:
@@ -206,10 +206,16 @@ jobs:
 
       - uses: astral-sh/setup-uv@v7
 
+      # Spark 4.0 keeps the jars in ~/.ivy2.5.2 as well. A change of
+      # pyproject.toml, such as a new version, starts from the last cache
+      # rather than from none.
       - uses: actions/cache@v6
         with:
-          path: ~/.ivy2
+          path: |
+            ~/.ivy2
+            ~/.ivy2.5.2
           key: ivy-lowest-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: ivy-lowest-${{ runner.os }}-
 
       # lowest-direct takes the lower bound of every dependency fincommons
       # declares itself, and leaves their own dependencies to resolve freely.
