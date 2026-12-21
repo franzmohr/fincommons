@@ -871,9 +871,10 @@ def test_amounts_already_in_the_target_currency_need_no_rate(spark, converted):
 @pytest.mark.parametrize("row, problem", [
     (("2020-1-2", "EUR", "USD", 9.99), "ref_date"),
     (("2020-01-02 00:00:00", "EUR", "USD", 9.99), "ref_date"),
+    (("2020-02-30", "EUR", "USD", 9.99), "ref_date"),
     (("2020-01-02", "USD", "GBP", 0.80), "base other than EUR"),
     (("2020-01-02", "EUR", "USD", 0.0), "not positive"),
-], ids=["short date", "date with a time", "dollar base", "zero rate"])
+], ids=["short date", "date with a time", "no such day", "dollar base", "zero rate"])
 def test_an_internal_row_the_combination_would_misread_is_refused(spark, data_lake, row, problem):
     write_ecb(data_lake, ["2020-01-01", "2020-01-02"], USD=[1.10, 1.11])
     write_internal(data_lake, [("2020-01-01", "EUR", "USD", 9.99), row])
