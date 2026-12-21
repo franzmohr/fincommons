@@ -2120,7 +2120,13 @@ def _update_silver_entitymasterdata(spark, config_path, file_format, day, outcom
             f"entity master data set of a day is built from the public entity "
             f"master data of that day."
         )
-    public = history.records_as_of(public_history, day).select(*PUBLIC_COLUMNS)
+    public = history.records_as_of(public_history, day)
+    # A public history written before fincommons 0.13 lacks bic and permid
+    # until a day is applied to it, which carries it forward with them empty.
+    for column, (_, _, _, kind) in GLEIF_IDENTIFIERS.items():
+        if column not in public.columns:
+            public = public.withColumn(column, func.lit(None).cast(kind))
+    public = public.select(*PUBLIC_COLUMNS)
 
     build = main_build(spark, config_path, public, outcome)
     outcome["day"] = day.isoformat()
