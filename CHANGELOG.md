@@ -4,6 +4,29 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.13.2
+
+### Fixed
+
+- `entitymasterdata`: an internal identifier stands in one row of the
+  combined data set, in each of the columns `internal_id_1` to
+  `internal_id_4`, so a lookup by it finds one entity and one `id`. An entity
+  the internal list holds both with and without its LEI is kept once: the row
+  with the LEI describes it and takes over the identifiers of the others, and
+  a warning names the LEIs. **A list that gives an identifier to different
+  entities is now refused** with the cases named: to two LEIs, to several
+  entities without an LEI, or to rows that disagree on another identifier.
+  Such a list has to be corrected before the next update.
+- `entitymasterdata`: blanks around an internal identifier are removed. An
+  entity without an LEI whose `internal_id_1` had them starts a new history
+  once.
+
+### Changed
+
+- `marketpricedata`: the workbooks for Bloomberg, Refinitiv and Datastream
+  ask for the swap rates against 3M STIBOR and 6M NIBOR at 2, 3, 4, 5, 7 and
+  10 years. The codes are marked unconfirmed until checked in a terminal.
+
 ## 0.13.1
 
 ### Added
