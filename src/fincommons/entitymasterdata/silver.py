@@ -592,7 +592,11 @@ def read_internal_list(spark, path):
     path: str
         Path of the proprietary list.
     """
-    internal = spark.read.options(header="True", inferSchema="False").csv(path)
+    # A quotation mark within a quoted value is written twice, by pandas, R and
+    # Excel alike. Spark expects a backslash before it unless told otherwise,
+    # and ends the value at the next comma: the rest of a name such as
+    # 'Verein "Haus", Wien' would then be read as the country.
+    internal = spark.read.options(header="True", inferSchema="False", escape='"').csv(path)
     internal = with_normalised_lei(
         internal, "INTERNAL", columns=("lei", "ultimate_parent_lei", "amc")
     ) if "lei" in internal.columns else internal

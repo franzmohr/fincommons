@@ -507,7 +507,7 @@ em.update_silver_entitymasterdata(spark, config_path)
 {path to Bronze Layer of entitymasterdata as specified in config_path}/internal/entitymasterdata_internal.csv
 ```
 
-if that file exists, and expects a comma-separated file with a header row and the following columns, named in the snake_case of the Silver table. The upper-case header the list used to have (`LEI`, `INTERNALID_1`, `CTRY`, `ULTPAR_LEI`, ...) is refused. Every column is read as text, so an identifier that happens to be all digits keeps its leading zeros.
+if that file exists, and expects a comma-separated file with a header row and the following columns, named in the snake_case of the Silver table. The upper-case header the list used to have (`LEI`, `INTERNALID_1`, `CTRY`, `ULTPAR_LEI`, ...) is refused. Every column is read as text, so an identifier that happens to be all digits keeps its leading zeros. A value holding a comma or a quotation mark is put in quotation marks and a quotation mark within it written twice, as `to_csv` of pandas, `write.csv` of R and Excel do. A value must not hold a line break.
 
 | Column | Content |
 | --- | --- |

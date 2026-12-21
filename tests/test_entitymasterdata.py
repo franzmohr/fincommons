@@ -2581,6 +2581,18 @@ def test_an_internal_identifier_keeps_its_leading_zeros(spark, built):
     assert entity(main(spark, built), "LEI1").internal_id_1 == "007"
 
 
+def test_a_quotation_mark_in_the_internal_list_is_read_as_part_of_the_value(spark, tmp_path):
+    names = ['Verein "Haus", Wien', '"Alpha" GmbH', 'Beta "B"', "Gamma\\", 'Delta, "D\\"', "Eps, Zeta"]
+    path = str(tmp_path / "internal.csv")
+    pandas.DataFrame({"internal_id_1": [str(i) for i in range(len(names))], "lei": None,
+                      "name": names, "country": "AT", "sector": "OFI"}).to_csv(path, index=False)
+
+    rows = em.silver.read_internal_list(spark, path).orderBy("internal_id_1").collect()
+
+    assert [row["name"] for row in rows] == names
+    assert {(row.country, row.sector) for row in rows} == {("AT", "OFI")}
+
+
 def test_an_internal_list_in_the_upper_case_header_is_refused(spark, built):
     """The list follows the naming convention of the package; the upper-case
     names of the registers are not read as the snake_case ones."""
