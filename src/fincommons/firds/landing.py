@@ -284,9 +284,9 @@ def read_landing_state(config_path):
     imported, ``applied_through`` the day up to which the Silver layer has
     built the history, ``published`` the days after ``complete_through`` for
     which the register listed a delta file, and ``late`` the days whose delta
-    file only appeared after that day had been left behind. The second is what lets the Silver layer
+    file only appeared after that day had been left behind. ``published`` is what lets the Silver layer
     tell a day that ESMA never published from one that was published and has
-    not arrived: neither leaves a trace in the data lake. The third is what
+    not arrived: neither leaves a trace in the data lake. ``late`` is what
     tells it that a day it may already have passed has more records after all.
 
     ``full_sample`` is the full file the history starts from as the register
