@@ -530,9 +530,11 @@ def migrate_folder_names(config_path):
     from ..addressing import rename_files, rename_folders_to_snake_case
     from ..log import context
 
+    # A Silver layer addressed by catalogue name alone has no directory, and
+    # nothing of it to rename.
+    roots = [path_bronze_base(config_path), path_silver_base(config_path)]
     renamed = rename_folders_to_snake_case(
-        path_bronze_base(config_path),
-        path_silver_base(config_path),
+        *[root for root in roots if root is not None],
     )
     renamed += rename_files([
         (os.path.join(path_bronze_internal_marketpricedata(config_path), "marketpricedata-internal.csv"), os.path.join(path_bronze_internal_marketpricedata(config_path), "marketpricedata_internal.csv")),

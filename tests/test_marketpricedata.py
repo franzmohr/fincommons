@@ -479,6 +479,27 @@ def test_a_silver_layer_without_a_path_has_nowhere_to_keep_the_marks(tmp_path):
         mp.path_silver_watermarks(config_path)
 
 
+def test_the_folders_are_renamed_where_the_silver_layer_is_a_schema_in_a_catalogue(tmp_path):
+    """A Silver layer addressed by catalogue name has no directory to rename
+    anything in, and the Bronze layer is still renamed rather than the call
+    failing on the directory the Silver layer does not have."""
+    config_path = tmp_path / "paths.yaml"
+    config_path.write_text(
+        "marketpricedata:\n"
+        f"  bronze: {tmp_path / 'bronze'}\n"
+        "  silver:\n"
+        "    table: fincommons.marketpricedata\n",
+        encoding="utf-8",
+    )
+    config_path = str(config_path)
+    os.makedirs(tmp_path / "bronze" / "yahoo-indices")
+
+    renamed = mp.migrate_folder_names(config_path)
+
+    assert renamed == [(str(tmp_path / "bronze" / "yahoo-indices"),
+                        str(tmp_path / "bronze" / "yahoo_indices"))]
+
+
 # The download
 # --------------------------------------------------------------------------
 
