@@ -148,13 +148,16 @@ jobs:
       # session starts, so the cache earns its keep more here than it would
       # with one job, and it spares the jobs a Maven that does not answer.
       # Spark 4 keeps them in ~/.ivy2.5.2 rather than ~/.ivy2, which
-      # older versions use; the cache holds both.
+      # older versions use; the cache holds both. A change of pyproject.toml,
+      # such as a new version, starts from the last cache rather than from
+      # none.
       - uses: actions/cache@v6
         with:
           path: |
             ~/.ivy2
             ~/.ivy2.5.2
           key: ivy-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: ivy-${{ runner.os }}-
 
       - name: Install
         run: python -m pip install -e ".[local,dev]"
