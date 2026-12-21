@@ -222,13 +222,17 @@ def write_whole_series(spark, rows, schema, value_column, source, url, parquet_p
     The rows carry the date as ``YYYY-MM-DD`` text in the column ``date``. The
     dates are parsed strictly, so that a date the publisher wrote in another
     form fails the refusal of :func:`refuse_empty_answer` instead of becoming
-    an empty date, and a row without a rate is dropped.
+    an empty date, and a row without a rate is dropped. ``value_column`` may
+    name several rates, as the HKMA's two fixings are; a row is then dropped
+    only where it holds none of them.
     """
     from pyspark.sql.functions import col, to_date
 
+    values = [value_column] if isinstance(value_column, str) else list(value_column)
     answer = spark.createDataFrame(rows, schema) \
         .withColumn("date", to_date(col("date"), "yyyy-MM-dd")) \
-        .dropna(subset=["date", value_column]) \
+        .dropna(subset=["date"]) \
+        .dropna(how="all", subset=values) \
         .orderBy("date")
 
     refuse_empty_answer(answer, source, url)

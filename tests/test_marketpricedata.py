@@ -2525,6 +2525,19 @@ def test_the_hibor_fixings_reach_the_table_as_interbank_rates(monkeypatch, spark
     assert len(frame[frame.instr_id == "IBOR-HKD1M"]) == 1
 
 
+def test_a_day_without_an_overnight_hibor_keeps_its_one_month_fixing(monkeypatch, spark, data_lake):
+    """The two fixings are separate series: a day the overnight fixing is
+    missing on is no row of it, and its one-month fixing still is."""
+    answer_with(monkeypatch, "HKMA", FakeResponse(hkma_json(
+        ("2026-10-29", 3.9, 3.3), ("2026-10-30", None, 3.35))))
+    mp.update_bronze_hkma(spark, data_lake)
+    mp.update_silver_hkma(spark, data_lake)
+
+    frame = silver(spark, data_lake)
+    assert value_of(frame, "IBOR-HKD1M", "2026-10-30") == pytest.approx(3.35)
+    assert len(frame[frame.instr_id == "IBOR-HKDON"]) == 1
+
+
 def test_the_hkma_pages_are_asked_for_until_one_comes_back_short(monkeypatch, spark, data_lake):
     monkeypatch.setattr(mp.bronze_hkma, "HKMA_PAGE_SIZE", 2)
     pages = iter([hkma_json(("2026-10-27", 3.8, 3.2), ("2026-10-28", 3.85, 3.25)),
