@@ -1762,6 +1762,17 @@ def test_the_full_and_the_delta_files_are_translated_by_one_function(spark):
     assert set(silver.get_analytical_fields()) < set(silver.ANALYTICS_COLUMNS)
 
 
+def test_the_analytical_fields_leave_out_the_key_and_the_technical_attributes():
+    """The technical attributes are spelled ``tech_...`` since the columns were
+    renamed to lower case; testing for the old ``TECH_`` prefix let all four
+    of them through."""
+    fields = silver.get_analytical_fields()
+
+    assert not [name for name in fields if name.startswith("tech_")]
+    assert not set(fields) & set(history.KEY_COLUMNS)
+    assert "full_name" in fields
+
+
 # A day that never reached the Bronze layer
 # --------------------------------------------------------------------------
 

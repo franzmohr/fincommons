@@ -2271,7 +2271,7 @@ def get_analytical_fields():
     """
     return [
         name for name in ANALYTICS_COLUMNS
-        if name not in history.KEY_COLUMNS and not name.startswith("TECH_")
+        if name not in history.KEY_COLUMNS and not name.startswith("tech_")
     ]
 
 
