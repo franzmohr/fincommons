@@ -50,8 +50,8 @@ from .common import (CHILD_KINDS, CORE_FIELDS, DOCUMENT_KINDS, PAGE_SIZE,
                      PAGE_SORT, REGISTER_URL, SHEET_CONTENT_TYPE, SHEET_MAGIC,
                      SHEET_REFERENCES, SHEETS, SOURCE, path_bronze_page,
                      path_bronze_sheet, path_register_record,
-                     path_sheet_record, path_bronze_snapshot, read_json, today,
-                     write_bytes, write_json)
+                     path_sheet_record, path_bronze_snapshot, read_json,
+                     snapshot_pages, today, write_bytes, write_json)
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +264,15 @@ def collect_register(config_path, day=None, page_size=PAGE_SIZE, force=False):
                 break
         documents[kind] = collected
         pages[kind] = page
+        # A snapshot taken again in fewer pages -- with ``force``, or after a
+        # run that died part of the way -- is the pages of this collection
+        # alone. A page left from the earlier one would be read as more
+        # documents of the day.
+        written = {path_bronze_page(config_path, day, kind, n)
+                   for n in range(page)}
+        for stale in snapshot_pages(config_path, day, kind):
+            if stale not in written:
+                os.remove(stale)
 
     missing = [f for f in CORE_FIELDS if f not in shape]
     short = {kind: (documents[kind], totals.get(kind))

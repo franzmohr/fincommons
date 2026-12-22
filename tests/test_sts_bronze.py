@@ -257,6 +257,32 @@ def test_force_takes_the_snapshot_again(config, monkeypatch):
     assert outcome["documents"]["parent"] == 2
 
 
+def test_force_leaves_no_page_of_the_snapshot_it_replaces(config, monkeypatch):
+    # Taken again in fewer pages, the snapshot is the pages of the second
+    # collection alone: a third page left from the first would be read as
+    # more notifications of the day.
+    notifications = [a_notification(id=str(n)) for n in range(3)]
+    serve(monkeypatch, {
+        "parent": [an_answer(notifications[:1], num_found=3),
+                   an_answer(notifications[1:2], num_found=3),
+                   an_answer(notifications[2:], num_found=3)],
+        "child": [an_answer([])],
+    })
+    bronze.collect_register(config, day="2026-11-20", page_size=1)
+
+    serve(monkeypatch, {"parent": [an_answer(notifications)],
+                        "child": [an_answer([])]})
+    outcome = bronze.collect_register(config, day="2026-11-20", page_size=3,
+                                      force=True)
+
+    pages = common.snapshot_pages(config, "2026-11-20", "parent")
+    assert [os.path.basename(p) for p in pages] == ["parent-0000.json"]
+    assert outcome["pages"]["parent"] == 1
+    from fincommons.sts import parse
+    rows, _ = parse.notification_rows(config, "2026-11-20")
+    assert sorted(row[0] for row in rows) == ["0", "1", "2"]
+
+
 def test_the_snapshots_held_are_listed_oldest_first(config, monkeypatch):
     for day in ("2026-11-20", "2026-10-01", "2026-11-01"):
         serve(monkeypatch, {"parent": [an_answer([a_notification()])],
