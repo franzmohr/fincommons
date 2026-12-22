@@ -609,6 +609,23 @@ def test_an_internal_series_replaces_the_published_one_of_its_area_in_full(data_
     assert not at.duplicated(["ref_area", "indicator", "time_period"]).any()
 
 
+def test_an_internal_series_of_the_catalogue_takes_the_catalogues_unit_and_adjustment(data_lake):
+    # GDP is in the catalogue and the internal data set does not describe it,
+    # so it keeps the catalogue's description, its unit and adjustment with
+    # it -- rather than none, which a column that is never null cannot hold.
+    write_internal(data_lake, INTERNAL_OBSERVATIONS)
+    catalogue = mme.indicators().set_index("indicator")
+
+    gdp = mme.internal_rows(data_lake, "AT").query("indicator == 'GDP'")
+
+    assert gdp["unit_measure"].tolist() == [catalogue.loc["GDP", "unit_measure"]] * 2
+    assert gdp["adjustment"].tolist() == [catalogue.loc["GDP", "adjustment"]] * 2
+    # An indicator the catalogue does not have takes the defaults.
+    own = mme.internal_rows(data_lake, "AT").query("indicator == 'NOWCAST_GDP'")
+    assert own["unit_measure"].tolist() == ["", ""]
+    assert own["adjustment"].tolist() == ["N", "N"]
+
+
 def test_an_area_is_read_under_its_aliases_in_the_internal_data_set(data_lake):
     write_internal(data_lake, INTERNAL_OBSERVATIONS)
 

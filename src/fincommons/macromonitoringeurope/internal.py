@@ -252,7 +252,10 @@ def internal_rows(config_path, area):
                                 & (observations["obs_value"] != "")]
     if observations.empty:
         return pandas.DataFrame(columns=COLUMNS)
-    described = read_internal_indicators(config_path).set_index("indicator")
+    # The catalogue with the internal descriptions in it: an indicator of the
+    # catalogue the description does not name keeps the catalogue's unit and
+    # adjustment, as it keeps the rest of the catalogue's description.
+    described = indicators(config_path=config_path).set_index("indicator")
     frame = observations.copy()
     frame["freq"] = frame["time_period"].map(_frequency)
     frame["ref_date"] = frame["time_period"].map(period_end)
