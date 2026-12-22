@@ -521,9 +521,10 @@ def update_silver_sec_quality(spark, config_path, ciks=None,
                                     file_format=None):
     """Run the checks and rebuild the table of issues.
 
-    Where ``ciks`` names part of the population, the issues of the filed years
-    it touches are replaced and every other year is carried forward, so that a
-    run over one registrant does not throw away what is known about the rest.
+    Where ``ciks`` names part of the population, the issues of those
+    registrants are replaced and every other registrant's are carried forward,
+    so that a run over one registrant does not throw away what is known about
+    the rest.
 
     Parameters
     ----------
@@ -552,9 +553,12 @@ def update_silver_sec_quality(spark, config_path, ciks=None,
             existing = read_silver(spark, ref)
 
         if ciks and existing is not None:
-            rechecked = [row[0] for row in
-                         found.select("filed_year").distinct().collect()]
-            to_write = merged_issues(found, existing, "filed_year", rechecked)
+            # The registrants checked, and not the years their issues fell
+            # in: another registrant's issues of the same year are carried
+            # forward, and an issue of a checked registrant that this run no
+            # longer finds is dropped, whichever year it was in.
+            rechecked = [str(cik).zfill(10) for cik in ciks]
+            to_write = merged_issues(found, existing, "cik", rechecked)
         else:
             to_write = found
 

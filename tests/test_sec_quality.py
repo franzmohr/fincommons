@@ -424,3 +424,44 @@ def test_a_run_over_one_registrant_keeps_what_is_known_of_the_others(spark, lake
 
     assert {row["cik"] for row in after.collect()} == {other}
     assert after.count() == before
+
+
+def test_a_run_over_one_registrant_keeps_the_others_issues_of_the_same_year(
+        spark, lake):
+    other = "0001177394"
+    # NVIDIA's report with a fault, and a second registrant whose report does
+    # not balance, filed in the same year as NVIDIA's.
+    facts = [row for row in sound_facts() if "GrossProfit" not in row[4]]
+    facts.append(fact("us-gaap:GrossProfit", True, 99_999 * M))
+    facts.append((other, "0001177394-26-000001", 2026, "f1", "us-gaap:Assets",
+                  None, date(2025, 11, 30), "USD", 100.0, "10-K",
+                  date(2026, 1, 20), None))
+    filings = [filing_row(),
+               ("0001177394-26-000001", other, "OTHER", "10-K",
+                date(2026, 1, 20), date(2025, 11, 30), 2025, "fy",
+                "dei;us-gaap", "US-GAAP", 1)]
+    config = lake(facts, filings)
+
+    quality.update_silver_sec_quality(spark, config)
+    before = common.connect_to_sec(spark, config, "issues").count()
+    assert before > 0
+
+    quality.update_silver_sec_quality(spark, config, ciks=[CIK])
+    after = common.connect_to_sec(spark, config, "issues")
+
+    assert {row["cik"] for row in after.collect()} == {CIK, other}
+    assert after.count() == before
+
+
+def test_an_issue_the_registrant_has_since_fixed_is_dropped(spark, lake):
+    facts = [row for row in sound_facts() if "GrossProfit" not in row[4]]
+    facts.append(fact("us-gaap:GrossProfit", True, 99_999 * M))
+    config = lake(facts, [filing_row()])
+    quality.update_silver_sec_quality(spark, config)
+    assert common.connect_to_sec(spark, config, "issues").count() == 1
+
+    # The figure is put right, and the registrant checked again on its own.
+    lake(sound_facts(), [filing_row()])
+    quality.update_silver_sec_quality(spark, config, ciks=[CIK])
+
+    assert common.connect_to_sec(spark, config, "issues").count() == 0
