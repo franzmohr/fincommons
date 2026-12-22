@@ -3213,6 +3213,27 @@ def test_a_history_written_before_the_bics_is_carried_forward(spark, data_lake):
                         ("LEI2", "2026-11-16", None)]
 
 
+def test_the_main_table_is_built_on_a_public_history_written_before_the_bics(
+        spark, data_lake):
+    """The proprietary list taken in on the day, after an upgrade from 0.12:
+    the public history lacks ``bic`` and ``permid`` until a day is applied to
+    it, and is read with them empty rather than failing."""
+    from fincommons.addressing import read_delta, write_delta
+    from fincommons.entitymasterdata import common as em_common
+
+    day = datetime.date(2026, 11, 16)
+    populated(spark, data_lake, leis=["LEI1"])
+    em.update_silver_entitymasterdata_public(spark, data_lake, day)
+    ref = em_common.ref_silver_public(data_lake)
+    old = read_delta(spark, ref).drop("bic", "permid")
+    write_delta(old, ref, mode="overwrite", options={"overwriteSchema": "true"})
+
+    em.update_silver_entitymasterdata(spark, data_lake, day=day)
+
+    row = entity(main(spark, data_lake), "LEI1")
+    assert row.bic is None and pandas.isna(row.permid)
+
+
 def test_an_entity_is_given_every_market_it_operates(spark, data_lake):
     """An operator runs a MIC per market and per segment, so the column is a
     list, sorted so that it is the same on every run."""
