@@ -4,6 +4,15 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.13.5
+
+### Fixed
+
+- `entitymasterdata`: the descriptions in the contracts of the main and the
+  compact Silver table name the columns of the proprietary list as it has
+  them, `internal_id_1` to `internal_id_4`, `country` and the other snake_case
+  names, rather than the upper-case names of before (`INTERNALID_1`, `CTRY`).
+
 ## 0.13.4
 
 ### Fixed

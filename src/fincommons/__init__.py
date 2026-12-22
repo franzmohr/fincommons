@@ -14,7 +14,7 @@ nothing of them.
 
 import logging
 
-__version__ = "0.13.4"
+__version__ = "0.13.5"
 
 # The package logs through the tree below this logger and leaves the
 # configuration to the caller, see fincommons.log. The handler makes that
