@@ -169,6 +169,20 @@ def test_a_report_that_cannot_be_read_is_set_aside_and_its_country_not_marked(
     assert list(esef.pending_countries(data_lake)) == ["AT"]
 
 
+def test_a_report_no_index_lists_leaves_its_country_unmarked(
+        spark, data_lake, collected):
+    # A report whose filing the indexes do not list (yet) has no period end
+    # and is passed over; its country is read again on the next run, so that
+    # the report is taken in once an index lists it.
+    unlisted = "5299000000000000AT03-2025-12-31-ESEF-AT-0"
+    collect(data_lake, unlisted, load(report_name(AT2)))
+
+    esef.update_silver_esef(spark, data_lake)
+
+    assert set(facts(spark, data_lake)["filing"]) == {AT, AT2, DE}
+    assert list(esef.pending_countries(data_lake)) == ["AT"]
+
+
 def test_the_tables_can_be_written_as_delta(spark, data_lake, collected):
     outcome = esef.update_silver_esef(spark, data_lake, file_format="delta")
 
