@@ -56,6 +56,7 @@ an extension from the taxonomy here. :func:`is_extension` is the one place
 that knows it.
 """
 
+import calendar
 import csv
 import io
 import re
@@ -141,10 +142,17 @@ def _shift_years(day, back):
     """``day`` moved back whole years, keeping the day of the month.
 
     29 February has no counterpart in a year that is not a leap year, and the
-    last day of February is what the shift gives for it.
+    last day of February is what the shift gives for it. The end of a month
+    stays the end of the month the other way round too: a year that ends on
+    28 February ends on the 29th in a leap year, which is the last day of the
+    month as the filer's year end is, and not the day before it.
     """
     if day is None:
         return None
+    year = day.year - back
+    if day.day == calendar.monthrange(day.year, day.month)[1]:
+        return day.replace(year=year,
+                           day=calendar.monthrange(year, day.month)[1])
     try:
         return day.replace(year=day.year - back)
     except ValueError:
