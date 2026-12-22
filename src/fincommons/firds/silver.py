@@ -181,16 +181,25 @@ def fulins_reference_dates(config_path):
 
 def read_fulins_partition(spark, config_path, datadt):
     """Read the full file of one reference date, whichever folder holds it."""
-    frames = [
-        read_bronze_partition(spark, path, datadt)
-        for path in common.paths_bronze_fulins(config_path)
+    folders = [
+        path for path in common.paths_bronze_fulins(config_path)
         if os.path.isdir(os.path.join(path, PARTITION_PREFIX + datadt))
     ]
-    if not frames:
+    if not folders:
         raise RuntimeError(
             f"The Bronze layer holds no full file for {datadt} under any "
             "message definition."
         )
+    # As for a delta file: a part without records leaves an empty partition
+    # under its definition, which has nothing to add to the other one.
+    holding = [
+        path for path in folders
+        if _holds_parquet(os.path.join(path, PARTITION_PREFIX + datadt))
+    ]
+    frames = [
+        read_bronze_partition(spark, path, datadt)
+        for path in holding or folders
+    ]
     return functools.reduce(DataFrame.unionByName, frames)
 
 

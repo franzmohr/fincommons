@@ -1109,6 +1109,23 @@ def write_full_bronze(spark, config, datadt, isin="ISIN1", folder=None):
     )
 
 
+def test_a_full_file_split_across_definitions_with_one_part_empty_is_read(spark, config):
+    """The full file of the day the draft definition gave way, one part of it
+    under each definition and the draft's without records: the Bronze layer
+    leaves an empty partition for that part, and reading the date must not
+    refuse it for holding no file."""
+    common.create_directory_tree(config)
+    day = date(2019, 9, 21)
+    write_full_bronze(spark, config, day)
+    os.makedirs(os.path.join(common.path_bronze_draft13auth_017_001_01(config),
+                             silver.PARTITION_PREFIX + format_reference_date(day)))
+
+    rows = silver.read_fulins_partition(
+        spark, config, format_reference_date(day)).collect()
+
+    assert [r["FinInstrmGnlAttrbts"]["Id"] for r in rows] == ["ISIN1"]
+
+
 def test_the_history_is_not_started_from_an_incomplete_full_file(spark, config):
     common.create_directory_tree(config)
     write_full_bronze(spark, config, date(2016, 9, 2))
