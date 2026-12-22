@@ -21,7 +21,7 @@ import logging
 import os
 import sys
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 import pyarrow
 import pyarrow.parquet
@@ -2563,3 +2563,86 @@ def test_an_hkma_answer_without_a_rate_leaves_the_bronze_layer_alone(monkeypatch
     with pytest.raises(ValueError, match="answer of HKMA"):
         mp.update_bronze_hkma(spark, data_lake)
     assert spark.read.parquet(mp.path_bronze_hkma_hibor(data_lake)).count() == 1
+
+
+def bundesschatz_json(*products):
+    """An answer of the Bundesschatz site: per product its key, term, whether
+    it is green, and its rates as (value date, rate)."""
+    return json.dumps({"data": [
+        {"id": key, "productDisplayInfo": {"periodInterval": unit, "periodValue": length,
+                                           "green": green, "productKey": key,
+                                           "bondIsin": "AT0000A00000"},
+         "interestRates": [{"date": d, "interestRate": r} for d, r in rates]}
+        for key, unit, length, green, rates in products]}).encode("utf-8")
+
+
+def test_the_bundesschatz_terms_reach_the_table_by_their_length(monkeypatch, spark, data_lake):
+    """Each term is named by its length and unit, a green one with a trailing G,
+    whatever key the site gives it; the reference date is the value date."""
+    answer_with(monkeypatch, "BUNDESSCHATZ", FakeResponse(bundesschatz_json(
+        ("BS1M", "M", 1, False, [("2026-12-23", 2.7), ("2026-12-28", 2.7)]),
+        ("BS6MG", "M", 6, True, [("2026-12-23", 2.95)]),
+        ("BS4JG", "Y", 4, True, [("2026-12-23", 3.1)]),
+        ("BS10J", "Y", 10, False, [("2026-12-23", 3.5)]))))
+    mp.update_bronze_bundesschatz(spark, data_lake)
+    mp.update_silver_bundesschatz(spark, data_lake)
+
+    frame = silver(spark, data_lake)
+    assert sorted(set(frame.instr_id)) == ["BS-10Y", "BS-1M", "BS-4YG", "BS-6MG"]
+    assert value_of(frame, "BS-1M", "2026-12-28") == pytest.approx(2.7)
+    assert value_of(frame, "BS-4YG", "2026-12-23") == pytest.approx(3.1)
+    assert mp.describe_instrument("BS-6MG").name == "green Bundesschatz, 6 months"
+
+
+def test_the_bundesschatz_history_is_what_the_runs_collected(monkeypatch, spark, data_lake):
+    """The site shows only the coming value dates, so a run adds to the Bronze
+    layer rather than writing over it, and a rate read again later replaces
+    the earlier reading of its value date."""
+    monkeypatch.setattr(mp.bronze_bundesschatz, "_now",
+                        lambda: datetime(2026, 12, 22, 12, 0))
+    answer_with(monkeypatch, "BUNDESSCHATZ", FakeResponse(bundesschatz_json(
+        ("BS12M", "M", 12, False, [("2026-12-22", 3.0), ("2026-12-23", 3.05)]))))
+    mp.update_bronze_bundesschatz(spark, data_lake)
+    monkeypatch.setattr(mp.bronze_bundesschatz, "_now",
+                        lambda: datetime(2026, 12, 23, 12, 0))
+    answer_with(monkeypatch, "BUNDESSCHATZ", FakeResponse(bundesschatz_json(
+        ("BS12M", "M", 12, False, [("2026-12-23", 3.1), ("2026-12-28", 3.1)]))))
+    mp.update_bronze_bundesschatz(spark, data_lake)
+    mp.update_silver_bundesschatz(spark, data_lake)
+
+    frame = silver(spark, data_lake)
+    assert sorted(frame[frame.instr_id == "BS-12M"].ref_date) == [
+        "2026-12-22", "2026-12-23", "2026-12-28"]
+    assert value_of(frame, "BS-12M", "2026-12-22") == pytest.approx(3.0)
+    assert value_of(frame, "BS-12M", "2026-12-23") == pytest.approx(3.1)
+
+
+def test_the_bundesschatz_site_is_asked_at_its_second_address_where_the_first_fails(
+        monkeypatch, spark, data_lake):
+    """The site asks its public backend first and its customer backend where
+    that fails, and so does the module."""
+    answers = iter([FakeResponse(b"", status_code=404),
+                    FakeResponse(bundesschatz_json(("BS1M", "M", 1, False, [("2026-12-23", 2.7)])))])
+    asked = []
+
+    def get(url, params=None, headers=None, stream=False, timeout=None):
+        asked.append(url)
+        return next(answers)
+
+    monkeypatch.setattr("fincommons.marketpricedata.download.requests.get", get)
+    mp.update_bronze_bundesschatz(spark, data_lake)
+
+    assert asked == list(mp.BUNDESSCHATZ_URLS)
+    assert spark.read.parquet(mp.path_bronze_bundesschatz_rates(data_lake)).count() == 1
+
+
+def test_a_bundesschatz_answer_without_a_rate_adds_nothing(monkeypatch, spark, data_lake):
+    """A term that is no term, a rate that is no number and a date that is no
+    date are no rows; an answer of nothing else fails the run."""
+    answer_with(monkeypatch, "BUNDESSCHATZ", FakeResponse(bundesschatz_json(
+        ("BSX", "W", 2, False, [("2026-12-23", 2.0)]),
+        ("BS1M", "M", 1, False, [("2026-12-23", None), ("23.12.2026", 2.7)]))))
+    with pytest.raises(ValueError, match="BUNDESSCHATZ"):
+        mp.update_bronze_bundesschatz(spark, data_lake)
+    assert mp.read_bronze(spark, mp.path_bronze_bundesschatz_rates(data_lake),
+                          "BUNDESSCHATZ") is None

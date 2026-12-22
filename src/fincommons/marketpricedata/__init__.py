@@ -35,6 +35,7 @@ from .bronze_norgesbank import *
 from .bronze_boc import *
 from .bronze_danmarksnationalbank import *
 from .bronze_hkma import *
+from .bronze_bundesschatz import *
 from .bronze_dse import *
 from .bronze_vndirect import *
 from .bronze_ecb import *

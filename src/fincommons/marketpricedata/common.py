@@ -165,6 +165,13 @@ def path_bronze_hkma_hibor(config_path):
     return os.path.join(path_bronze_hkma(config_path), "hibor")
 
 
+def path_bronze_bundesschatz(config_path):
+    return os.path.join(path_bronze_base(config_path), "bundesschatz")
+
+def path_bronze_bundesschatz_rates(config_path):
+    return os.path.join(path_bronze_bundesschatz(config_path), "rates")
+
+
 def path_bronze_boc(config_path):
     return os.path.join(path_bronze_base(config_path), "boc")
 
@@ -587,6 +594,8 @@ def create_directory_tree(config_path):
                    path_bronze_danmarksnationalbank_destr(config_path),
                    path_bronze_hkma(config_path),
                    path_bronze_hkma_hibor(config_path),
+                   path_bronze_bundesschatz(config_path),
+                   path_bronze_bundesschatz_rates(config_path),
                    path_bronze_internal_marketpricedata(config_path),
                    path_bronze_yahoo_marketpricedata(config_path),
                    path_bronze_yahoo_dividends(config_path),

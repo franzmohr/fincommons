@@ -4,7 +4,9 @@ Each rate reaches the table under an identifier that names the rate and not
 the publisher, as ``ON-SOFR`` and ``ON-SONA`` do: ``ON-SARON``, ``ON-TONA``,
 ``ON-SWESTR``, ``ON-NOWA``, ``ON-CORRA`` and ``ON-DESTR``. The HKMA's two
 HIBOR fixings are interbank rates and reach it as ``IBOR-HKDON`` and
-``IBOR-HKD1M``, the identifiers of the other interbank fixings. The rates are in per cent per
+``IBOR-HKD1M``, the identifiers of the other interbank fixings. The rates of the
+Bundesschatz, the savings product of the Republic of Austria, reach it as
+``BS-`` and their term, such as ``BS-12M``. The rates are in per cent per
 annum, as the publishers write them. What the Bronze layer holds beside the
 rate stays there; see the Bronze module of each bank, from
 :mod:`~fincommons.marketpricedata.bronze_snb` to
@@ -96,6 +98,39 @@ def update_silver_hkma(spark, config_path):
             .select(func.col("date").alias("ref_date"), func.lit(instr_id).alias("instr_id"),
                     func.col(column).alias("value"))
         rates = one if rates is None else rates.unionByName(one)
+
+    standard_upsert(spark, config_path, rates)
+
+
+def update_silver_bundesschatz(spark, config_path):
+    """Import the Bundesschatz rates as ``BS-1M``, ``BS-6MG``, ``BS-12M`` and so on.
+
+    The reference date is the value date a rate holds for. Where several runs
+    read a rate for one term and value date, the one read last is kept; see
+    :mod:`~fincommons.marketpricedata.bronze_bundesschatz`.
+    """
+    from pyspark.sql.window import Window
+
+    from .bronze_bundesschatz import BUNDESSCHATZ_PREFIX
+
+    bronze = read_bronze(spark, path_bronze_bundesschatz_rates(config_path), "BUNDESSCHATZ")
+    if bronze is None:
+        return
+
+    unit = func.upper(func.col("period_interval"))
+    instr_id = func.when(
+        unit.isin("M", "Y") & (func.col("period_value") > 0),
+        func.concat(func.lit(BUNDESSCHATZ_PREFIX), func.col("period_value").cast("string"), unit,
+                    func.when(func.col("green"), func.lit("G")).otherwise(func.lit(""))))
+    latest = Window.partitionBy("ref_date", "instr_id").orderBy(func.col("retrieved_at").desc())
+    rates = bronze \
+        .filter(func.col("interest_rate").isNotNull()) \
+        .select(func.col("date").alias("ref_date"), instr_id.alias("instr_id"),
+                func.col("interest_rate").alias("value"), "retrieved_at") \
+        .filter(func.col("instr_id").isNotNull()) \
+        .withColumn("_latest", func.row_number().over(latest)) \
+        .filter(func.col("_latest") == 1) \
+        .select("ref_date", "instr_id", "value")
 
     standard_upsert(spark, config_path, rates)
 

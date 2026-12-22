@@ -4,6 +4,17 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `marketpricedata`: the interest rates of the Bundesschatz, the savings
+  product of the Republic of Austria, read from bundesschatz.at, as `BS-1M`,
+  `BS-12M`, `BS-10Y` and the green `BS-6MG` and `BS-4YG`
+  (`update_bronze_bundesschatz`, `update_silver_bundesschatz`). The site keeps
+  no history, so the Bronze layer collects what each run reads; both stages
+  are part of `update_marketpricedata`.
+
 ## 0.13.5
 
 ### Fixed

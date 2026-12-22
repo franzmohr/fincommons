@@ -6,7 +6,7 @@ Market data used in analysis has to come from somewhere that is dated, traceable
 
 **At a glance**
 
-* **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Danmarks Nationalbank, the Hong Kong Monetary Authority, Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how gold and silver arrive -- as spot prices from a data vendor, now that the LBMA (London Bullion Market Association) licenses its benchmarks.
+* **Sources:** the ECB (European Central Bank), the New York Fed, the Bank of England, the SNB, the Bank of Japan, Sveriges Riksbank, Norges Bank, the Bank of Canada, Danmarks Nationalbank, the Hong Kong Monetary Authority, the Bundesschatz of the Republic of Austria (bundesschatz.at), Yahoo Finance, the Dhaka Stock Exchange, VNDirect (Hanoi), energy-charts.info (day-ahead electricity), the Silver table of [`exchangerate`](../exchangerate/README.md), and optionally a proprietary file of your own, which is also how gold and silver arrive -- as spot prices from a data vendor, now that the LBMA (London Bullion Market Association) licenses its benchmarks.
 * **Vendor data (Bloomberg, Refinitiv, Datastream):** the package ships a workbook for each terminal that asks for every series the public sources lack: the OIS pillars of the zero curves, interbank rates, spot gold and silver, index levels and dividend yields, bond futures and implied volatilities. Refresh a workbook in the terminal and save it, under any name, into the module's **landing zone** (the optional `landing` entry of `paths.yaml`): `update_marketpricedata` reads every workbook there into the proprietary file `bronze/internal/marketpricedata_internal.csv` and merges it. Without a landing zone, `write_internal_file` writes that file as a step of its own. See [Filling the file from Bloomberg or Refinitiv](#filling-the-file-from-bloomberg-or-refinitiv) and, for a scheduled job, [Keeping the file up to date](#keeping-the-file-up-to-date).
 * **Update frequency:** daily; one call, `update_marketpricedata`, brings everything up to date and is safe to repeat. Run the vendor import first where a workbook was refreshed.
 * **Tables written:** the combined Silver table `marketpricedata` (columns `ref_date`, `instr_id`, `value`; one row per instrument and reference date) and `dse_corporate_actions` (one row per corporate action of a Dhaka share). The Silver layer holds the cleaned tables that analyses read; the Bronze layer holds each publisher's downloads, unchanged.
@@ -116,6 +116,7 @@ The instrument identifier is not a single code system but a convention per sourc
 | Bank of Canada, CORRA | a name for the overnight rate | `ON-CORRA` |
 | Danmarks Nationalbank, DESTR (Statbank table DNRENTD) | a name for the overnight rate | `ON-DESTR` |
 | Hong Kong Monetary Authority, HIBOR overnight and one month | `IBOR-`, the currency and the tenor | `IBOR-HKDON`, `IBOR-HKD1M` |
+| Bundesschatz (bundesschatz.at), the savings rates of the Republic of Austria | `BS-`, the term and, for a green Bundesschatz, `G` | `BS-1M`, `BS-12M`, `BS-10Y`, `BS-6MG`, `BS-4YG` |
 | Internal file, dividend yield of an index (vendor sheet `equity`) | `DY-` and the ISIN of the index | `DY-EU0009658145` |
 | Internal file, level of an index Yahoo does not quote (vendor sheet `equity`) | the ISIN of the index | `EU0009658681` |
 | Internal file, front bond future (vendor sheet `futures`) | `FUT-` and the Eurex or ICE product code | `FUT-FGBL`, `FUT-FLG` |
@@ -139,7 +140,7 @@ What the prefixes mean:
 
 * `ON-` is an overnight rate the market traded at, `KR-` a policy rate a central bank decided on. The two kinds are not read the same way, which is why the prefix says which kind of rate it is.
 * `-M` at the end marks a **monthly** series, dated to the last day of its month (see [The monthly ECB series](#the-monthly-ecb-series)).
-* `YLD-`, `SPR-`, `IBOR-` and `EQ-` are the ECB's yields, spreads, interbank rates and equity indices; `CO-` commodities; `VOL-` and `IX-` volatility and stock indices; `EL-` electricity; `DSE-` Dhaka shares; `DIV-` the cash dividend per share of a listed instrument on its ex-date; `DY-` the dividend yield of an index, `FUT-` a futures settlement price and `IV1M-` a 30-day at-the-money implied volatility, which only the vendor workbooks deliver.
+* `YLD-`, `SPR-`, `IBOR-` and `EQ-` are the ECB's yields, spreads, interbank rates and equity indices; `CO-` commodities; `VOL-` and `IX-` volatility and stock indices; `EL-` electricity; `DSE-` Dhaka shares; `DIV-` the cash dividend per share of a listed instrument on its ex-date; `BS-` the rate of a Bundesschatz term for money that arrives on the reference date; `DY-` the dividend yield of an index, `FUT-` a futures settlement price and `IV1M-` a 30-day at-the-money implied volatility, which only the vendor workbooks deliver.
 
 There is no column saying which source a row came from, so an identifier must not be claimed by two sources at once. The six rates are named rather than given an ISIN (International Securities Identification Number) for that reason: they are rates, not instruments, and an ISIN would collide with the Yahoo source.
 
@@ -312,7 +313,7 @@ mp.update_marketpricedata(spark, config_path)
 
 It runs three stages in order:
 
-1. `update_bronze_layer` -- collects the ECB, the New York Fed, electricity, the Bank of England, the five other central banks, the DSE and VNDirect into the Bronze layer;
+1. `update_bronze_layer` -- collects the ECB, the New York Fed, electricity, the Bank of England, the other central banks, the Bundesschatz, the DSE and VNDirect into the Bronze layer;
 2. `update_bronze_yahoo_layer` -- collects the five Yahoo Finance sources: instruments, commodities, volatility indices, stock indices and exchange rates;
 3. `update_silver_layer` -- folds the whole Bronze layer into the Silver table, in one merge.
 
@@ -417,6 +418,8 @@ Yahoo's fortnight is there for a different reason from electricity's week:
 * Each publishes its whole series as one file and offers no way to ask for part of it.
 * That file is also how a **revision to an older value** arrives: SOFR carries a revision marker, and a download that only ever asked for days after the last one held would never see a figure corrected behind it.
 * Because the Silver stage merges rather than appends, collecting the file again replaces the rows it has seen before, so the whole download is what keeps the table *current* rather than merely longer.
+
+**Collected as it is shown, every run: the Bundesschatz.** The site shows each term's rate for the coming value dates and keeps no history, so a run adds what it reads to the Bronze layer instead of writing over it, and the history is what the runs have collected. A value date no run saw has no rate: to have every Austrian banking day, run the update every banking day. See [Public data from the Bundesschatz](#public-data-from-the-bundesschatz).
 
 They are not all small, and it is worth knowing which is which before reading a run's timings: the ECB `FM` flow is about 94,000 rows and the €STR file 26,000, SONIA 7,500 and SOFR 2,100.
 
@@ -608,6 +611,20 @@ Two things about this source are properties of it rather than choices, and both 
 * **The dates have to be parsed rather than cast.** The Bank writes an observation as `02 Jan 2026` and not as `2026-01-02`, so a cast yields null for every row of the series. The month is an English abbreviation, which is the locale Spark parses in by default.
 
 The series is `IUDSOIA`, the Bank's code for the daily SONIA rate, and the identifier in the Silver table stays `ON-SONA`. An identifier names the rate and not the publisher, so a change of source is not a change of identifier -- and renaming it would leave the rows collected under the old name behind, because the upsert replaces a row but never removes one.
+
+### Public data from the Bundesschatz
+
+**The Bundesschatz is the savings product the Republic of Austria sells to private investors** through the Österreichische Bundesfinanzierungsagentur (OeBFA): a deposit at a fixed rate for a term of one month, twelve months or ten years, or, as a green Bundesschatz, six months or four years. The rate is the one for money that arrives on its date, the value date, and stays fixed for the whole term. It is in per cent per annum, as the site shows it.
+
+```python
+mp.update_bronze_bundesschatz(spark, config_path)
+mp.update_silver_bundesschatz(spark, config_path)
+```
+
+* **The rates are read from the JSON answer the site itself reads** (`BUNDESSCHATZ_URLS`): its public backend first and, where that does not answer, its customer backend, as the site does.
+* **There is no history to download.** The answer gives each term's rate for the next value date or two -- the rate shown moves to the next banking day at noon -- so the Bronze layer is appended to, one set of rows per run with the time it was read (`retrieved_at`). Where two runs read a rate for the same term and value date, the Silver table keeps the later reading.
+* **A term is named by its length, not by the site's key.** `BS1M` becomes `BS-1M` and `BS10J` (J for *Jahre*) `BS-10Y`; a green one ends in `G`, so `BS6MG` is `BS-6MG` and `BS4JG` `BS-4YG`. A term the site starts to offer reaches the table under a name of the same kind without a change to the module.
+* The Bronze layer also keeps the site's product key and the ISIN of the federal bond each product is linked to (`bond_isin`), which the Silver table, with its three columns, does not carry.
 
 ### Public data from the LBMA
 
@@ -980,6 +997,7 @@ All are called as `mp.<function>` after `from fincommons import marketpricedata 
 | `update_bronze_norgesbank`, `update_bronze_norgesbank_nowa` | NOWA |
 | `update_bronze_boc`, `update_bronze_boc_corra` | CORRA |
 | `update_bronze_danmarksnationalbank`, `update_bronze_danmarksnationalbank_destr` | DESTR |
+| `update_bronze_bundesschatz` | the Bundesschatz rates shown today, added to what earlier runs read |
 | `update_bronze_lbma`, `update_bronze_lbma_gold`, `update_bronze_lbma_silver` | the LBMA Gold and Silver Prices |
 | `update_bronze_yahoo`* | listed instruments |
 | `update_bronze_yahoo_commodities`* | commodity front month futures |
@@ -998,6 +1016,7 @@ All are called as `mp.<function>` after `from fincommons import marketpricedata 
 | `update_silver_nyfed`, `update_silver_nyfed_sofr` | SOFR |
 | `update_silver_boe`, `update_silver_boe_sonia` | SONIA |
 | `update_silver_lbma`, `update_silver_lbma_gold`, `update_silver_lbma_silver` | gold and silver |
+| `update_silver_bundesschatz` | the Bundesschatz rates, the latest reading of each value date |
 | `update_silver_exchangerate` | the currency pairs of `exchangerate` |
 | `update_silver_yahoo`†, `update_silver_yahoo_commodities`†, `update_silver_yahoo_fx`†, `update_silver_yahoo_volatility`†, `update_silver_yahoo_indices`† | the Yahoo Finance sources |
 | `update_silver_dse`†, `update_silver_dse_corporate_actions` | DSE prices and indices; the corporate actions table, rebuilt whole |
@@ -1053,6 +1072,7 @@ The helpers in `common.py` are the only place these paths are spelled out, and t
 | `path_bronze_ecb_fm` | `ecb/fm` | the ECB `FM` flow, as published |
 | `path_bronze_nyfed_sofr` | `nyfed/sofr` | SOFR, with its percentiles, volume and revision flag |
 | `path_bronze_boe_sonia` | `boe/sonia` | SONIA, as a date and a value |
+| `path_bronze_bundesschatz_rates` | `bundesschatz/rates` | the Bundesschatz rates every run read, with the time it read them |
 | `path_bronze_lbma_gold` | `lbma/gold` | the LBMA Gold Price, as a date and a value |
 | `path_bronze_lbma_silver` | `lbma/silver` | the LBMA Silver Price, as a date and a value |
 | `path_bronze_yahoo_marketpricedata` | `yahoo` | closing prices, partitioned by `LASTDT` |

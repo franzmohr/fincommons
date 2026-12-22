@@ -26,6 +26,7 @@ share, which only VNDirect's listings give; pass ``config_path`` to read them.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -311,6 +312,21 @@ def describe_instrument(identifier, config_path=None):
             f"daily figures of interbank liquidity, {field}", "per cent per annum", None,
             "daily, Hong Kong business days", "update_bronze_hkma",
             ["An interbank rate: the HKD curve is an interbank curve, HONIA not being offered."])
+
+    term = re.fullmatch(r"BS-([1-9][0-9]*)([MY])(G?)", ident)
+    if term:
+        length, unit, green = int(term.group(1)), term.group(2), term.group(3) == "G"
+        words = {"M": ("month", "months"), "Y": ("year", "years")}[unit]
+        return InstrumentDescription(
+            ident, f"{'green ' if green else ''}Bundesschatz, {length} "
+            f"{words[0] if length == 1 else words[1]}", "savings rate",
+            "Österreichische Bundesfinanzierungsagentur (OeBFA), bundesschatz.at",
+            "public-products, interestRates", "per cent per annum", None,
+            "daily, Austrian banking days, from the first run on", "update_bronze_bundesschatz",
+            ["The rate for money that arrives on the reference date, its value date; "
+             "it stays fixed for the whole term.",
+             "The site publishes no history: the series is what the runs have collected, "
+             "and a value date no run saw has no rate."])
 
     if ident.startswith(DIVIDEND_YIELD_PREFIX):
         isin = ident[len(DIVIDEND_YIELD_PREFIX):]
