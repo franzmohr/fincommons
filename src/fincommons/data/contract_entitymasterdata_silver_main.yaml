@@ -38,7 +38,7 @@ description:
     the registers do: the codes of sector and subsector are then not checked. The
     history begins with its first build, since the proprietary list keeps no past
     of its own, and a version begins on the day of the build that first held it.
-    An entity of the list without an LEI is known by its INTERNALID_1 alone, so
+    An entity of the list without an LEI is known by its internal_id_1 alone, so
     one that is given an LEI later begins anew under it.
 authoritativeDefinitions:
 - type: implementation
@@ -134,7 +134,7 @@ schema:
     description: >-
       What the history knows an entity by from one build to the next: its LEI,
       or for an entity the proprietary list holds without one, internal: followed
-      by its INTERNALID_1.
+      by its internal_id_1.
     customProperties:
     - property: kind
       value: identifier
@@ -171,7 +171,7 @@ schema:
     physicalType: string
     semanticType: dimension
     description: >-
-      Identifier 1 the organisation knows the entity by, from the INTERNALID_1 column
+      Identifier 1 the organisation knows the entity by, from the internal_id_1 column
       of the proprietary list, kept as text with its leading zeros; empty for an
       entity the list does not describe, and throughout where the list does not
       use the column or there is no list.
@@ -180,7 +180,7 @@ schema:
       value: identifier
       vendor: fincommons
     - property: source
-      value: INTERNALID_1
+      value: internal_id_1
       vendor: fincommons
   - name: internal_id_2
     businessName: Internal identifier 2
@@ -188,7 +188,7 @@ schema:
     physicalType: string
     semanticType: dimension
     description: >-
-      Identifier 2 the organisation knows the entity by, from the INTERNALID_2 column
+      Identifier 2 the organisation knows the entity by, from the internal_id_2 column
       of the proprietary list, kept as text with its leading zeros; empty for an
       entity the list does not describe, and throughout where the list does not
       use the column or there is no list.
@@ -197,7 +197,7 @@ schema:
       value: identifier
       vendor: fincommons
     - property: source
-      value: INTERNALID_2
+      value: internal_id_2
       vendor: fincommons
   - name: internal_id_3
     businessName: Internal identifier 3
@@ -205,7 +205,7 @@ schema:
     physicalType: string
     semanticType: dimension
     description: >-
-      Identifier 3 the organisation knows the entity by, from the INTERNALID_3 column
+      Identifier 3 the organisation knows the entity by, from the internal_id_3 column
       of the proprietary list, kept as text with its leading zeros; empty for an
       entity the list does not describe, and throughout where the list does not
       use the column or there is no list.
@@ -214,7 +214,7 @@ schema:
       value: identifier
       vendor: fincommons
     - property: source
-      value: INTERNALID_3
+      value: internal_id_3
       vendor: fincommons
   - name: internal_id_4
     businessName: Internal identifier 4
@@ -222,7 +222,7 @@ schema:
     physicalType: string
     semanticType: dimension
     description: >-
-      Identifier 4 the organisation knows the entity by, from the INTERNALID_4 column
+      Identifier 4 the organisation knows the entity by, from the internal_id_4 column
       of the proprietary list, kept as text with its leading zeros; empty for an
       entity the list does not describe, and throughout where the list does not
       use the column or there is no list.
@@ -231,7 +231,7 @@ schema:
       value: identifier
       vendor: fincommons
     - property: source
-      value: INTERNALID_4
+      value: internal_id_4
       vendor: fincommons
   - name: mic
     businessName: Market identifier codes
@@ -330,7 +330,7 @@ schema:
     semanticType: dimension
     description: >-
       Country of the entity's legal address (ISO 3166-1 alpha-2) as GLEIF Level
-      1 gives it, or the CTRY of the proprietary list for an entity the list describes;
+      1 gives it, or the country of the proprietary list for an entity the list describes;
       empty for the catch-all entities.
     customProperties:
     - property: kind
@@ -347,7 +347,7 @@ schema:
     description: >-
       Sector of the entity, as the public table gives it -- CCP, INUN, ORPI, CB,
       CDTI, OFI, MMF, MFI, IFRM or IF, from the narrowest sectoral register the entity
-      appears in, and IF for a fund that only GLEIF categorises as one -- or the SECTOR of the proprietary list for an entity the list
+      appears in, and IF for a fund that only GLEIF categorises as one -- or the sector of the proprietary list for an entity the list
       describes. Empty for an entity neither describes.
     customProperties:
     - property: kind
@@ -365,7 +365,7 @@ schema:
       Refinement of sector offered by the register that set it -- the type of CCP
       (EUCCP, T1CCP, T2CCP) for CCPs, UCIT/AIFD/INVF by UCITS compliance for
       funds whose sector comes from the ECB fund register, GLEIF for a fund whose
-      sector rests on GLEIF's entity category alone -- or the SUBSECTOR of
+      sector rests on GLEIF's entity category alone -- or the subsector of
       the proprietary list for an entity the list describes.
     customProperties:
     - property: kind
@@ -382,7 +382,7 @@ schema:
     description: >-
       LEI of the entity's ultimate accounting consolidating parent, from the active
       IS_ULTIMATELY_CONSOLIDATED_BY relationship of GLEIF Level 2 as the public
-      table holds it, or the ULTPAR_LEI of the proprietary list for an entity the
+      table holds it, or the ultimate_parent_lei of the proprietary list for an entity the
       list describes.
     customProperties:
     - property: kind
@@ -398,7 +398,7 @@ schema:
     semanticType: dimension
     description: >-
       For a fund, the LEI of the company that manages it, from the active IS_FUND-MANAGED_BY
-      relationship of GLEIF Level 2 as the public table holds it, or the AMC of
+      relationship of GLEIF Level 2 as the public table holds it, or the amc of
       the proprietary list for an entity the list describes.
     customProperties:
     - property: kind
@@ -414,7 +414,7 @@ schema:
     semanticType: dimension
     description: >-
       For an investment fund, its investment policy as the ECB investment fund
-      register states it (e.g. Bonds, Equities, Mixed, Real estate), or the IF_POLICY
+      register states it (e.g. Bonds, Equities, Mixed, Real estate), or the if_policy
       of the proprietary list for an entity the list describes.
     customProperties:
     - property: kind
@@ -430,7 +430,7 @@ schema:
     semanticType: dimension
     description: >-
       For an investment fund, its fund type as the public table gives it -- ETF,
-      PEF (private equity fund) or 'Neither ETF nor PEF' -- or the IF_TYPE of the
+      PEF (private equity fund) or 'Neither ETF nor PEF' -- or the if_type of the
       proprietary list for an entity the list describes.
     customProperties:
     - property: kind
@@ -447,7 +447,7 @@ schema:
     description: >-
       For an investment fund, whether it is UCITS compliant as the public table
       gives it -- UCITS, AIF, or another answer of the register as written -- or
-      the IF_UCITS_COMPL of the proprietary list for an entity the list describes.
+      the if_ucits_compl of the proprietary list for an entity the list describes.
     customProperties:
     - property: kind
       value: code
