@@ -377,6 +377,25 @@ def test_a_figure_a_later_report_repeats_is_not_reported(spark, lake):
     assert "RESTATED_MATERIALLY" not in codes(spark, config)
 
 
+def test_another_registrants_figure_for_the_same_day_is_not_a_restatement(
+        spark, lake):
+    other, other_filing = "0001177394", "0001177394-26-000005"
+    other_filed = date(2026, 3, 20)
+    facts = sound_facts()
+    # Another registrant whose year ends on the same day, filed later, with a
+    # result of its own.
+    facts.append((other, other_filing, 2026,
+                  f"{other_filing}:us-gaap:NetIncomeLoss", "us-gaap:NetIncomeLoss",
+                  PRDSTART, PERIODEND, "USD", 5_000.0 * M, "10-K", other_filed,
+                  None))
+    filings = [filing_row(),
+               (other_filing, other, "OTHER", "10-K", other_filed, PERIODEND,
+                2026, "fy", "dei;us-gaap", "US-GAAP", 1)]
+    config = lake(facts, filings)
+
+    assert "RESTATED_MATERIALLY" not in codes(spark, config)
+
+
 # Running over part of the population
 # --------------------------------------------------------------------------
 

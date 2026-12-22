@@ -406,7 +406,8 @@ def check_restated_materially(state):
            .select(*KEYS, "prd_start", "prd_end", "unit", "value", "_filed"))
 
     later = (pool
-             .select(func.col("filing").alias("_later_filing"),
+             .select(func.col("cik").alias("_later_cik"),
+                     func.col("filing").alias("_later_filing"),
                      func.col("concept").alias("_concept"),
                      func.col("prd_start").alias("_prdstart"),
                      func.col("prd_end").alias("_prdend"),
@@ -416,7 +417,10 @@ def check_restated_materially(state):
 
     joined = own.join(
         later,
-        (own.concept == func.col("_concept"))
+        # The later report is the same registrant's: another registrant's
+        # account of a year that ends on the same day is no restatement.
+        (own.cik == func.col("_later_cik"))
+        & (own.concept == func.col("_concept"))
         & (own.prd_end == func.col("_prdend"))
         & (own.unit.eqNullSafe(func.col("_unit")))
         & (own.prd_start.eqNullSafe(func.col("_prdstart")))
