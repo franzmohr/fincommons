@@ -564,6 +564,47 @@ def test_a_run_over_one_filer_leaves_the_others_alone(spark, lake):
     assert found.count() == 0
 
 
+def broken_report(code=CODE, filing=FILING):
+    """The sound report of a filer, with a gross profit that does not add up."""
+    facts = [row for row in sound_facts() if "GrossProfit" not in row[4]]
+    facts.append(fact("jppfs_cor:GrossProfit", True, 99_999 * M))
+    return [(code, filing) + tuple(row[2:3])
+            + (row[3].replace(FILING, filing),) + tuple(row[4:])
+            for row in facts]
+
+
+def test_a_run_over_one_filer_keeps_the_others_issues_of_the_same_year(
+        spark, lake):
+    other, other_filing = "E99999", "S100OTHR"
+    # Both filers' reports have a fault, and both were filed in one year.
+    facts = broken_report() + broken_report(other, other_filing)
+    filings = [filing_row(),
+               (other_filing, other) + filing_row(filing=other_filing)[2:]]
+    config = lake(facts, filings)
+
+    quality.update_silver_edinet_quality(spark, config)
+    before = common.connect_to_edinet(spark, config, "issues").count()
+    assert before > 0
+
+    quality.update_silver_edinet_quality(spark, config, codes=[CODE])
+    after = common.connect_to_edinet(spark, config, "issues")
+
+    assert {row["edinet_code"] for row in after.collect()} == {CODE, other}
+    assert after.count() == before
+
+
+def test_an_issue_the_filer_has_since_fixed_is_dropped(spark, lake):
+    config = lake(broken_report(), [filing_row()])
+    quality.update_silver_edinet_quality(spark, config)
+    assert common.connect_to_edinet(spark, config, "issues").count() == 1
+
+    # The figure is put right, and the filer checked again on its own.
+    lake(sound_facts(), [filing_row()])
+    quality.update_silver_edinet_quality(spark, config, codes=[CODE])
+
+    assert common.connect_to_edinet(spark, config, "issues").count() == 0
+
+
 def test_the_checks_the_catalogue_defines_are_the_checks_that_run():
     """A code reaching the table that the catalogue does not describe would
     be a string nobody can look up; run_checks refuses one, and this says the
