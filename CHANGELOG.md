@@ -4,6 +4,55 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.13.4
+
+### Fixed
+
+- `firds`: a day whose delta or full file is split across two message
+  definitions, one of them holding no records, is read; the Silver update
+  stopped at that date before. A file without records is no longer set aside
+  as failed when another file of the same date, imported at the same time,
+  made its partition first. `get_analytical_fields` leaves out the four
+  `tech_*` columns, as it says.
+- `entitymasterdata`: `update_silver_entitymasterdata` called on its own
+  builds the main table on a public history written before 0.13, which has no
+  `bic` and `permid` yet; it failed with an unresolved column before.
+- `marketpricedata`: a day with a one-month HIBOR fixing and no overnight one
+  keeps the one-month fixing in the HKMA data; such days were dropped.
+  `migrate_folder_names` works where the Silver layer is a table in a
+  catalogue. `describe_instrument` says a monthly ECB series is dated to the
+  last day of its month, where the Silver layer dates it.
+- `exchangerate`: `check_internal_rates` refuses a row dated on a day that
+  does not exist, such as 2020-02-30, with its own message rather than a Spark
+  error.
+- `financialreport.sec`: a registrant given by an unpadded key, or with its
+  `CIK` prefix, is found by the Silver stage and the checks; the Silver tables
+  were written empty for it before. A registrant named twice is read once.
+  `RESTATED_MATERIALLY` compares a figure only with the same registrant's
+  later reports; another registrant's figure for the same day counted as a
+  restatement before. **Such false `RESTATED_MATERIALLY` issues leave the
+  table at the next check.**
+- `financialreport.sec`, `financialreport.edinet`: a check over some
+  registrants or filers replaces their issues and only theirs. It replaced the
+  whole filed years they touched before, deleting the other filers' issues of
+  those years and keeping fixed issues of the rechecked ones in years where
+  nothing was found.
+- `financialreport.edinet`: the table of facts takes the storage format the
+  configuration asks for; it was always written as Parquet. A year ending with
+  February shifted back to a leap year ends on the 29th.
+- `financialreport.esef`: a report skipped because no index lists its filing
+  yet leaves its country unmarked, so that it is read once an index lists it;
+  it was never read before.
+- `macromonitoringeurope`: an internal series of an indicator of the
+  catalogue, such as GDP, takes the catalogue's unit and adjustment; both
+  were empty. In the transformed monthly panel a monthly series is no longer
+  differenced across a missing month.
+- `sts`: a snapshot collected again in fewer pages keeps no page of the
+  earlier collection, whose notifications were counted twice.
+- Docstrings and READMEs of `firds`, `sts`, `financialreport.edinet`,
+  `financialreport.sec` and `financialreport.combined` that said something
+  the code does not do.
+
 ## 0.13.3
 
 ### Fixed
