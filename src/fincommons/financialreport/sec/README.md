@@ -224,7 +224,7 @@ What a run does, in order, and what happens when part of it fails:
 2. **Retry politely.** The Commission limits a client to ten requests a second and answers one that asks faster with `429 Too Many Requests`. A request turned away with `429` or `503` is made again up to `RETRIES` (5) times, waiting at most `MAX_WAIT` (120) seconds.
 3. **Fail per file, not per run.** A company file that fails -- a download cut off, an answer that is not a company file -- is logged with its traceback and counted, and the others carry on. At the end the stage raises `RuntimeError` naming up to ten of the failed keys, so the scheduler sees a non-zero exit code.
 4. **Rebuild** (`update_silver_sec`). Both tables are rebuilt in full from every company file the Bronze layer holds (or the `ciks` given). A file that cannot be read is logged and counted and does not fail the run.
-5. **Check** (`update_silver_sec_quality`, optional). With `ciks`, only the filed years those registrants touch are replaced and every other year is carried forward.
+5. **Check** (`update_silver_sec_quality`, optional). With `ciks`, only the issues of those registrants are replaced and every other registrant's are carried forward.
 
 The run is idempotent: running it again collects only what changed and rebuilds the same tables.
 
