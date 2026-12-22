@@ -87,5 +87,7 @@ def update_bronze_hkma_hibor(spark, config_path):
             break
         offset += HKMA_PAGE_SIZE
 
-    write_whole_series(spark, rows, HKMA_SCHEMA, "hibor_overnight", "HKMA",
+    # A day is kept where either fixing is published: the two are separate
+    # series, and a day without an overnight fixing still has its one-month one.
+    write_whole_series(spark, rows, HKMA_SCHEMA, ("hibor_overnight", "hibor_fixing_1m"), "HKMA",
                        HKMA_HIBOR_URL, path_bronze_hkma_hibor(config_path))

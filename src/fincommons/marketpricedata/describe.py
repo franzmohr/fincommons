@@ -333,7 +333,7 @@ def describe_instrument(identifier, config_path=None):
         equity = ident.startswith("EQ-")
         notes = []
         if monthly:
-            notes.append("Monthly: dated the first of its month, so a join on a daily "
+            notes.append("Monthly: dated the last day of its month, so a join on a daily "
                          "reference date finds it once a month.")
         if ident == "ON-EONIA-M":
             notes.append("Discontinued in December 2021; €STR (ON-ESTR) replaced it.")

@@ -479,6 +479,27 @@ def test_a_silver_layer_without_a_path_has_nowhere_to_keep_the_marks(tmp_path):
         mp.path_silver_watermarks(config_path)
 
 
+def test_the_folders_are_renamed_where_the_silver_layer_is_a_schema_in_a_catalogue(tmp_path):
+    """A Silver layer addressed by catalogue name has no directory to rename
+    anything in, and the Bronze layer is still renamed rather than the call
+    failing on the directory the Silver layer does not have."""
+    config_path = tmp_path / "paths.yaml"
+    config_path.write_text(
+        "marketpricedata:\n"
+        f"  bronze: {tmp_path / 'bronze'}\n"
+        "  silver:\n"
+        "    table: fincommons.marketpricedata\n",
+        encoding="utf-8",
+    )
+    config_path = str(config_path)
+    os.makedirs(tmp_path / "bronze" / "yahoo-indices")
+
+    renamed = mp.migrate_folder_names(config_path)
+
+    assert renamed == [(str(tmp_path / "bronze" / "yahoo-indices"),
+                        str(tmp_path / "bronze" / "yahoo_indices"))]
+
+
 # The download
 # --------------------------------------------------------------------------
 
@@ -2502,6 +2523,19 @@ def test_the_hibor_fixings_reach_the_table_as_interbank_rates(monkeypatch, spark
     assert value_of(frame, "IBOR-HKDON", "2026-10-30") == pytest.approx(3.96)
     assert value_of(frame, "IBOR-HKD1M", "2026-10-29") == pytest.approx(3.3)
     assert len(frame[frame.instr_id == "IBOR-HKD1M"]) == 1
+
+
+def test_a_day_without_an_overnight_hibor_keeps_its_one_month_fixing(monkeypatch, spark, data_lake):
+    """The two fixings are separate series: a day the overnight fixing is
+    missing on is no row of it, and its one-month fixing still is."""
+    answer_with(monkeypatch, "HKMA", FakeResponse(hkma_json(
+        ("2026-10-29", 3.9, 3.3), ("2026-10-30", None, 3.35))))
+    mp.update_bronze_hkma(spark, data_lake)
+    mp.update_silver_hkma(spark, data_lake)
+
+    frame = silver(spark, data_lake)
+    assert value_of(frame, "IBOR-HKD1M", "2026-10-30") == pytest.approx(3.35)
+    assert len(frame[frame.instr_id == "IBOR-HKDON"]) == 1
 
 
 def test_the_hkma_pages_are_asked_for_until_one_comes_back_short(monkeypatch, spark, data_lake):

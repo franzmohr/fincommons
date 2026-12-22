@@ -248,7 +248,10 @@ def check_internal_rates(internal, source, base = "EUR"):
     problems = {
         "a ref_date that is not a date written as YYYY-MM-DD":
             ~func.col("ref_date").rlike("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-            | func.to_date(func.col("ref_date"), "yyyy-MM-dd").isNull(),
+            # try_: under ANSI mode to_date fails the whole check on a day
+            # that does not exist, 2020-02-30, rather than answering null.
+            | func.try_to_timestamp(func.col("ref_date"),
+                                    func.lit("yyyy-MM-dd")).isNull(),
         f"a base other than {base}": func.col("base") != base,
         "a value that is missing or not positive":
             func.col("value").isNull() | (func.col("value") <= 0),
