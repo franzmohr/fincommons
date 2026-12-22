@@ -465,3 +465,19 @@ def test_an_issue_the_registrant_has_since_fixed_is_dropped(spark, lake):
     quality.update_silver_sec_quality(spark, config, ciks=[CIK])
 
     assert common.connect_to_sec(spark, config, "issues").count() == 0
+
+
+def test_a_registrant_asked_for_with_its_prefix_is_checked(spark, lake):
+    # The key as the Commission names its files, CIK0001045810: padded as the
+    # tables hold it, it finds the registrant's figures and replaces its issues.
+    facts = [row for row in sound_facts() if "GrossProfit" not in row[4]]
+    facts.append(fact("us-gaap:GrossProfit", True, 99_999 * M))
+    config = lake(facts, [filing_row()])
+
+    assert quality.find_issues(spark, config, ciks=[f"CIK{CIK}"]).count() == 1
+
+    quality.update_silver_sec_quality(spark, config)
+    lake(sound_facts(), [filing_row()])
+    quality.update_silver_sec_quality(spark, config, ciks=[f"CIK{CIK}"])
+
+    assert common.connect_to_sec(spark, config, "issues").count() == 0

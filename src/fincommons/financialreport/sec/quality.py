@@ -56,6 +56,7 @@ from ...log import context, pipeline_run
 from ...storage import read_silver, silver_table_exists, write_silver
 from .common import (SOURCE, ref_silver_facts, ref_silver_filings,
                      ref_silver_issues)
+from .parse import padded_cik
 
 logger = logging.getLogger(__name__)
 
@@ -488,7 +489,7 @@ def find_issues(spark, config_path, ciks=None):
     filings = read_silver(spark, ref_silver_filings(config_path))
 
     if ciks:
-        wanted = [str(cik).zfill(10) for cik in ciks]
+        wanted = [padded_cik(cik) for cik in ciks]
         facts = facts.where(func.col("cik").isin(wanted))
         filings = filings.where(func.col("cik").isin(wanted))
 
@@ -557,7 +558,7 @@ def update_silver_sec_quality(spark, config_path, ciks=None,
             # in: another registrant's issues of the same year are carried
             # forward, and an issue of a checked registrant that this run no
             # longer finds is dropped, whichever year it was in.
-            rechecked = [str(cik).zfill(10) for cik in ciks]
+            rechecked = [padded_cik(cik) for cik in ciks]
             to_write = merged_issues(found, existing, "cik", rechecked)
         else:
             to_write = found
