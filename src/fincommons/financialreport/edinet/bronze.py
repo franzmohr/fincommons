@@ -14,10 +14,11 @@ a year it already holds makes no request at all.
 
 **Collect early.** A securities report leaves EDINET ten years after it was
 filed and cannot be fetched afterwards, so the oldest year in reach is being
-lost while a lake decides whether it wants it. :func:`collect_index` and
-:func:`collect_document` both refuse a day or a filing the window no longer
-covers, with a message that says so, rather than storing the empty answer the
-API gives for one.
+lost while a lake decides whether it wants it. :func:`collect_index` refuses
+a day the window no longer covers, answering ``'expired'``, rather than
+storing the empty answer the API gives for one. :func:`collect_document`
+checks no window and asks for a filing whatever its age; a filing the agency
+answers with 404 is ``'absent'``.
 
 Two ways the API reports a failure, and neither is the HTTP status.
 
