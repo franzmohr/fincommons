@@ -117,6 +117,16 @@ def test_a_registrant_asked_for_by_its_unpadded_key_is_read(spark, config):
     assert {row["cik"] for row in filings.collect()} == {"0001114448"}
 
 
+def test_a_registrant_asked_for_twice_is_read_once(spark, config):
+    # The same key, padded and as the Commission prints it.
+    silver.update_silver_sec(spark, config, ciks=["0001114448"])
+    once = common.connect_to_sec(spark, config, "filings").count()
+
+    silver.update_silver_sec(spark, config, ciks=[1114448, "CIK0001114448"])
+
+    assert common.connect_to_sec(spark, config, "filings").count() == once
+
+
 def test_building_from_an_empty_bronze_layer_is_refused(spark, tmp_path):
     import yaml
 

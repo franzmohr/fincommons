@@ -138,8 +138,9 @@ def build(spark, config_path, what, ciks=None, forms=PERIODIC_FORMS,
                          "use 'filings' or 'facts'")
     # Padded as the Bronze layer names the files, so that a key given as the
     # Commission prints it -- 320193, or CIK320193 -- finds the file that
-    # update_bronze_sec collected for it.
-    keys = [padded_cik(cik) for cik in ciks] if ciks \
+    # update_bronze_sec collected for it. A registrant named twice, padded and
+    # not, is read once, or every one of its rows would be written twice.
+    keys = list(dict.fromkeys(padded_cik(cik) for cik in ciks)) if ciks \
         else collected_companies(config_path)
     if not keys:
         raise RuntimeError(
