@@ -615,6 +615,38 @@ def test_a_file_without_records_still_marks_its_reference_date(spark, config, mo
     assert errors == []
 
 
+def test_a_file_without_records_is_not_set_aside_for_a_partition_just_made(
+    spark, config, monkeypatch
+):
+    """Read at the same time as another file of its date, a file without
+    records can find the partition missing and then see it created before it
+    creates it itself. That is the partition it wanted, not a failure of the
+    import, and the file must not be quarantined for it."""
+    monkeypatch.setattr(
+        bronze, "read_xml_036_001_03",
+        lambda session, file: spark.createDataFrame([], "ISIN string"),
+    )
+    put_xml(config, "DLTINS_20240102_01of01.xml", "auth.036.001.03")
+    partition = os.path.join(common.path_bronze_auth_036_001_03(config),
+                             "DATADT=2024-01-02")
+    isdir = os.path.isdir
+
+    def made_meanwhile(path):
+        # The other file creates the partition just after it was looked for.
+        if os.path.normpath(path) == os.path.normpath(partition) and not isdir(path):
+            os.mkdir(partition)
+            return False
+        return isdir(path)
+
+    monkeypatch.setattr(bronze.os.path, "isdir", made_meanwhile)
+
+    bronze.update_from_landing_to_bronze(spark, config)
+
+    imports, finished, errors = landing_folders(config)
+    assert finished == ["DLTINS_20240102_01of01.xml"]
+    assert errors == []
+
+
 # Reading more than one file at a time
 # --------------------------------------------------------------------------
 

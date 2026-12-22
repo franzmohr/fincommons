@@ -428,7 +428,9 @@ def _import_one_file(spark, config_path, name, dirs):
         # nothing in it.
         partition = os.path.join(path_of(config_path), PARTITION_PREFIX + datadt)
         if not parts and not os.path.isdir(partition):
-            os.makedirs(partition)
+            # Another file of the same date, read at the same time, may create
+            # the partition between the test above and this line.
+            os.makedirs(partition, exist_ok=True)
             logger.warning(
                 "The file holds no records, its reference date is empty",
                 extra=context(
