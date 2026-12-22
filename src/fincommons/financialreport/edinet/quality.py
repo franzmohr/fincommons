@@ -59,7 +59,7 @@ import pyspark.sql.functions as func
 from pyspark.sql.types import DateType, IntegerType, StringType, StructType
 
 from ...compute import cache, uncache
-from ...dataquality import (CHECKED_COLUMN, merged_issues, partitioning,
+from ...dataquality import (CHECKED_COLUMN, partitioning,
                             run_checks)
 from ...layout import rebalanced
 from ...log import context, pipeline_run
@@ -820,10 +820,9 @@ def update_silver_edinet_quality(spark, config_path, codes=None,
                                  file_format=None):
     """Run the checks and rebuild the table of issues.
 
-    Where ``codes`` names part of the population, the issues of the filed
-    years it touches are replaced and every other year is carried forward, so
-    that a run over one filer does not throw away what is known about the
-    rest.
+    Where ``codes`` names part of the population, the issues of those filers
+    are replaced and every other filer's are carried forward, so that a run
+    over one filer does not throw away what is known about the rest.
 
     Parameters
     ----------
@@ -852,9 +851,15 @@ def update_silver_edinet_quality(spark, config_path, codes=None,
             existing = read_silver(spark, ref)
 
         if codes and existing is not None:
-            rechecked = [row[0] for row in
-                         found.select("filed_year").distinct().collect()]
-            to_write = merged_issues(found, existing, "filed_year", rechecked)
+            # The filers checked, and not the years their issues fell in:
+            # another filer's issues of the same year are carried forward,
+            # and an issue of a checked filer that this run no longer finds
+            # is dropped, whichever year it was in. A filing without a code
+            # is never among those checked, and its issues are kept too.
+            rechecked = [str(code).strip().upper() for code in codes]
+            code = func.col("edinet_code")
+            kept = existing.where(code.isNull() | ~code.isin(rechecked))
+            to_write = found.unionByName(kept.select(*found.columns))
         else:
             to_write = found
 

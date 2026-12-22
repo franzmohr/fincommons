@@ -406,7 +406,8 @@ def check_restated_materially(state):
            .select(*KEYS, "prd_start", "prd_end", "unit", "value", "_filed"))
 
     later = (pool
-             .select(func.col("filing").alias("_later_filing"),
+             .select(func.col("cik").alias("_later_cik"),
+                     func.col("filing").alias("_later_filing"),
                      func.col("concept").alias("_concept"),
                      func.col("prd_start").alias("_prdstart"),
                      func.col("prd_end").alias("_prdend"),
@@ -416,7 +417,10 @@ def check_restated_materially(state):
 
     joined = own.join(
         later,
-        (own.concept == func.col("_concept"))
+        # The later report is the same registrant's: another registrant's
+        # account of a year that ends on the same day is no restatement.
+        (own.cik == func.col("_later_cik"))
+        & (own.concept == func.col("_concept"))
         & (own.prd_end == func.col("_prdend"))
         & (own.unit.eqNullSafe(func.col("_unit")))
         & (own.prd_start.eqNullSafe(func.col("_prdstart")))
@@ -517,9 +521,10 @@ def update_silver_sec_quality(spark, config_path, ciks=None,
                                     file_format=None):
     """Run the checks and rebuild the table of issues.
 
-    Where ``ciks`` names part of the population, the issues of the filed years
-    it touches are replaced and every other year is carried forward, so that a
-    run over one registrant does not throw away what is known about the rest.
+    Where ``ciks`` names part of the population, the issues of those
+    registrants are replaced and every other registrant's are carried forward,
+    so that a run over one registrant does not throw away what is known about
+    the rest.
 
     Parameters
     ----------
@@ -548,9 +553,12 @@ def update_silver_sec_quality(spark, config_path, ciks=None,
             existing = read_silver(spark, ref)
 
         if ciks and existing is not None:
-            rechecked = [row[0] for row in
-                         found.select("filed_year").distinct().collect()]
-            to_write = merged_issues(found, existing, "filed_year", rechecked)
+            # The registrants checked, and not the years their issues fell
+            # in: another registrant's issues of the same year are carried
+            # forward, and an issue of a checked registrant that this run no
+            # longer finds is dropped, whichever year it was in.
+            rechecked = [str(cik).zfill(10) for cik in ciks]
+            to_write = merged_issues(found, existing, "cik", rechecked)
         else:
             to_write = found
 

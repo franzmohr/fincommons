@@ -40,11 +40,10 @@ more file sits beside them: ``filers`` holds the agency's list of everyone who
 can file, which is published as a zip on the disclosure site and is the one
 thing here that needs no key.
 
-The Silver layer holds the table of filings, one row per document the indexes
-name. The table of facts belongs to the CSV conversion and waits on
-:mod:`fincommons.financialreport.edinet.parse`; the schema is not declared
-here until the layout of a real conversion has been read, rather than guessed
-from a description of it.
+The Silver layer holds three tables: the table of filings, one row per
+document the indexes name; the table of facts, one row per fact of the
+agency's CSV conversion as :mod:`fincommons.financialreport.edinet.parse`
+reads it; and the table of filers, one row per filer the agency lists.
 
 The tables are keyed by the EDINET code of the filer. Two other identifiers
 travel with it and neither is derived from the other: the securities code,

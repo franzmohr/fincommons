@@ -273,7 +273,11 @@ def _update_country(spark, config_path, country, records, periods, file_format,
                                       file_format=file_format)
             outcome["written"] += 1
             outcome["rows"] += rows
-        if not errors:
+        # A report passed over for want of a period end is not in the
+        # partition, and a mark would say it was: the signature is of the
+        # reports alone, so the country would not be read again once an index
+        # lists the filing.
+        if not errors and len(reports) == len(records):
             write_watermark(config_path, country, signature(records),
                             len(records))
         logger.info(

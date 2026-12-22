@@ -107,6 +107,16 @@ def test_only_the_registrants_asked_for_are_read(spark, config):
     assert {row["cik"] for row in filings.collect()} == {"0001114448"}
 
 
+def test_a_registrant_asked_for_by_its_unpadded_key_is_read(spark, config):
+    # The key as the Commission prints it, which update_bronze_sec pads
+    # before it names the file; the Silver layer has to find that file.
+    silver.update_silver_sec(spark, config, ciks=[1114448])
+
+    filings = common.connect_to_sec(spark, config, "filings")
+
+    assert {row["cik"] for row in filings.collect()} == {"0001114448"}
+
+
 def test_building_from_an_empty_bronze_layer_is_refused(spark, tmp_path):
     import yaml
 

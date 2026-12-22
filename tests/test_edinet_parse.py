@@ -317,6 +317,17 @@ def test_a_shift_lands_on_the_end_of_february_from_a_leap_day():
     assert start == date(2026, 3, 1)
 
 
+def test_a_shift_lands_on_a_leap_day_from_the_end_of_february():
+    # A filer whose year ends with February: the year before the comparative
+    # ended on 29 February 2024, and the day after it began the next year.
+    start, end = period_of("Prior2YearDuration", date(2025, 3, 1),
+                           date(2026, 2, 28))
+    assert (start, end) == (date(2023, 3, 1), date(2024, 2, 29))
+
+    assert period_of("Prior2YearInstant", date(2025, 3, 1),
+                     date(2026, 2, 28)) == (None, date(2024, 2, 29))
+
+
 def test_the_context_carries_the_dimensions():
     parts = split_context("Prior1YearInstant_NonConsolidatedMember")
 
