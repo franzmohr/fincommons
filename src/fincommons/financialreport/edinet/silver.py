@@ -42,7 +42,7 @@ from pyspark.sql.types import StringType, StructField, StructType
 from ...compute import cache, uncache
 from ...layout import rebalanced
 from ...log import context, pipeline_run
-from ...storage import replace_silver_partitions, silver_format, write_silver
+from ...storage import replace_silver_partitions, write_silver
 from .bronze import read_filers, read_filings
 from .common import (SOURCE, facts_schema, filers_schema, filings_schema,
                      path_bronze_document, ref_silver_facts,
@@ -287,7 +287,7 @@ def update_silver_edinet(spark, config_path, days=None, file_format=None,
                     rebalanced(facts, "filed_year"),
                     ref_silver_facts(config_path),
                     "filed_year", sorted(years),
-                    file_format=file_format or silver_format(config_path),
+                    file_format=file_format,
                 )
                 outcome["facts"] = facts.count()
                 outcome["years"] = len(years)

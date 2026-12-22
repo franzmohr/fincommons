@@ -174,6 +174,24 @@ def test_the_facts_are_partitioned_by_the_year_filed(spark, lake):
             facts.select("filed_year").distinct().collect()} == {2026}
 
 
+def test_the_facts_take_the_format_the_configuration_file_asks_for(
+        spark, lake):
+    # A lake whose configuration file asks for Delta gets Delta for every
+    # table, the table of facts included, without the caller naming it.
+    import yaml
+
+    with open(lake, encoding="utf-8") as handle:
+        config = yaml.safe_load(handle)
+    config["edinet"]["format"] = "delta"
+    with open(lake, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(config, handle)
+
+    silver.update_silver_edinet(spark, lake, filers=False)
+
+    for ref in (common.ref_silver_filings(lake), common.ref_silver_facts(lake)):
+        assert os.path.isdir(os.path.join(ref.path, "_delta_log")), ref.path
+
+
 def test_an_archive_that_cannot_be_read_costs_only_its_own_filing(spark, lake):
     """An exception on an executor would fail the whole job and with it every
     other filing, so the traceback comes back as a row instead."""
