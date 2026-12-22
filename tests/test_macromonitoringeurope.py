@@ -539,6 +539,30 @@ def test_a_transformed_monthly_panel_differences_a_quarterly_series_over_quarter
     assert heavy.loc[pandas.Period("2020-06"), "UNETOT"] == 1   # code 5: the change
 
 
+def test_a_transformed_monthly_panel_does_not_difference_a_monthly_series_over_a_gap():
+    # HICPOV has no value for March 2020. Its change in April is over two
+    # months, which a monthly panel has no row for: it stays empty, as it
+    # does in a quarterly panel where a quarter is missing.
+    periods = ["2020-01", "2020-02", "2020-04", "2020-05"]
+    rows = pandas.DataFrame({
+        "ref_area": "AT", "indicator": "HICPOV", "freq": "M",
+        "time_period": periods,
+        "ref_date": [mme.period_end(p) for p in periods],
+        "obs_value": [100.0, 101.0, 103.0, 104.0],
+        "obs_status": "A", "unit_measure": "I25", "adjustment": "N",
+        "dataflow": "ESTAT:PRC_HICP_MINR(1.0)", "series_key": "M.I25.TOTAL.AT",
+    })
+
+    m = mme.panel(rows, "AT", "M", transformed=True)
+
+    assert m.loc[pandas.Period("2020-02"), "HICPOV"] == pytest.approx(
+        100 * (numpy_log(101) - numpy_log(100)))
+    assert pandas.isna(m.loc[pandas.Period("2020-03"), "HICPOV"])
+    assert pandas.isna(m.loc[pandas.Period("2020-04"), "HICPOV"])
+    assert m.loc[pandas.Period("2020-05"), "HICPOV"] == pytest.approx(
+        100 * (numpy_log(104) - numpy_log(103)))
+
+
 def numpy_log(x):
     import math
     return math.log(x)
