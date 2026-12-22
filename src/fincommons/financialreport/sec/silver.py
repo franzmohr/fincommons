@@ -37,7 +37,7 @@ from ...storage import write_silver
 from .bronze import collected_companies
 from .common import (SOURCE, facts_schema, filings_schema,
                      path_bronze_company, ref_silver_facts, ref_silver_filings)
-from .parse import PERIODIC_FORMS, read_company
+from .parse import PERIODIC_FORMS, padded_cik, read_company
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,11 @@ def build(spark, config_path, what, ciks=None, forms=PERIODIC_FORMS,
     if what not in ("filings", "facts"):
         raise ValueError(f"{what!r} is no table of this module; "
                          "use 'filings' or 'facts'")
-    keys = list(ciks) if ciks else collected_companies(config_path)
+    # Padded as the Bronze layer names the files, so that a key given as the
+    # Commission prints it -- 320193, or CIK320193 -- finds the file that
+    # update_bronze_sec collected for it.
+    keys = [padded_cik(cik) for cik in ciks] if ciks \
+        else collected_companies(config_path)
     if not keys:
         raise RuntimeError(
             "The Bronze layer holds no company files. Collect some with "
