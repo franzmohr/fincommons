@@ -163,8 +163,12 @@ def panel(data, area, frequency="M", transformed=False, inputs=False,
     if transformed:
         if frequency == "M":
             # A quarterly series is transformed over its quarters, not over
-            # the months it leaves empty.
-            frame = frame.apply(lambda s: _transform_sparse(s, codes[s.name]))
+            # the months it leaves empty. A monthly series is transformed
+            # over its months, so that a month it lacks leaves the change
+            # after it empty rather than one over two months.
+            frame = frame.apply(lambda s: _transform_sparse(s, codes[s.name])
+                                if catalogue.loc[s.name, "freq"] == "Q"
+                                else transform(s, codes[s.name]))
         else:
             frame = frame.apply(lambda s: transform(s, codes[s.name]))
     return frame

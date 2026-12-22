@@ -34,14 +34,15 @@ half -- a private notification carries a synthetic ``Private_2020_12_18_01`` --
 so a join to reported securitisation data reaches about five hundred of them.
 
 ``common``
-    the layout of the data lake, the addresses of the sources, and what the
-    register is expected to hold,
+    the layout of the data lake, the addresses of the sources, what the
+    register is expected to hold, and the schemas of the tables of the Silver
+    layer and their reader, :func:`connect_to_sts`,
 ``bronze``
-    collecting the register and the spreadsheets, as published.
-
-The Silver layer waits on :mod:`fincommons.sts.bronze` having collected
-something real: the tables, their schemas and the reader are not declared here
-until they are built from snapshots rather than from a description of them.
+    collecting the register and the spreadsheets, as published,
+``parse``
+    reading a snapshot and the spreadsheets into rows, in plain Python,
+``silver``
+    building the tables of the Silver layer from one snapshot.
 
 Five sources are collected. The register answers for the notifications and for
 their tranches and parties; four spreadsheets hold what it does not. The
