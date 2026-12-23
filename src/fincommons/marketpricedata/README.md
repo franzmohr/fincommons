@@ -126,6 +126,7 @@ The instrument identifier is not a single code system but a convention per sourc
 | `exchangerate` | the currency pair as `BASE/QUOTE` | `EUR/USD` |
 | Spot gold and silver, through the internal file (the LBMA price before autumn 2026) | a name for the metal | `CO-GOLD`, `CO-SILVER` |
 | Yahoo Finance, commodities | a name for the commodity | `CO-BRENT`, `CO-WTI`, `CO-NATGAS`, `CO-COPPER`, `CO-TTF` |
+| Yahoo Finance, commodities by month of delivery | the same name and the month | `CO-BRENT-202803`, `CO-TTF-202702` |
 | Yahoo Finance, instruments | the ISIN of the instrument | `IE00B4L5Y983` |
 | Yahoo Finance, cash dividends | `DIV-` and the ISIN of the instrument, on the ex-date | `DIV-AT0000743059` |
 | Yahoo Finance, exchange rates the ECB does not fix | the currency pair as `BASE/QUOTE` | `EUR/BDT`, `EUR/VND` |
@@ -710,6 +711,10 @@ mp.update_bronze_yahoo_commodities(spark, config_path, min_date = "2024-01-01")
 
 **What is collected is the front month future of each, which is not a spot price.** It is the price of the nearest contract still trading, so the series steps whenever one contract expires and the next becomes the front month, and that step is a change of contract rather than a movement in the market -- it is plainest in natural gas. It is the closest thing to a daily commodity price that can be read without a licence, which is why it is what the module collects and why the difference is written down here rather than left to be discovered.
 
+**The contracts for later months are collected as well, for Brent and TTF.** What a commodity costs next month says little about what it costs in two years, and a distant contract moves less than the front one. `data/commodity_yahoo_dated.csv` names the ticker root and how many months ahead to ask for, and each contract is held under its commodity and month of delivery: `CO-BRENT-202803` (`load_list_of_yahoo_dated_commodities`). Yahoo quotes every month of Brent for about a year and a few of each later year, to four years ahead, and TTF for a few months only; a run names the contracts it did not deliver in a warning.
+
+**A quarter or a year is named the same way**, `CO-TTF-2028Q1` and `CO-TTF-2028`, for a file that delivers them. Power is quoted like that beyond the next months and no public source serves it, so its curve has to come through the internal file, as `CO-POWER-DE-202702`, `CO-POWER-DE-2027Q3` and `CO-POWER-DE-2028`, in euros per MWh of baseload. The `EL-` series are no substitute: a day-ahead price is the price of one day.
+
 The volatility indices (`VOL-`) and the stock indices named by ticker (`IX-`) are collected the same way, from `data/volatility_yahoo.csv` and `data/index_yahoo.csv`, by `update_bronze_yahoo_volatility` and `update_bronze_yahoo_indices`.
 
 #### Exchange rates the ECB does not fix
@@ -1100,6 +1105,7 @@ In `src/fincommons/data/`:
 | --- | --- |
 | `isin_yahoo.csv` | ISIN to Yahoo ticker (`isin`, `yahoo`, and `first_date`, `name`), 4,808 instruments |
 | `commodity_yahoo.csv` | commodity identifier to Yahoo ticker, with the quote's currency and unit (`INSTRID`, `yahoo`, `currency`, `unit`) |
+| `commodity_yahoo_dated.csv` | the commodities whose contracts for later months are collected, with the root of the ticker and the number of months |
 | `fx_yahoo.csv` | the exchange rates the ECB does not fix, to Yahoo ticker (`INSTRID`, `yahoo`, `first_date`) |
 | `volatility_yahoo.csv`, `index_yahoo.csv` | `VOL-` and `IX-` identifiers to Yahoo ticker (`INSTRID`, `yahoo`) |
 | `marketpricedata_ecb_estr.json`, `marketpricedata_ecb_fm.json` | the schemas the ECB flows are parsed with |

@@ -4,6 +4,15 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `marketpricedata`: the Brent and TTF futures for later months of delivery,
+  as `CO-BRENT-202803`, collected with the front months by
+  `update_bronze_yahoo_commodities` (`load_list_of_yahoo_dated_commodities`,
+  `commodity_yahoo_dated.csv`). `describe_instrument` knows them.
+
 ## 0.13.6
 
 ### Added

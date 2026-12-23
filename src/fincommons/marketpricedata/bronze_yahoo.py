@@ -146,6 +146,54 @@ def load_list_of_yahoo_commodities():
     return pd.read_csv(file)
 
 
+#: The letters a futures exchange names the delivery months by, January first.
+MONTH_CODES = "FGHJKMNQUVXZ"
+
+
+def load_list_of_yahoo_dated_commodities(today=None):
+    """The dated contracts of the commodities, in the shape of the front months.
+
+    A front month future says what a commodity costs to have delivered next.
+    A contract for a later delivery has a price and a volatility of its own,
+    so the contracts themselves are collected as well, from the current month
+    on, for as many months ahead as the shipped table
+    ``commodity_yahoo_dated.csv`` states. A contract is held under the
+    identifier of its commodity followed by the year and month of delivery,
+    ``CO-BRENT-202803``.
+
+    The list is made from the calendar, not from what Yahoo quotes, and Yahoo
+    leaves out contracts that hardly trade; a run names those in a warning.
+
+    Parameters
+    ----------
+    today: datetime.date
+        Optional. The day the list starts from, by default the current one.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``INSTRID``, ``yahoo``, ``currency`` and ``unit``.
+    """
+    today = today or date.today()
+    root = __package__.rpartition(".")[0]
+    with resources.as_file(
+        resources.files(root).joinpath("data", "commodity_yahoo_dated.csv")
+    ) as f:
+        table = pd.read_csv(f)
+    front = load_list_of_yahoo_commodities().set_index("INSTRID")
+
+    rows = []
+    for item in table.itertuples():
+        for ahead in range(item.months):
+            years, month = divmod(today.month - 1 + ahead, 12)
+            year = today.year + years
+            rows.append((f"{item.INSTRID}-{year}{month + 1:02d}",
+                         f"{item.root}{MONTH_CODES[month]}{year % 100:02d}{item.suffix}",
+                         front.loc[item.INSTRID, "currency"],
+                         front.loc[item.INSTRID, "unit"]))
+    return pd.DataFrame(rows, columns=["INSTRID", "yahoo", "currency", "unit"])
+
+
 def start_date_from_partitions(path, min_date):
     """The first date a partitioned Bronze layer still has to be queried for.
 
@@ -592,6 +640,9 @@ def update_bronze_yahoo_commodities(spark, config_path, min_date=YAHOO_FIRST_DAT
     market. It is the closest thing to a daily commodity price that can be read
     without a licence, which is why it is what the module collects.
 
+    The contracts for later months are collected beside it where Yahoo quotes
+    them, see :func:`load_list_of_yahoo_dated_commodities`.
+
     Parameters
     ----------
     spark: pyspark.sql.session.SparkSession
@@ -607,7 +658,9 @@ def update_bronze_yahoo_commodities(spark, config_path, min_date=YAHOO_FIRST_DAT
     >>> update_bronze_yahoo_commodities(spark, "path/to/configuration/file", "2024-01-01")
     """
     download_yahoo_prices(spark,
-                          load_list_of_yahoo_commodities(),
+                          pd.concat([load_list_of_yahoo_commodities(),
+                                     load_list_of_yahoo_dated_commodities()],
+                                    ignore_index=True),
                           "INSTRID",
                           path_bronze_yahoo_commodities(config_path),
                           min_date)

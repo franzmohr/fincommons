@@ -59,7 +59,7 @@ PUBLIC_API = {
     ],
     "fincommons.marketpricedata": [
         "ELECTRICITY_ZONES", "connect_to_marketpricedata", "curves",
-        "load_list_of_yahoo_commodities", "reverse_stress",
+        "load_list_of_yahoo_commodities", "load_list_of_yahoo_dated_commodities", "reverse_stress",
     ],
     # The joint reverse stress test of finsupverse's EMIR forward-looking
     # analysis and of its contagion monitoring.

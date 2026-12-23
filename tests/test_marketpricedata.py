@@ -887,6 +887,31 @@ def test_the_commodity_mapping_table_is_shipped_with_the_package():
     assert not set(commodities["yahoo"]) & set(instruments["yahoo"])
 
 
+def test_the_dated_contracts_run_from_the_current_month_across_the_year():
+    """Each is named by its month of delivery and asked for by the exchange's
+    letter for it, and takes the unit of its commodity."""
+    dated = mp.load_list_of_yahoo_dated_commodities(date(2026, 11, 30))
+    tickers = dict(zip(dated["INSTRID"], dated["yahoo"]))
+
+    assert tickers["CO-TTF-202611"] == "TTFX26.NYM"
+    assert tickers["CO-TTF-202701"] == "TTFF27.NYM"
+    assert tickers["CO-BRENT-202812"] == "BZZ28.NYM"
+    assert "CO-TTF-202610" not in tickers
+    assert dated["INSTRID"].is_unique and dated["yahoo"].is_unique
+    assert set(dated.loc[dated["INSTRID"].str.startswith("CO-TTF"), "currency"]) == {"EUR"}
+    assert list(dated.columns) == list(mp.load_list_of_yahoo_commodities().columns)
+
+
+def test_a_dated_contract_is_described_by_its_commodity_and_month():
+    listed = mp.load_list_of_yahoo_dated_commodities()["INSTRID"].iloc[0]
+    found = mp.describe_instrument(listed)
+    assert found.identifier == listed and "delivery in" in found.name
+    assert found.unit == "US dollars per barrel" and found.source_id.startswith("ticker BZ")
+    assert "2028-Q1" in mp.describe_instrument("CO-TTF-2028Q1").name
+    with pytest.raises(KeyError):
+        mp.describe_instrument("CO-NOTHING-202801")
+
+
 def test_a_commodity_keeps_the_identifier_it_is_named_by(spark, data_lake):
     """The instruments arrive under an ISIN that becomes the identifier; a
     commodity arrives under the identifier itself, so nothing is renamed."""

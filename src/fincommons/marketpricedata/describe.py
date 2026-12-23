@@ -27,13 +27,14 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pandas as pd
 
 from .bronze_electricity import ELECTRICITY_ZONES
 from .bronze_vndirect import VNDIRECT_INDICES
-from .bronze_yahoo import (load_list_of_yahoo_commodities, load_list_of_yahoo_fx,
+from .bronze_yahoo import (load_list_of_yahoo_commodities,
+                           load_list_of_yahoo_dated_commodities, load_list_of_yahoo_fx,
                            load_list_of_yahoo_indices, load_list_of_yahoo_tickers,
                            load_list_of_yahoo_volatility)
 from .silver_ecb import ECB_KEY_RATES, ECB_MONTHLY_EA, ECB_MONTHLY_US
@@ -392,6 +393,20 @@ def describe_instrument(identifier, config_path=None):
              "autumn 2026, and the vendors deliver them under one too, so the "
              "identifiers carry the spot price, through the internal file. A history "
              "collected earlier by update_bronze_lbma is the LBMA price."])
+    dated = re.fullmatch(r"(CO-.+)-(\d{4})(\d{2}|Q[1-4])?", ident)
+    if dated:
+        # A contract for one delivery period, described by its commodity.
+        front = describe_instrument(dated.group(1))
+        part = dated.group(3) or ""
+        period = dated.group(2) + ("-" + part if part else "")
+        listed = load_list_of_yahoo_dated_commodities()
+        row = _yahoo_row(listed, "INSTRID", ident)
+        return replace(
+            front, identifier=ident,
+            name=f"{dated.group(1)[3:].title()} future for delivery in {period}",
+            source=front.source if row is not None else "Yahoo Finance or the internal file",
+            source_id=f"ticker {row['yahoo']}" if row is not None else "",
+            notes=["One contract, not a rolling series: its price ends when it expires."])
     if ident.startswith("CO-"):
         row = _yahoo_row(load_list_of_yahoo_commodities(), "INSTRID", ident)
         if row is not None:
