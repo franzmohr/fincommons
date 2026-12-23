@@ -405,14 +405,37 @@ def test_a_series_is_kept_as_the_publisher_sent_it(data_lake):
                                       Response(400, "Invalid geo"),
                                       Response(200, "TIME_PERIOD,OBS_VALUE\n"),
                                       Response(200, "")])
-def test_a_series_the_publisher_does_not_have_is_removed(data_lake, response):
-    path = mme.path_bronze_series(data_lake, "AT", "GDP")
-    mme.write_text(path, "earlier")
-
+def test_a_series_the_publisher_does_not_have_is_unavailable(data_lake, response):
     entry = mme.collect_series(data_lake, gdp(), "AT", Session(lambda url: response))
 
     assert entry["status"] == "unavailable"
-    assert not os.path.exists(path)
+    assert not os.path.exists(mme.path_bronze_series(data_lake, "AT", "GDP"))
+
+
+@pytest.mark.parametrize("response", [Response(404, "No Results Found"),
+                                      Response(400, "Invalid geo"),
+                                      Response(200, "TIME_PERIOD,OBS_VALUE\n"),
+                                      Response(200, "")])
+def test_a_series_the_publisher_no_longer_has_is_kept_and_counted(data_lake, response):
+    mme.update_bronze_macromonitoringeurope(data_lake, "AT", ["GDP"], Session(synthetic_answer))
+    path = mme.path_bronze_series(data_lake, "AT", "GDP")
+    with open(path, encoding="utf-8") as handle:
+        earlier = handle.read()
+
+    outcome = mme.update_bronze_macromonitoringeurope(
+        data_lake, "AT", ["GDP"], Session(lambda url: response))
+
+    assert outcome["failed_sources"] == ["bronze/AT/GDP"] and outcome["unavailable"] == 0
+    assert "no longer has" in mme.read_collection(data_lake, "AT")["GDP"]["message"]
+    with open(path, encoding="utf-8") as handle:
+        assert handle.read() == earlier
+    assert "GDP" in set(mme.area_rows(data_lake, "AT")[0]["indicator"])
+
+    # a series withdrawn for good: its file is deleted by hand
+    os.remove(path)
+    outcome = mme.update_bronze_macromonitoringeurope(
+        data_lake, "AT", ["GDP"], Session(lambda url: response))
+    assert outcome["failed"] == 0 and outcome["unavailable"] == 1
 
 
 @pytest.mark.parametrize("response", [Response(500, "Internal error"),

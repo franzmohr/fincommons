@@ -4,6 +4,17 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Fixed
+
+- `macromonitoringeurope`: a series the publisher no longer has for an area
+  (it answers `404`, `400` or an empty series) keeps the file collected before
+  and stays in the table, and is counted in `failed` and `failed_sources`. Its
+  history was deleted before, without being counted, so a dataflow or code
+  renamed by a publisher emptied the series. Delete the file in the Bronze
+  layer to take out a series withdrawn for good.
+
 ## 0.13.7
 
 ### Added

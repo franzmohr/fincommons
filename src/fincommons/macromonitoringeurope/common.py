@@ -422,9 +422,10 @@ def read_collection(config_path, area):
 
     Each entry holds the ``url`` asked, the ``status`` of the answer
     (``collected``, ``unavailable`` where the publisher has no such series
-    for the area, ``failed`` where it could not be reached), the HTTP
-    ``http_status``, the number of ``observations``, the ``message`` of a
-    refusal and when it was ``collected``. A record that cannot be read is
+    for the area, ``failed`` where it could not be reached or no longer has
+    a series the area holds a file for), the HTTP ``http_status``, the number
+    of ``observations``, the ``message`` of a refusal and when it was
+    ``collected``. A record that cannot be read is
     treated as one that was never written.
     """
     try:

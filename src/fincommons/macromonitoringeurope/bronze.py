@@ -15,14 +15,20 @@ collection, ``_collection.json``, says which:
 ``unavailable``
     the publisher has no such series for the area -- it answers ``404``, or
     ``400`` because the area is not in the dataflow's code list, or sends
-    the header of an empty series. The file the area held for it is removed,
-    since the table follows what the publisher publishes. This is the normal
-    case for a series EA-MD-QD has for some areas only,
+    the header of an empty series -- and the area holds no file for it. This
+    is the normal case for a series EA-MD-QD has for some areas only,
 ``failed``
     the publisher could not be reached, answered with another error, or sent
-    something that is not one series. The file the area held is kept, so
-    that a failed download leaves the series as it was, and the failure is
-    counted in the outcome of the run.
+    something that is not one series, or it no longer has a series the area
+    holds a file for. The file the area held is kept, so that a failed
+    download leaves the series as it was, and the failure is counted in the
+    outcome of the run.
+
+A series that was there and is not any more counts as failed because the
+answer does not say why: a dataflow or a code that was renamed is answered
+like a series that was withdrawn, and the history of either would be lost
+with the file. Where a series was withdrawn for good, deleting its file by
+hand ends the failure and takes the series out of the table at the next run.
 """
 
 import datetime
@@ -51,6 +57,11 @@ ATTEMPTS = 3
 
 #: The answers that mean the series does not exist for the area.
 UNAVAILABLE = (400, 404)
+
+#: What the record says of a series the publisher no longer has, before what
+#: the publisher answered.
+WITHDRAWN = ("the publisher no longer has the series; the file collected "
+             "before is kept")
 
 
 def fetch(url, session=None, attempts=ATTEMPTS, pause=2.0):
@@ -110,7 +121,9 @@ def collect_series(config_path, row, area, session=None, now=None):
             return entry
         entry.update(status="unavailable", message="the answer holds no observation")
     if os.path.exists(path):
-        os.remove(path)
+        answer = entry["message"]
+        entry.update(status="failed",
+                     message=f"{WITHDRAWN}: {answer}" if answer else WITHDRAWN)
     return entry
 
 

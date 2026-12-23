@@ -68,8 +68,11 @@ The table is described by its data contract,
 **No history is kept.** A run replaces the Bronze files and the Silver
 partition of each area it collects. The table therefore holds every series as
 it was last published: a revised quarter replaces the value it had. A series
-that cannot be downloaded keeps the file collected before. A series that the
-publisher no longer has for an area is removed.
+that cannot be downloaded keeps the file collected before, and so does a
+series that the publisher no longer has for an area: the answer does not say
+whether it was withdrawn or renamed, so the series stays in the table and
+counts as `failed`. To take a series withdrawn for good out of the table,
+delete its file in the Bronze layer; the next run no longer counts it.
 
 ## Sources
 

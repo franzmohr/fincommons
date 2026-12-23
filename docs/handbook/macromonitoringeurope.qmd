@@ -26,8 +26,8 @@ Every key of the catalogue was checked against the publishers' services for Aust
 A run requests each series of the catalogue for each area, one request per series, in SDMX-CSV. A request ends in one of three ways:
 
 - **Collected.** The answer is one series with at least one observation, and its text is written into the folder of the area exactly as it was received.
-- **Unavailable.** The publisher has no such series for the area. It answers that it found nothing, refuses an area code its dataflow does not know, or sends the header of an empty series. Any file the area held for the series is removed.
-- **Failed.** The publisher could not be reached or sent something that is not one series. The file collected before is kept, so a failed download does not empty a series.
+- **Unavailable.** The publisher has no such series for the area. It answers that it found nothing, refuses an area code its dataflow does not know, or sends the header of an empty series. This counts only where the area holds no file for the series.
+- **Failed.** The publisher could not be reached, sent something that is not one series, or no longer has a series the area holds a file for. The file collected before is kept, so a failed download does not empty a series.
 
 A record beside the files, `_collection.json`, says for every series of the area what was asked, what came back and when.
 
