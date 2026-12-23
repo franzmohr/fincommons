@@ -272,8 +272,9 @@ def test_the_revisions_put_one_release_beside_the_next(data_lake):
 
 def published(indicator, freq, values):
     """Rows of the table of the published series, from January or Q1 2023 on."""
-    ends = pandas.date_range("2023-01-01", periods=len(values),
-                             freq={"M": "ME", "Q": "QE"}[freq])
+    # by way of periods, whose codes every pandas since 2.0 knows
+    ends = pandas.period_range("2023-01-01", periods=len(values),
+                               freq=freq).to_timestamp(how="end").normalize()
     return pandas.DataFrame({"ref_area": "AT", "indicator": indicator, "freq": freq,
                              "ref_date": ends, "obs_value": [float(v) for v in values]})
 
