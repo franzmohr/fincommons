@@ -50,6 +50,14 @@ An organisation usually keeps series of its own beside the published ones: a now
 
 Where the internal data set holds an indicator of the catalogue for an area, the internal series replaces the published one of that area in full, rather than filling its gaps: a series an organisation maintains itself states what that organisation holds the series to be. The internal rows of an area enter the table when the area is updated. Their dataflow is `INTERNAL:MME_INTERNAL(1.0)`, so they can always be told apart from published ones. A file the module cannot take, for example one with a period written twice or a value that is not a number, stops the update of the table rather than letting the published series stand where the organisation's own are meant to be.
 
+### The World Economic Outlook
+
+The published series say what has happened. The World Economic Outlook of the International Monetary Fund says what its staff expect: twice a year, in April and October, it gives annual values with forecasts for the current year and the five after it. `update_weo` collects its main series for the same areas: output, trade, consumer prices, unemployment, public finances and the current account.
+
+They are kept in a table of their own, `weo`, because each year has one value per release. How a forecast moved from release to release, and how far it was from what happened, can only be seen where the earlier releases are kept, so none is replaced by a later one. The table is partitioned by `release`, named by its year and month as `2026-04` or `2026-10`. The IMF serves only a few earlier releases beside the current one; a run collects those that are not held yet, and the history grows from there.
+
+The IMF does not flag a forecast as one. For each series and country it names the last year that is not, and the module gives the years after it the status `F`.
+
 ## Using the table
 
 The table is long, as an SDMX file is. Two functions put one area of it into the shapes that monitoring and analysis need:
@@ -72,6 +80,16 @@ df = mme.connect_to_macromonitoringeurope(spark, "paths.yaml")
 overview = mme.monitor(df, "AT")
 quarterly = mme.panel(df, "AT", "Q", transformed=True, transformation="light")
 own = mme.monitor(df, "AT", config_path="paths.yaml")   # with the internal series
+```
+
+The forecasts of the World Economic Outlook are read with three functions. `weo_panel` gives one release as a panel of years. `weo_revisions` puts the releases beside one another. `compare_with_weo` makes the published counterparts of the IMF's series annual, over complete years, and gives the difference. The IMF takes its actual years from national sources, so the two can differ in years that are no forecast; that difference is the yardstick for a forecast error.
+
+```python
+mme.update_weo(spark, "paths.yaml", areas=["EA", "AT"])
+weo = mme.connect_to_weo(spark, "paths.yaml")
+forecasts = mme.weo_panel(weo, "AT")
+errors = mme.compare_with_weo(df, weo, "AT")
+moved = mme.weo_revisions(weo, "AT", ["NGDP_RPCH", "PCPIPCH"])
 ```
 
 ## Differences from EA-MD-QD

@@ -1,0 +1,322 @@
+# The data contract of the Silver table weo of fincommons.macromonitoringeurope,
+# in the Open Data Contract Standard. It is the single source of truth for what
+# the columns of the table mean; see fincommons.contracts.
+#
+# A shipped contract is a template: it states nothing that belongs to a
+# deployment. Where the table lives is stated by the configuration file.
+apiVersion: v3.2.0
+kind: DataContract
+id: fincommons.macromonitoringeurope.silver.weo
+name: weo
+version: 1.0.0
+status: active
+domain: macromonitoringeurope
+dataProduct: fincommons.macromonitoringeurope
+description:
+  purpose: >-
+    The main series of the IMF's World Economic Outlook for the euro area and
+    any European country -- output, prices, unemployment, public finances and
+    the current account, with the forecasts of the IMF's staff -- one set of
+    values per release, to hold a forecast against what was published later and
+    to follow how it was revised.
+  usage: >-
+    Filter on release first: the table is partitioned by it and every release
+    holds the whole history, so that a year is there once for each.
+    fincommons.macromonitoringeurope.weo_indicators() describes the series;
+    weo_panel(weo, area) turns a release into one column per series,
+    compare_with_weo(data, weo, area) puts the published series beside the
+    forecasts, and weo_revisions(weo, area) one release beside the next.
+    fincommons.macromonitoringeurope.connect_to_weo(spark, config) opens the
+    table.
+  limitations: >-
+    The IMF serves the current release and a few before it, so the table
+    reaches back no further than what was served when it was first filled. The
+    current release is replaced where the IMF corrects it; earlier ones are
+    not touched. The IMF's definitions are not always Eurostat's: its consumer
+    prices may be the national index rather than the harmonised one. The data
+    is the IMF's and is used under its terms, which ask for attribution.
+authoritativeDefinitions:
+- type: implementation
+  url: >-
+    https://github.com/franzmohr/fincommons/blob/main/src/fincommons/macromonitoringeurope/weo.py
+- type: businessDefinition
+  url: https://data.imf.org/en/Datasets/WEO
+  description: The World Economic Outlook database of the IMF.
+- type: businessDefinition
+  url: https://www.imf.org/en/about/copyright-and-terms
+  description: The terms the IMF's data is used under.
+schema:
+- name: weo
+  physicalType: table
+  businessName: World Economic Outlook for Europe
+  description: >-
+    One row per release, area, indicator and year: the value the release gives
+    the year, whether actual or forecast.
+  dataGranularityDescription: One value per release, area, indicator and year.
+  quality:
+  - name: one_value_per_key
+    description: No release has two values of one indicator of an area for one year.
+    type: library
+    metric: duplicateValues
+    arguments:
+      properties:
+      - release
+      - ref_area
+      - indicator
+      - time_period
+    mustBe: 0
+    dimension: uniqueness
+    severity: error
+  - name: a_year_is_dated_by_its_last_day
+    description: Every row is dated 31 December of its year.
+    type: sql
+    query: >-
+      SELECT COUNT(*) FROM ${table} WHERE DATE_FORMAT(ref_date, 'yyyy-MM-dd') <>
+      CONCAT(time_period, '-12-31')
+    mustBe: 0
+    dimension: consistency
+    severity: error
+  properties:
+  - name: release
+    businessName: Release
+    logicalType: string
+    physicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    semanticType: dimension
+    description: >-
+      The release of the World Economic Outlook, by its year and month: 2026-04
+      for the spring release and 2026-10 for the autumn one, also where the IMF
+      published it in another month of the half-year. The names sort in the order
+      of the releases. The partition column of the table.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: ref_area
+    businessName: Reference area
+    logicalType: string
+    physicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    semanticType: dimension
+    description: >-
+      The area: a country by its ISO 3166-1 alpha-2 code (AT, DE, GR), or EA for
+      the euro area, as in the table of the published series. The code the IMF
+      gives it is in series_key.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: indicator
+    businessName: Indicator
+    logicalType: string
+    physicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 3
+    semanticType: dimension
+    description: >-
+      The series, by the IMF's code: NGDP_RPCH (growth of real GDP), PCPIPCH
+      (inflation), LUR (unemployment rate), GGXWDG_NGDP (government gross debt).
+      The file of the catalogue,
+      fincommons.macromonitoringeurope.weo_indicators(), describes each.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: INDICATOR
+      vendor: fincommons
+  - name: time_period
+    businessName: Time period
+    logicalType: string
+    physicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 4
+    semanticType: dimension
+    description: >-
+      The year of the value, 2026.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: TIME_PERIOD
+      vendor: fincommons
+  - name: ref_date
+    businessName: Reference date
+    logicalType: date
+    physicalType: date
+    required: true
+    semanticType: dimension
+    description: >-
+      The last day of the year, so that the table can be joined to others by date.
+    customProperties:
+    - property: kind
+      value: date
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: obs_value
+    businessName: Observation value
+    logicalType: number
+    physicalType: double
+    required: true
+    semanticType: measure
+    transformLogic: AVG(obs_value)
+    description: >-
+      The value the release gives the year, in the unit unit_measure states.
+      Amounts and population are in full units, not in the billions or millions of
+      the printed report.
+    customProperties:
+    - property: kind
+      value: other
+      vendor: fincommons
+    - property: source
+      value: OBS_VALUE
+      vendor: fincommons
+    - property: aggregation
+      value: nonAdditive
+      vendor: fincommons
+      description: >-
+        The column holds rates, ratios and levels of many series in their own
+        units, and each year once per release: a value is combined only with
+        values of the same release, area and indicator.
+    - property: aggregateWithin
+      value:
+      - release
+      - ref_area
+      - indicator
+      vendor: fincommons
+    quality:
+    - name: obs_value_is_a_number
+      description: Every value is a number.
+      type: sql
+      query: SELECT COUNT(*) FROM ${table} WHERE ISNAN(${column})
+      mustBe: 0
+      dimension: completeness
+      severity: error
+  - name: obs_status
+    businessName: Observation status
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The status of the value in the code list CL_OBS_STATUS: F for a forecast of
+      the IMF's staff and A otherwise. The IMF does not flag forecasts; a year
+      after latest_actual is one, and where the IMF names no such year, the year
+      of the release and those after it.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+    quality:
+    - name: status_is_known
+      description: The status is A or F.
+      type: library
+      metric: invalidValues
+      arguments:
+        validValues:
+        - A
+        - F
+      mustBe: 0
+      dimension: conformity
+      severity: error
+  - name: latest_actual
+    businessName: Latest actual year
+    logicalType: string
+    physicalType: string
+    required: false
+    semanticType: dimension
+    description: >-
+      The last year of the series in this release that is not a forecast, as the
+      IMF states it for the series and area. Empty where it states none.
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: LATEST_ACTUAL_ANNUAL_DATA
+      vendor: fincommons
+  - name: unit_measure
+    businessName: Unit of measure
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The unit of the series, as the catalogue codes it: PCH (percent change on
+      the year before), PC_GDP (percent of GDP), PC_POT_GDP (percent of potential
+      GDP), PC_LF (percent of the labour force), XDC (national currency), USD,
+      INTL_USD (international dollars at purchasing power parity), IX (index) and
+      PS (persons).
+    customProperties:
+    - property: kind
+      value: code
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons
+  - name: publication_date
+    businessName: Publication date
+    logicalType: date
+    physicalType: date
+    required: true
+    semanticType: dimension
+    description: >-
+      The day the IMF published the release.
+    customProperties:
+    - property: kind
+      value: date
+      vendor: fincommons
+    - property: source
+      value: PUBLICATION_DATE
+      vendor: fincommons
+  - name: dataflow
+    businessName: Dataflow
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The SDMX dataflow the value was taken from: IMF.RES:WEO(9.0.0) for a release
+      collected while it was the current one, IMF.RES:WEO_2025_OCT_VINTAGE(1.0.0)
+      for one collected later.
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: DATAFLOW
+      vendor: fincommons
+  - name: series_key
+    businessName: Series key
+    logicalType: string
+    physicalType: string
+    required: true
+    semanticType: dimension
+    description: >-
+      The key of the series within its dataflow, as the IMF's service takes it:
+      area, indicator and frequency (AUT.NGDP_RPCH.A).
+    customProperties:
+    - property: kind
+      value: identifier
+      vendor: fincommons
+    - property: source
+      value: derived
+      vendor: fincommons

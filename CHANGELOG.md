@@ -6,6 +6,16 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ## Unreleased
 
+### Added
+
+- `macromonitoringeurope`: the forecasts of the IMF's World Economic Outlook,
+  23 annual series for the euro area and any European country, in a Silver
+  table of their own, `weo`, with a data contract. `update_weo` collects the
+  current release and the earlier ones the IMF still serves, and keeps every
+  release. `weo_panel` gives a release as a panel, `compare_with_weo` puts it
+  beside the published series made annual, and `weo_revisions` shows how the
+  forecasts moved.
+
 ### Fixed
 
 - `macromonitoringeurope`: a series the publisher no longer has for an area

@@ -1,0 +1,24 @@
+indicator,group,name,unit_measure,counterpart,annualisation
+NGDP_RPCH,NA,"Real gross domestic product, percent change",PCH,GDP,growth_of_mean
+NGDP_R,NA,"Gross domestic product, constant prices, national currency",XDC,,
+NGDP,NA,"Gross domestic product, current prices, national currency",XDC,,
+NGDPD,NA,"Gross domestic product, current prices, US dollars",USD,,
+NGDPRPPPPC,NA,"Gross domestic product per capita, constant prices, purchasing power parity",INTL_USD,,
+NGAP_NPGDP,NA,Output gap in percent of potential GDP,PC_POT_GDP,,
+NID_NGDP,NA,Gross capital formation in percent of GDP,PC_GDP,,
+NGSD_NGDP,NA,Gross national savings in percent of GDP,PC_GDP,,
+TX_RPCH,NA,"Volume of exports of goods and services, percent change",PCH,EXPGS,growth_of_mean
+TM_RPCH,NA,"Volume of imports of goods and services, percent change",PCH,IMPGS,growth_of_mean
+PCPIPCH,PR,"Consumer prices, average over the year, percent change",PCH,HICPOV,growth_of_mean
+PCPIEPCH,PR,"Consumer prices, end of the year, percent change",PCH,HICPOV,growth_of_last
+NGDP_D,PR,Gross domestic product deflator,IX,,
+LUR,LMI,Unemployment rate,PC_LF,UNETOT,mean
+LP,LMI,Population,PS,,
+GGR_NGDP,GOV,General government revenue in percent of GDP,PC_GDP,,
+GGX_NGDP,GOV,General government expenditure in percent of GDP,PC_GDP,,
+GGXCNL_NGDP,GOV,General government net lending or borrowing in percent of GDP,PC_GDP,,
+GGXONLB_NGDP,GOV,General government primary net lending or borrowing in percent of GDP,PC_GDP,,
+GGSB_NPGDP,GOV,General government structural balance in percent of potential GDP,PC_POT_GDP,,
+GGXWDG_NGDP,GOV,General government gross debt in percent of GDP,PC_GDP,,
+GGXWDN_NGDP,GOV,General government net debt in percent of GDP,PC_GDP,,
+BCA_NGDPD,EXT,Current account balance in percent of GDP,PC_GDP,,

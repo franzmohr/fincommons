@@ -24,6 +24,9 @@ mme.panel(df, "AT", "Q", transformed=True)             # EA-MD-QD panel, station
 mme.indicators("PR")                                   # what each series is and where from
 ```
 
+The forecasts of the IMF's [World Economic Outlook](#the-world-economic-outlook)
+can be collected beside them.
+
 Series of your own -- a nowcast, a forecast, a national series no SDMX
 service publishes -- can be added as an [internal data set](#the-internal-data-set).
 
@@ -65,7 +68,7 @@ concepts of an SDMX-CSV file, in snake case.
 The table is described by its data contract,
 `fincommons.macromonitoringeurope.silver.macromonitoringeurope`.
 
-**No history is kept.** A run replaces the Bronze files and the Silver
+**No history is kept** of the published series. A run replaces the Bronze files and the Silver
 partition of each area it collects. The table therefore holds every series as
 it was last published: a revised quarter replaces the value it had. A series
 that cannot be downloaded keeps the file collected before, and so does a
@@ -213,6 +216,52 @@ AT,GDP,2026-Q3,105700.0,P
   quarterly periods, a value that is not a number, a period given twice, or a
   description with an unknown column, a code other than 1 to 6, or an
   aggregation other than `mean` or `sum`.
+
+## The World Economic Outlook
+
+The IMF's [World Economic Outlook](https://data.imf.org/en/Datasets/WEO) comes
+out in April and October: annual series with forecasts for the current year
+and the five after it. The module collects 23 of them for the same areas, into
+a table of their own, `weo`.
+
+```python
+mme.update_weo(spark, "paths.yaml", areas=["EA", "AT"])
+
+weo = mme.connect_to_weo(spark, "paths.yaml")
+mme.weo_panel(weo, "AT")                       # the latest release, one column per series
+mme.compare_with_weo(df, weo, "AT")            # forecasts beside the published series
+mme.weo_revisions(weo, "AT", "NGDP_RPCH")      # one release beside the next
+mme.weo_indicators()                           # what each series is
+```
+
+- **Every release is kept**, named `2026-04` or `2026-10`, while the table of
+  the published series holds each series as last published. Filter on
+  `release` before using the table yourself: each one holds the whole history.
+- **The current release is asked for on every run**, and replaced where the
+  IMF corrected it. A run between two releases that finds nothing changed
+  writes nothing. `update_macromonitoringeurope` does not include it.
+- **Earlier releases are collected once, where the IMF still serves them.** In
+  December 2026 these were October 2025 and April 2026. Older ones cannot be
+  collected any more, so the history begins with the first run.
+- **`obs_status` is `F` for a forecast.** The IMF does not flag them; it names
+  the last actual year of each series (`latest_actual`), and the years after
+  it are forecasts. That year differs between series and countries.
+- **Amounts are in full units**: euros, not billions of euros.
+- **`dropped` in the outcome names series the release before had** and the
+  current one does not. The IMF answers a code it no longer knows without an
+  error, so this is how a renamed series shows.
+
+`compare_with_weo` makes real GDP, exports, imports, consumer prices and
+unemployment annual, over complete years only, and gives the difference to
+the IMF's value. In December 2026, for Austria, Greece and the euro area, the
+actual years agreed closely for consumer prices (typically within 0.01
+percentage points), unemployment and real GDP (within 0.1). They are further
+apart for exports and imports, by several points in single years. Compare a
+forecast error with the difference in the actual years before reading
+anything into it.
+
+The data is the IMF's. Its [terms](https://www.imf.org/en/about/copyright-and-terms)
+ask for attribution, and commercial use may need its permission.
 
 ## Running it
 

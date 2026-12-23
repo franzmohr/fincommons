@@ -64,23 +64,29 @@ WITHDRAWN = ("the publisher no longer has the series; the file collected "
              "before is kept")
 
 
-def fetch(url, session=None, attempts=ATTEMPTS, pause=2.0):
+def fetch(url, session=None, attempts=ATTEMPTS, pause=2.0, headers=None):
     """Request one answer. Returns the HTTP status and the text.
 
     A busy publisher or a connection that fails is tried again, ``attempts``
     times in all; what remains of the failure after that is raised.
+    ``headers`` are sent beside those of every request.
     """
     session = session or requests
     for attempt in range(1, attempts + 1):
         try:
             response = session.get(url, timeout=HTTP_TIMEOUT,
                                    headers={"User-Agent": USER_AGENT,
-                                            "Accept-Encoding": "gzip"})
+                                            "Accept-Encoding": "gzip",
+                                            **(headers or {})})
         except requests.RequestException:
             if attempt == attempts:
                 raise
         else:
             if response.status_code not in (429, 502, 503, 504) or attempt == attempts:
+                if getattr(response, "encoding", "") is None:
+                    # Where the publisher names no encoding, requests would
+                    # guess one from the whole answer, which takes long.
+                    response.encoding = "utf-8"
                 return response.status_code, response.text
         time.sleep(pause * 2 ** (attempt - 1))
     raise AssertionError("unreachable")

@@ -629,8 +629,11 @@ mme.monitor(df, "AT")                         # latest value of every series
 mme.panel(df, "AT", "Q", transformed=True)    # an EA-MD-QD panel
 ```
 
-No history is kept: a run replaces what the areas it collects held. Series
-of the organisation's own can be added as an internal data set in
+No history is kept: a run replaces what the areas it collects held. The
+forecasts of the IMF's World Economic Outlook are collected by `update_weo`
+into a table of their own, which keeps every release; `compare_with_weo` puts
+them beside the published series and `weo_revisions` shows how they moved.
+Series of the organisation's own can be added as an internal data set in
 `{bronze}/internal/`, as with `entitymasterdata`; an internal series
 replaces the published one of its area. The sources, the transformation
 codes, the internal data set and how the series differ from EA-MD-QD:

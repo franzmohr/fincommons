@@ -25,9 +25,13 @@ into an EA-MD-QD panel where that is wanted.
 ``pipeline``
     the whole pipeline in one call, :func:`update_macromonitoringeurope`,
 ``monitor``
-    :func:`panel` and :func:`monitor`, a panel and an overview of one area.
+    :func:`panel` and :func:`monitor`, a panel and an overview of one area,
+``weo``
+    the forecasts of the IMF's World Economic Outlook, in a table of their
+    own: :func:`update_weo`, :func:`compare_with_weo`, :func:`weo_revisions`.
 
-Nothing is kept as history: each run replaces what the areas it collects held.
+Of the published series nothing is kept as history: each run replaces what the
+areas it collects held. Of the World Economic Outlook every release is kept.
 """
 
 from .common import *
@@ -37,3 +41,4 @@ from .bronze import *
 from .silver import *
 from .pipeline import *
 from .monitor import *
+from .weo import *
