@@ -282,9 +282,10 @@ The rest are structural: a period that ends before it begins, a figure tagged tw
 | --- | --- |
 | at a glance | the latest financial year against the one before it, in amounts, margins and returns |
 | statement of operations | revenue to net income, what revenue is used for, and the growth of each line |
+| the latest quarters | five quarters, each against the same quarter a year before, and the twelve months up to the last |
 | margins | the margins and the cost structure as a share of revenue |
 | balance sheet | both sides, with the non-current side read as the remainder |
-| debt | net debt, leverage, interest cover and liquidity |
+| debt | net debt, leverage, interest cover and liquidity, and the year each part of the debt falls due |
 | working capital | the balances and the days of each, and the cash conversion cycle |
 | returns | return on assets, equity, capital employed and invested capital, and DuPont |
 | cash flow | the three flows, free cash flow, and the quality of the result |
@@ -296,9 +297,13 @@ The rest are structural: a period that ends before it begins, a figure tagged tw
 FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render sec-analyst-factsheet.qmd
 ```
 
-The registrant is set by its central index key in the first chunk (`issuer_cik`), padded to ten digits as the tables spell it, together with the number of years (`n_years`). The Silver layer must be Parquet: a Delta table keeps the files of earlier versions, which the template would read as well, so it refuses one. The corporate design is in `r-corporate-design-functions-ggplot2.R`, one file for the whole package in `src/fincommons/templates`, three levels up from a template, which the esef templates source as well, so that a factsheet of either regime looks like the other without the file being kept in two places.
+The registrant is set by its central index key, in the environment variable `FINCOMMONS_ISSUER` or in the first chunk (`issuer_cik`); the number of years is `n_years`. The Silver layer must be Parquet: a Delta table keeps the files of earlier versions, which the template would read as well, so it refuses one. The corporate design is in `r-corporate-design-functions-ggplot2.R`, one file for the whole package in `src/fincommons/templates`, three levels up from a template, which the esef templates source as well, so that a factsheet of either regime looks like the other without the file being kept in two places.
 
-Four things are worth knowing before the template is pointed at another registrant.
+Six things are worth knowing before the template is pointed at another registrant.
+
+**Whom it is for.** It is laid out for an industrial company reporting under US GAAP. For a bank or a similar financial company, and for a registrant reporting under IFRS, it stops and names `financialreport-investor-report.qmd` of the combined module, which reads both.
+
+**Debt.** Registrants tag their borrowings in many ways: in one line, in a current and a non-current part, with or without finance leases. The template puts the debt together from the tags it finds, and a year for which only a part is tagged has no total. Net debt takes off cash and the marketable securities of the balance sheet, and is blank where the notes show securities that no balance sheet line carries. It leaves operating leases out, where the investor report counts them: for Oracle's year to May 2026 the two state 97,647 and 127,837 million, and the difference is the leases.
 
 **The basis.** `basis` decides which filing a figure is taken from where several report the same year.
 

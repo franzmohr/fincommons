@@ -121,6 +121,7 @@ concepts <- c(
   interest_income = "ifrs-full:InterestRevenueCalculatedUsingEffectiveInterestMethod",
   interest_income_other = "ifrs-full:InterestIncomeOnOtherFinancialAssets",
   interest_income_total = "ifrs-full:RevenueFromInterest",
+  interest_income_fv = "ifrs-full:InterestIncomeOnFinancialAssetsDesignatedAtFairValueThroughProfitOrLoss",
   interest_expense = "ifrs-full:InterestExpense",
   interest_expense_other = "ifrs-full:InterestExpenseOnOtherFinancialLiabilities",
   net_interest_income = "ifrs-full:InterestRevenueExpense",
@@ -136,12 +137,26 @@ concepts <- c(
   # The operating expenses and the cost of risk
   staff_expenses = "ifrs-full:EmployeeBenefitsExpense",
   admin_expenses = "ifrs-full:AdministrativeExpense",
+  general_admin = "ifrs-full:GeneralAndAdministrativeExpense",
+  operating_expense = "ifrs-full:OperatingExpense",
+  # The last two stand in where the statement of profit or loss has no line of
+  # its own: the depreciation with the impairment of the bank's own assets,
+  # and the depreciation the statement of cash flows adds back.
   depreciation = "ifrs-full:DepreciationAndAmortisationExpense",
+  depreciation = "ifrs-full:AmortisationExpense",
+  depreciation = "ifrs-full:DepreciationAmortisationAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss",
+  depreciation = "ifrs-full:AdjustmentsForDepreciationAndAmortisationExpense",
+  # The concept without a qualifier, ImpairmentLossReversalOfImpairmentLoss-
+  # RecognisedInProfitOrLoss, is left out: banks put it on their buildings
+  # and participations as well, and with either sign.
   impairment = "ifrs-full:ImpairmentLossImpairmentGainAndReversalOfImpairmentLossDeterminedInAccordanceWithIFRS9",
+  impairment = "ifrs-full:ImpairmentLossOnFinancialAssets",
+  impairment = "ifrs-full:ImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLossLoansAndAdvances",
 
   # Below the operating result
   profit_before_tax = "ifrs-full:ProfitLossBeforeTax",
   income_tax = "ifrs-full:IncomeTaxExpenseContinuingOperations",
+  discontinued = "ifrs-full:ProfitLossFromDiscontinuedOperations",
   profit = "ifrs-full:ProfitLoss",
   profit_owners = "ifrs-full:ProfitLossAttributableToOwnersOfParent",
   profit_nci = "ifrs-full:ProfitLossAttributableToNoncontrollingInterests",
@@ -200,10 +215,18 @@ concepts <- c(
 # the tags names every one. Erste Group presents the levies on banking
 # activities -- the Austrian bank levy and its counterparts in the other
 # countries of the group -- on a line of its own; a bank not listed here has
-# that line left out, its levies being in its other operating result.
+# that line left out, its levies being in its other operating result. A bank
+# that tags its operating expenses or its impairment under a concept of its
+# own alone has its cost-income ratio blank until the concept is named here:
+# `opex_own` is the total of the operating expenses, and `impairment` the
+# impairment on financial assets, a loss being positive.
 extension_by_issuer <- list(
   "PQOH26KWDF7CG10L6792" = c(
-    levies = "egb:LeviesOnBankingActivities")
+    levies = "egb:LeviesOnBankingActivities"),
+  "529900B9P29R8W03IX88" = c(
+    opex_own = "bksbankag:GeneralAdministrativeExpenses"),
+  "K8MS7FD7N5Z2WQ51AZ71" = c(
+    impairment = "bbva:DeterioroDelValorOReversionDelDeterioroDeActivosFinancierosNoValoradosAValorRazonableConCambiosEnResultadosYPerdidasOGananciasNetasPorModificacion")
 )
 extension_concepts <- extension_by_issuer[[issuer_lei]]
 if (is.null(extension_concepts)) extension_concepts <- character(0)
@@ -219,6 +242,11 @@ text_concepts <- c(
   activities = "ifrs-full:DescriptionOfNatureOfEntitysOperationsAndPrincipalActivities"
 )
 
+# The names a report gives for the parents above it, by which a bank that
+# belongs to another bank of the benchmark is found.
+parent_concepts <- c("ifrs-full:NameOfParentEntity",
+                     "ifrs-full:NameOfUltimateParentOfGroup")
+
 # A bank is told from other issuers by the lines of its statements: fees and
 # commissions, and beside them loans to or deposits from customers, a net
 # interest income, or impairment under IFRS 9 on a line of its own. A bank
@@ -226,7 +254,11 @@ text_concepts <- c(
 # International does, tags no loans to customers in its primary statements,
 # so those alone would miss it. An insurer that tags an insurance revenue
 # above nil is not a bank, which keeps a bank that tags an insurance revenue
-# of nil, as one in the lake does, among the banks.
+# of nil, as one in the lake does, among the banks. A bank that tags only its
+# net fees under a concept of its own, as Eurobank does, is found by its net
+# interest income and loans to customers that make up most of a bank's assets,
+# which Heineken's loans to its pubs do not.
+bank_loan_share <- 0.3
 bank_fee_concepts <- c("ifrs-full:FeeAndCommissionIncomeExpense",
                        "ifrs-full:FeeAndCommissionIncome")
 bank_book_concepts <- c("ifrs-full:LoansAndAdvancesToCustomers",
@@ -318,13 +350,57 @@ choose_filings <- function(filings, with_facts) {
 # The figures, one row per financial year
 # --------------------------------------------------------------------------
 
+# A bank with discontinued operations may tag the totals of its statements
+# with the member that stands for continuing and discontinued operations
+# together, as Caixa Geral de Depósitos does. That member is the total, so
+# such a fact is read as one without a dimension, unless the same filing
+# states the figure without one as well.
+total_member <- paste0("ifrs-full:ContinuingAndDiscontinuedOperationsAxis=",
+                       "ifrs-full:AggregateContinuingAndDiscontinuedOperationsMember")
+read_totals <- function(facts) {
+  total <- facts %>% filter(dimensions == total_member)
+  if (nrow(total) == 0) return(facts)
+  plain <- facts %>% filter(is.na(dimensions))
+  bind_rows(facts %>% filter(is.na(dimensions) | dimensions != total_member),
+            total %>%
+              anti_join(plain, by = c("lei", "filing", "concept", "prd_end")) %>%
+              mutate(dimensions = NA_character_))
+}
+
 # The facts of the primary statements: no dimensions, a value, and for a
-# flow a period of a year.
+# flow a period of a year. A bank whose country took the euro, as Croatia did
+# in 2023, has reports in two currencies, and a year would stand in one next
+# to a year in the other: only the currency of its latest filing is read.
 statement_facts <- function(facts) {
   facts %>%
+    mutate(currency = toupper(sub("^iso4217:([A-Za-z]{3}).*$", "\\1", unit, ignore.case = TRUE)),
+           currency = ifelse(grepl("^iso4217:", unit, ignore.case = TRUE), currency, NA_character_)) %>%
+    group_by(lei) %>%
+    mutate(newest = period_end == max(period_end)) %>%
+    filter(is.na(currency) | currency %in% currency[newest]) %>%
+    ungroup() %>%
     filter(is.na(dimensions), !is.na(value),
            is.na(prd_start) | abs(as.numeric(prd_end - prd_start) - 364.5) <= 1.5) %>%
-    distinct(lei, filing, period_end, concept, prd_end, value)
+    mutate(flow = !is.na(prd_start)) %>%
+    distinct(lei, filing, period_end, concept, prd_end, flow, value)
+}
+
+# The issuers whose facts are those of a bank, by the test described where
+# its concepts are named.
+bank_leis_of <- function(facts) {
+  f <- facts %>% filter(is.na(dimensions), !is.na(value))
+  largest <- function(concepts) f %>%
+    filter(concept %in% concepts) %>%
+    group_by(lei) %>%
+    summarise(value = max(value), .groups = "drop")
+  lending <- largest(concepts[names(concepts) == "loans_customers"]) %>%
+    inner_join(largest(concepts[names(concepts) %in% c("assets", "equity_and_liabilities")]),
+               by = "lei", suffix = c("_loans", "_assets")) %>%
+    filter(value_loans > bank_loan_share * value_assets) %>%
+    pull("lei")
+  union(intersect(f$lei[f$concept %in% bank_fee_concepts],
+                  f$lei[f$concept %in% bank_book_concepts]),
+        intersect(f$lei[f$concept == "ifrs-full:InterestRevenueExpense"], lending))
 }
 
 # A year's figure is taken from the latest filing that reports it, so a
@@ -350,39 +426,205 @@ wide_of <- function(tagged, keys) {
   wide
 }
 
-avg2 <- function(x) (x + lag(x)) / 2
+# An opening balance restated for a new standard is tagged at 1 January, and
+# would stand as a year of its own between two others, whose averages and
+# growth would then be taken against it. It is folded into the year end the
+# day before, where it fills only what that date leaves empty; a stray date
+# with neither assets nor a profit less than ten months after the row before
+# it is dropped.
+clean_years <- function(wide) {
+  figures <- setdiff(names(wide), c("lei", "period_end"))
+  folded <- wide %>%
+    group_by(lei) %>%
+    arrange(period_end, .by_group = TRUE) %>%
+    mutate(day_after = !is.na(lag(period_end)) & as.numeric(period_end - lag(period_end)) == 1)
+  for (key in figures) {
+    folded[[key]] <- ifelse(is.na(folded[[key]]) & coalesce(lead(folded$day_after), FALSE),
+                            lead(folded[[key]]), folded[[key]])
+  }
+  folded %>%
+    filter(!day_after) %>%
+    mutate(gap = as.numeric(period_end - lag(period_end))) %>%
+    filter(!(is.na(assets) & is.na(profit) & coalesce(gap, 365) < 300)) %>%
+    ungroup() %>%
+    select(-"day_after", -"gap")
+}
+
+# Two amounts are the same when they differ by no more than the rounding of
+# the report, a unit of the last digit it states, or a twentieth of a per cent.
+same_amount <- function(a, b, size) {
+  unit <- ifelse(size %% 1e6 == 0, 1e6, ifelse(size %% 1e3 == 0, 1e3, 1))
+  a > 0 & b > 0 & abs(a - b) <= pmax(1.01 * unit, 0.0005 * abs(size))
+}
+
+# Some concepts mean one thing at one bank and another at the next, and the
+# tag does not say which. What each bank means is settled here from the other
+# figures of the same filing, and a figure that cannot be settled is left
+# blank. Three are:
+#
+# The operating expenses. AdministrativeExpense is the other administrative
+# expenses at Erste Group and holds the staff expenses at every Spanish bank,
+# at OTP the depreciation too; both kinds tag the staff expenses beside it.
+# Below the staff expenses it cannot hold them. Above them, it does where the
+# filing tags the remainder, with or without the depreciation, as an expense
+# of its own. A bank keeps its presentation, so what one year settles holds
+# for the years that leave it open. OperatingExpense, where tagged, is taken
+# first, unless it is smaller than one of its parts or far from their sum.
+#
+# The interest income. RevenueFromInterest is all of it at BNP Paribas, the
+# part not at effective interest at Nordea, and the net interest income at
+# Raiffeisen Bank in Hungary.
+#
+# The equity of the owners, which Renta 4 tags with the amount of its profit.
+settle <- function(wide, tagged, statement) {
+  same_filing <- function(key_wanted, drop) {
+    tagged %>%
+      filter(key == key_wanted) %>%
+      select(lei, filing, prd_end, total = value) %>%
+      inner_join(statement %>% filter(flow, !concept %in% drop) %>%
+                   select(lei, filing, prd_end, concept, line = value),
+                 by = c("lei", "filing", "prd_end"), relationship = "many-to-many")
+  }
+  figures <- wide %>% select(lei, prd_end = period_end, staff = staff_expenses,
+                             depr = depreciation, effective = interest_income,
+                             paid = interest_expense)
+  expense_lines <- bind_rows(
+    same_filing("admin_expenses", concepts[["admin_expenses"]]),
+    same_filing("general_admin", concepts[["general_admin"]]) %>%
+      anti_join(tagged %>% filter(key == "admin_expenses"), by = c("lei", "prd_end"))) %>%
+    filter(grepl("expense|gasto|aufw|admin|cost|kost", concept, ignore.case = TRUE),
+           !grepl("staff|employee|deprec|amorti|fee|commission|interest|tax|impair",
+                  concept, ignore.case = TRUE)) %>%
+    inner_join(figures, by = c("lei", "prd_end")) %>%
+    filter(!is.na(staff), total >= staff) %>%
+    group_by(lei, period_end = prd_end) %>%
+    summarise(holds_staff = any(same_amount(abs(line), total - staff, total)),
+              holds_all = any(same_amount(abs(line), total - staff - depr, total), na.rm = TRUE),
+              .groups = "drop")
+  net_interest <- same_filing("interest_income_total", concepts[["interest_income_total"]]) %>%
+    inner_join(figures, by = c("lei", "prd_end")) %>%
+    filter(total < effective) %>%
+    group_by(lei, period_end = prd_end) %>%
+    summarise(total_is_net = any(same_amount(total - effective + paid, line, total), na.rm = TRUE),
+              .groups = "drop")
+
+  wide %>%
+    left_join(expense_lines, by = c("lei", "period_end")) %>%
+    left_join(net_interest, by = c("lei", "period_end")) %>%
+    mutate(
+      assets = coalesce(assets, equity_and_liabilities),
+      profit_before_tax = coalesce(profit_before_tax,
+                                   profit + income_tax - coalesce(discontinued, 0)),
+
+      admin_total = coalesce(admin_expenses, general_admin),
+      # One filing tags both, the general expenses being the two together.
+      admin_kind = case_when(
+        is.na(admin_total) | is.na(staff_expenses) ~ NA_character_,
+        admin_total < staff_expenses ~ "apart",
+        coalesce(holds_all, FALSE) ~ "all",
+        coalesce(holds_staff, FALSE) ~ "staff",
+        TRUE ~ NA_character_)) %>%
+    group_by(lei) %>%
+    mutate(
+      kind_known = if (n_distinct(admin_kind, na.rm = TRUE) == 1)
+        first(admin_kind[!is.na(admin_kind)]) else NA_character_,
+      # Expenses above the staff expenses are never "apart" by habit: a bank
+      # whose other expenses outgrow its staff costs has changed something.
+      admin_kind = ifelse(is.na(admin_kind) & !is.na(admin_total) & !is.na(staff_expenses) &
+                            coalesce(kind_known, "") != "apart", kind_known, admin_kind)) %>%
+    mutate(has_split = any(!is.na(nci) | !is.na(equity_owners))) %>%
+    ungroup() %>%
+    mutate(
+      parts = case_when(
+        admin_kind == "apart" ~ staff_expenses + admin_total + depreciation,
+        admin_kind == "staff" ~ admin_total + depreciation,
+        admin_kind == "all" ~ admin_total),
+      largest_part = pmax(coalesce(staff_expenses, 0), coalesce(admin_total, 0)),
+      parts_open = coalesce(staff_expenses, 0) + coalesce(admin_total, 0) + coalesce(depreciation, 0),
+      total_holds = !is.na(operating_expense) & operating_expense >= 0.98 * largest_part &
+        (is.na(parts) | abs(operating_expense / parts - 1) < 0.1) &
+        (is.na(admin_total) | is.na(staff_expenses) | operating_expense < 1.1 * parts_open),
+      opex = case_when(total_holds ~ operating_expense, TRUE ~ parts),
+
+      total_below = !is.na(interest_income_total) & !is.na(interest_income) &
+        interest_income_total < interest_income,
+      total_is_net = total_below & is.na(net_interest_income) & coalesce(total_is_net, FALSE),
+      total_is_other = total_below & !is.na(net_interest_income) &
+        coalesce(same_amount(interest_income + interest_income_total - interest_expense,
+                             net_interest_income, interest_income), FALSE),
+      nii_open = total_below & is.na(net_interest_income) & !total_is_net,
+      net_interest_income = ifelse(total_is_net, interest_income_total, net_interest_income),
+      interest_income_other = ifelse(total_is_other,
+                                     coalesce(interest_income_other, 0) + interest_income_total,
+                                     interest_income_other),
+      interest_income_total = ifelse(total_below, NA_real_, interest_income_total),
+
+      # The equity without the non-controlling interests; a year that states
+      # neither them nor the owners' part, at a bank that has them, is blank.
+      no_minorities = coalesce(abs(profit - profit_owners) <= 0.01 * abs(profit), FALSE),
+      equity_apart = ifelse(is.na(nci) & !no_minorities & has_split, NA_real_,
+                            equity - coalesce(nci, 0)),
+      owners_wrong = !is.na(equity_owners) & !is.na(equity) &
+        ((!is.na(nci) & (equity_owners < 0.6 * equity_apart | equity_owners > 1.05 * equity_apart)) |
+           coalesce(abs(equity_owners / profit_owners - 1) < 0.001, FALSE)),
+      equity_owners = ifelse(owners_wrong, NA_real_, equity_owners)) %>%
+    select(-"holds_staff", -"holds_all", -"kind_known", -"parts", -"largest_part",
+           -"parts_open", -"total_below", -"total_is_other")
+}
+
+# The year before, where the row before is the year before: a bank whose
+# reports skip a year has no growth and no average for the next.
+before <- function(x, day) ifelse(abs(as.numeric(day - lag(day)) - 365) <= 35, lag(x), NA)
+growth <- function(x, day) {
+  last <- before(x, day)
+  ifelse(last > 0, (x / last - 1) * 100, NA_real_)
+}
 
 # The figures the statements do not carry under a concept of their own, and
 # the indicators, derived within each bank in the order of its years, by the
 # same steps for the bank and for every bank it is measured against.
 #
 # The net interest income is the one tagged, or else the interest income
-# less the interest expense. The operating expenses are the staff expenses,
-# the other administrative expenses and the depreciation, and are derived
-# only where a bank tags the first two apart: AdministrativeExpense is the
-# other administrative expenses at one bank and all of them at the next,
-# and a bank that tags only it leaves it open which. The operating income
-# is then what the profit before tax leaves once the operating expenses and
-# the cost of risk are added back, so that it holds the other operating
-# result, the levies among it, whichever lines a bank presents it on.
+# less the interest expense. The operating expenses are settled above. The
+# operating income is what the profit before tax leaves once the operating
+# expenses and the cost of risk are added back, so that it holds the other
+# operating result, the levies among it, whichever lines a bank presents it
+# on. A bank that tags no impairment has no result before impairment and no
+# operating income here: taken as nil, the impairment would pass for income
+# the bank did not earn, and raise its cost-income ratio.
+#
+# The return on equity sets the profit of the owners against their equity.
+# A bank that tags neither the equity of the owners nor the non-controlling
+# interests, but a profit for each, has the whole profit set against the
+# whole equity instead, so that the two halves of the ratio match.
+#
+# A ratio on loans or deposits is not computed where they are a small part
+# of the balance sheet: at Hoist Finance, which buys loans in default, loans
+# to customers are half a per cent of the assets, and a cost of risk on them
+# of minus 339 per cent says nothing.
+min_loan_share <- 0.10
+min_book_share <- 0.05
+
 derive <- function(wide) {
   wide %>%
     group_by(lei) %>%
     arrange(period_end, .by_group = TRUE) %>%
     mutate(
       year = fy_label(period_end),
-      nii = coalesce(net_interest_income,
-                     coalesce(interest_income_total,
-                              interest_income + coalesce(interest_income_other, 0)) -
-                       interest_expense - coalesce(interest_expense_other, 0)),
+      nii = ifelse(nii_open, NA_real_,
+                   coalesce(net_interest_income,
+                            coalesce(interest_income_total,
+                                     interest_income + coalesce(interest_income_other, 0) +
+                                       coalesce(interest_income_fv, 0)) -
+                              interest_expense - coalesce(interest_expense_other, 0))),
       net_fees = coalesce(net_fee_income, fee_income - fee_expense),
       core_income = nii + net_fees,
-      opex = ifelse(!is.na(staff_expenses) & !is.na(admin_expenses),
-                    staff_expenses + admin_expenses + coalesce(depreciation, 0), NA_real_),
-      operating_income = profit_before_tax + opex + coalesce(impairment, 0),
-      pre_provision = profit_before_tax + coalesce(impairment, 0),
-      owners_profit = coalesce(profit_owners, profit),
-      owners_equity = coalesce(equity_owners, equity),
+      pre_provision = profit_before_tax + impairment,
+      operating_income = pre_provision + opex,
+      owners_profit = coalesce(profit_owners, profit - coalesce(profit_nci, 0)),
+      whole_basis = !has_split &
+        coalesce(abs(profit - owners_profit) > 0.01 * abs(profit), FALSE),
+      owners_equity = coalesce(equity_owners, equity_apart),
       other_assets = assets - coalesce(cash, 0) - coalesce(loans_banks, 0) -
         coalesce(loans_customers, 0) - coalesce(trading_assets, 0) -
         coalesce(fvoci_assets, 0) - coalesce(intangibles, 0) - coalesce(ppe, 0),
@@ -391,20 +633,74 @@ derive <- function(wide) {
         coalesce(subordinated, 0) - coalesce(trading_liabilities, 0) -
         coalesce(provisions, 0),
 
-      nii_growth = (nii / lag(nii) - 1) * 100,
-      nii_to_assets = nii / avg2(assets) * 100,
-      fee_share = net_fees / core_income * 100,
-      cost_income = opex / operating_income * 100,
-      cost_of_risk = impairment / avg2(loans_customers) * 100,
-      loan_to_deposit = loans_customers / deposits_customers * 100,
+      avg_assets = (assets + before(assets, period_end)) / 2,
+      avg_equity = (owners_equity + before(owners_equity, period_end)) / 2,
+      avg_loans = ifelse(loans_customers >= min_loan_share * assets,
+                         (loans_customers + before(loans_customers, period_end)) / 2, NA_real_),
+      book_counts = pmin(loans_customers, deposits_customers) >= min_book_share * assets,
+
+      nii_growth = growth(nii, period_end),
+      fees_growth = growth(net_fees, period_end),
+      core_growth = growth(core_income, period_end),
+      income_growth = growth(operating_income, period_end),
+      opex_growth = growth(opex, period_end),
+      jaws = income_growth - opex_growth,
+      core_jaws = core_growth - opex_growth,
+      loans_growth = growth(loans_customers, period_end),
+      deposits_growth = growth(deposits_customers, period_end),
+      assets_growth = growth(assets, period_end),
+      equity_growth = growth(owners_equity, period_end),
+
+      nii_to_assets = nii / avg_assets * 100,
+      fee_share = ifelse(core_income > 0, net_fees / core_income * 100, NA_real_),
+      cost_income = ifelse(operating_income > 0, opex / operating_income * 100, NA_real_),
+      cost_of_risk = impairment / avg_loans * 100,
+      loan_to_deposit = ifelse(book_counts, loans_customers / deposits_customers * 100, NA_real_),
       loans_to_assets = loans_customers / assets * 100,
       deposits_to_assets = deposits_customers / assets * 100,
-      pbt_to_assets = profit_before_tax / avg2(assets) * 100,
-      tax_rate = income_tax / profit_before_tax * 100,
-      roe = owners_profit / avg2(owners_equity) * 100,
-      roa = profit / avg2(assets) * 100,
+      pbt_to_assets = profit_before_tax / avg_assets * 100,
+      tax_rate = ifelse(profit_before_tax > 0, income_tax / profit_before_tax * 100, NA_real_),
+      roe_profit = ifelse(whole_basis, profit, owners_profit),
+      roe = roe_profit / avg_equity * 100,
+      roa = profit / avg_assets * 100,
       equity_ratio = equity / assets * 100,
-      payout = dps / eps * 100
+
+      # The result before impairment, and what it would absorb.
+      pre_provision_to_assets = pre_provision / avg_assets * 100,
+      pre_provision_to_loans = pre_provision / avg_loans * 100,
+      impairment_burden = ifelse(pre_provision > 0, impairment / pre_provision * 100, NA_real_),
+      buffer_to_loans = (pre_provision + owners_equity) / loans_customers * 100,
+      buffer_to_loans = ifelse(is.na(avg_loans), NA_real_, buffer_to_loans),
+
+      # The return on equity by its sources: each line of the statement over
+      # the average equity, so that the lines sum to the return.
+      roe_nii = nii / avg_equity * 100,
+      roe_fees = net_fees / avg_equity * 100,
+      roe_other = (operating_income - core_income) / avg_equity * 100,
+      roe_opex = -opex / avg_equity * 100,
+      roe_net_other = (pre_provision - core_income) / avg_equity * 100,
+      roe_impairment = -impairment / avg_equity * 100,
+      roe_rest = (profit_before_tax - core_income) / avg_equity * 100,
+      roe_tax = -income_tax / avg_equity * 100,
+      roe_outside = (roe_profit - profit_before_tax + income_tax) / avg_equity * 100,
+      leverage = avg_assets / avg_equity,
+      return_on_assets_owners = roe_profit / avg_assets * 100,
+
+      # The earnings per share are tagged in cents or thousandths by a few
+      # banks. The number of shares they imply gives them away: it does not
+      # fall to a fiftieth from one year to the next.
+      implied_shares = ifelse(coalesce(eps * owners_profit > 0, FALSE), owners_profit / eps, NA_real_),
+      eps_scale = coalesce(implied_shares < max(c(implied_shares, 0), na.rm = TRUE) / 50, FALSE),
+      eps_sign = coalesce(eps > 0 & owners_profit < 0, FALSE),
+      eps = ifelse(eps_scale | eps_sign, NA_real_, eps),
+      eps_few = coalesce(implied_shares < 1e6, FALSE) & !eps_scale,
+      payout_raw = dps / eps * 100,
+      payout_off = !is.na(payout_raw) & (payout_raw < 2 & dps > 0 | payout_raw > 1000 | eps_few),
+      # A dividend in cents beside earnings in euros is no dividend per share.
+      dps = ifelse(payout_off & !eps_few, NA_real_, dps),
+      payout = ifelse(payout_off | coalesce(eps <= 0, FALSE), NA_real_, payout_raw),
+      paid_out = ifelse(before(owners_profit, period_end) > 0,
+                        dividends_paid / before(owners_profit, period_end) * 100, NA_real_)
     ) %>%
     ungroup()
 }
@@ -469,21 +765,28 @@ if (nrow(filings) == 0) {
 
 facts <- open_dataset(file.path(path_silver, "facts")) %>%
   filter(lei == issuer_lei, filing %in% filings$filing) %>%
-  collect()
+  collect() %>%
+  read_totals()
 
 latest <- filings %>% filter(period_end == max(period_end))
-if (!any(facts$concept %in% bank_fee_concepts & facts$filing == latest$filing) ||
-    !any(facts$concept %in% bank_book_concepts & facts$filing == latest$filing)) {
-  stop("The latest filing of ", issuer_lei, " tags no fees and commissions, or ",
-       "nothing only a bank presents beside them, so the issuer is not taken for a ",
+if (length(bank_leis_of(facts %>% filter(filing == latest$filing))) == 0) {
+  stop("The latest filing of ", issuer_lei, " tags no fees and commissions beside ",
+       "a line only a bank presents, and no lending that makes up a bank, so the issuer is not taken for a ",
        "bank. The factsheet on an industrial issuer, esef-analyst-factsheet.qmd, ",
        "or the one on an insurer, esef-insurer-factsheet.qmd, is the one for it.")
 }
 
 statement <- statement_facts(facts)
 tagged <- tag_figures(statement, lookup)
-wide <- derive(wide_of(tagged, keys_all)) %>%
-  filter(!is.na(assets) | !is.na(profit_before_tax))
+figures_of <- function(tagged, statement, keys) {
+  settled <- settle(clean_years(wide_of(tagged, keys)), tagged, statement)
+  # A bank named in extension_by_issuer may tag its operating expenses in one
+  # concept of its own, which then stands for them.
+  if ("opex_own" %in% names(settled)) settled <- settled %>% mutate(opex = coalesce(opex, opex_own))
+  derive(settled)
+}
+wide <- figures_of(tagged, statement, keys_all) %>%
+  filter(!is.na(profit) | !is.na(profit_before_tax))
 if (nrow(wide) > n_years) wide <- wide %>% slice_tail(n = n_years)
 
 years <- wide$year
@@ -512,10 +815,92 @@ amount_label <- tr(paste0(currency, " million"), paste0("Mio. ", currency))
 extension_used <- tagged %>%
   filter(extension, prd_end %in% wide$period_end) %>%
   count(key, concept, name = "years")
-is_extension <- function(key) key %in% extension_used$key
+is_extension <- function(key) {
+  used <- extension_used$key
+  key %in% used || (key %in% c("opex", "cost_income", "operating_income") && "opex_own" %in% used)
+}
 
 # What the year's own filing first reported, for the page on the tags.
-first_wide <- wide_of(tag_figures(statement, lookup, latest = FALSE), keys_all)
+first_tagged <- tag_figures(statement, lookup, latest = FALSE)
+first_derived <- figures_of(first_tagged, statement, keys_all)
+
+# Why a figure is blank, in a line each, for the pages that show it.
+years_where <- function(flag) paste(wide$year[coalesce(flag, FALSE)], collapse = ", ")
+any_year <- function(flag) any(coalesce(flag, FALSE))
+no_opex <- is.na(wide$opex)
+no_impairment <- is.na(wide$impairment)
+blank_notes <- c(
+  opex = if (any(no_opex)) tr(
+    paste0("Operating expenses, operating income and cost-income ratio are blank for ",
+           years_where(no_opex), ": the tags do not give the total of the operating expenses, ",
+           "or leave open whether the administrative expenses already hold the staff expenses."),
+    paste0("Verwaltungsaufwand, Betriebserträge und Aufwand-Ertrag-Relation fehlen für ",
+           years_where(no_opex), ": die Auszeichnung nennt die Summe des Verwaltungsaufwands nicht ",
+           "oder lässt offen, ob der Sachaufwand den Personalaufwand schon enthält.")),
+  impairment = if (any(no_impairment)) tr(
+    paste0("Result before impairment, operating income, cost-income ratio and cost of risk are blank for ",
+           years_where(no_impairment), ": no impairment on financial assets is tagged under a concept of the IFRS taxonomy."),
+    paste0("Ergebnis vor Wertminderungen, Betriebserträge, Aufwand-Ertrag-Relation und Risikokosten fehlen für ",
+           years_where(no_impairment), ": es ist keine Wertminderung auf finanzielle Vermögenswerte unter einem Konzept der IFRS-Taxonomie ausgezeichnet.")),
+  if (any_year(is.na(wide$nii))) tr(
+    paste0("Net interest income is blank for ", years_where(is.na(wide$nii)),
+           ": it is not tagged and the interest lines do not settle it."),
+    paste0("Der Zinsüberschuss fehlt für ", years_where(is.na(wide$nii)),
+           ": er ist nicht ausgezeichnet und die Zinszeilen legen ihn nicht fest.")),
+  if (any_year(is.na(wide$avg_loans) & !is.na(wide$loans_customers) &
+               wide$loans_customers < min_loan_share * wide$assets)) tr(
+    "Cost of risk is not computed where loans to customers are under a tenth of total assets.",
+    "Risikokosten werden nicht berechnet, wo Kundenforderungen unter einem Zehntel der Bilanzsumme liegen."),
+  if (any_year(!wide$book_counts)) tr(
+    "Loans to deposits is not computed where either is under a twentieth of total assets.",
+    "Das Kredit-Einlagen-Verhältnis wird nicht berechnet, wo eines von beiden unter einem Zwanzigstel der Bilanzsumme liegt."),
+  if (any_year(is.na(wide$owners_equity))) tr(
+    paste0("Return on equity is blank for ", years_where(is.na(wide$owners_equity)),
+           ": the equity of the owners is not tagged under a concept of the IFRS taxonomy and cannot be derived."),
+    paste0("Die Eigenkapitalrendite fehlt für ", years_where(is.na(wide$owners_equity)),
+           ": das Eigenkapital der Eigentümer ist nicht unter einem Konzept der IFRS-Taxonomie ausgezeichnet und nicht ableitbar.")),
+  if (any_year(is.na(wide$loans_customers))) tr(
+    paste0("Cost of risk and the ratios on loans are blank for ", years_where(is.na(wide$loans_customers)),
+           ": loans to customers are not tagged under a concept of the IFRS taxonomy."),
+    paste0("Risikokosten und die Quoten auf Kredite fehlen für ", years_where(is.na(wide$loans_customers)),
+           ": Kundenforderungen sind nicht unter einem Konzept der IFRS-Taxonomie ausgezeichnet.")),
+  tr("A ratio on an average is blank for a year whose opening balance is not known.",
+     "Eine Quote auf einen Durchschnitt fehlt für ein Jahr, dessen Anfangsbestand nicht bekannt ist."))
+print_notes <- function(notes) {
+  if (length(notes)) cat("\n", paste0("- ", notes, collapse = "\n"), "\n\n", sep = "")
+}
+settled_notes <- c(
+  if (any_year(wide$owners_wrong)) tr(
+    paste0("The equity of the owners tagged for ", years_where(wide$owners_wrong),
+           " does not fit the total equity and is not used; the total less the non-controlling interests stands for it."),
+    paste0("Das für ", years_where(wide$owners_wrong),
+           " ausgezeichnete Eigenkapital der Eigentümer passt nicht zum gesamten Eigenkapital und wird nicht verwendet; ",
+           "an seiner Stelle steht die Summe abzüglich der nicht beherrschenden Anteile.")),
+  if (any_year(wide$total_is_net)) tr(
+    paste0("The interest income tagged for ", years_where(wide$total_is_net),
+           " is after interest expense, and is read as the net interest income."),
+    paste0("Die für ", years_where(wide$total_is_net),
+           " ausgezeichneten Zinserträge sind schon um die Zinsaufwendungen gekürzt und werden als Zinsüberschuss gelesen.")),
+  if (any_year(wide$eps_scale)) tr(
+    paste0("The earnings per share tagged for ", years_where(wide$eps_scale),
+           " imply a fraction of the shares the bank's other reports do, so they are on another scale, and are not used."),
+    paste0("Das für ", years_where(wide$eps_scale),
+           " ausgezeichnete Ergebnis je Aktie ergibt nur einen Bruchteil der Aktien der anderen Berichte, steht also in einem anderen Maßstab, und wird nicht verwendet.")),
+  if (any_year(wide$eps_sign)) tr(
+    paste0("The earnings per share tagged for ", years_where(wide$eps_sign),
+           " are positive in a year of loss and are not used."),
+    paste0("Das für ", years_where(wide$eps_sign),
+           " ausgezeichnete Ergebnis je Aktie ist in einem Verlustjahr positiv und wird nicht verwendet.")),
+  if (any_year(wide$eps_few)) tr(
+    paste0("The earnings per share for ", years_where(wide$eps_few),
+           " imply fewer than a million shares: either the bank has so few, or they are tagged in cents or thousandths. No payout ratio is computed from them."),
+    paste0("Das Ergebnis je Aktie für ", years_where(wide$eps_few),
+           " ergibt weniger als eine Million Aktien: entweder hat die Bank so wenige, oder es ist in Cent oder Tausendsteln ausgezeichnet. Eine Ausschüttungsquote wird daraus nicht berechnet.")),
+  if (any_year(wide$payout_off & !wide$eps_few)) tr(
+    paste0("The dividend and the earnings per share for ", years_where(wide$payout_off & !wide$eps_few),
+           " are not on one scale; the dividend per share is not used and no payout ratio is computed."),
+    paste0("Dividende und Ergebnis je Aktie für ", years_where(wide$payout_off & !wide$eps_few),
+           " stehen nicht im selben Maßstab; die Dividende je Aktie wird nicht verwendet und keine Ausschüttungsquote berechnet.")))
 
 texts <- facts %>%
   filter(filing == latest$filing, !is.na(text), is.na(dimensions)) %>%
@@ -718,8 +1103,8 @@ chart_lines <- function(keys, labels, subtitle = "%", digits = 0, data = wide) {
 # A stack names its parts in a legend under the chart; the parts are also
 # told apart by the white edge between them and their order, which is the
 # order of the legend.
-chart_stacked <- function(keys, labels, subtitle = amount_label, data = wide) {
-  d <- chart_data(keys, labels, scale, data)
+chart_stacked <- function(keys, labels, subtitle = amount_label, data = wide, scale_by = scale) {
+  d <- chart_data(keys, labels, scale_by, data)
   ggplot(d, aes(x = period_end, y = value, fill = var)) +
     geom_col(width = 250, colour = "white", linewidth = 0.25) +
     geom_zeroline() +
@@ -877,7 +1262,7 @@ cat(tr(
          "was restated. A figure read from a concept of the bank's own, which has ",
          "no counterpart in the IFRS taxonomy, is marked †. The bank is measured ",
          "against the other banks of ", peer_label,
-         " that file in ESEF, on the two pages before the tags."),
+         " that file in ESEF, on the pages before the tags."),
   paste0("Die Zahlen stammen aus den Konzernabschlüssen, die ", issuer_name,
          " im European Single Electronic Format eingereicht hat, allein aus den ",
          "Fakten der Hauptbestandteile, für die Geschäftsjahre ", period_range,
@@ -956,6 +1341,7 @@ render_lines(line_spec(
   "interest_income",        "Interest income at effective interest",          "Zinserträge nach der Effektivzinsmethode",         "amount", 1, 1,  "sub",
   "interest_income_other",  "Other interest income",                          "Sonstige Zinserträge",                             "amount", 1, 1,  "sub",
   "interest_income_total",  "Interest income",                                "Zinserträge",                                      "amount", 1, 1,  "sub",
+  "interest_income_fv",     "Interest income on assets at fair value",       "Zinserträge aus Vermögenswerten zum Zeitwert",     "amount", 1, 1,  "sub",
   "interest_expense",       "Interest expense",                               "Zinsaufwendungen",                                 "amount", 1, -1, "sub",
   "interest_expense_other", "Other interest expense",                         "Sonstige Zinsaufwendungen",                        "amount", 1, -1, "sub",
   "nii",                    "Net interest income",                            "Zinsüberschuss",                                   "amount", 1, 1,  "total",
@@ -971,6 +1357,7 @@ render_lines(line_spec(
   "staff_expenses",         "Staff expenses",                                 "Personalaufwand",                                  "amount", 1, -1, "sub",
   "admin_expenses",         "Administrative expenses",                        "Sachaufwand",                                      "amount", 1, -1, "sub",
   "depreciation",           "Depreciation and amortisation",                  "Abschreibungen",                                   "amount", 1, -1, "sub",
+  "general_admin",          "General and administrative expenses",            "Allgemeiner Verwaltungsaufwand",                   "amount", 1, -1, "sub",
   "opex",                   "Operating expenses",                             "Verwaltungsaufwand",                               "amount", 1, -1, "total",
   "pre_provision",          "Result before impairment",                       "Ergebnis vor Wertminderungen",                     "amount", 1, 1,  "total",
   "impairment",             "Impairment on financial instruments",            "Wertminderungen auf Finanzinstrumente",            "amount", 1, -1, "",
@@ -983,20 +1370,23 @@ render_lines(line_spec(
 ```
 
 ```{r income-text, results='asis'}
+admin_kind <- unique(na.omit(wide$admin_kind))
 cat(tr(
   paste0("The operating income is derived: it is the profit before tax with the ",
          "operating expenses and the impairment on financial instruments added ",
          "back, so that it holds every line of income a bank presents, the other ",
          "operating result and the levies on banking among them, whether or not ",
          "the bank tags each. The lines above it need not add up to it where a ",
-         "bank presents a line the table does not show. The operating expenses ",
-         "are derived only where the bank tags its staff expenses and its other ",
-         "administrative expenses apart."),
+         "bank presents a line the table does not show. ",
+         if (any(admin_kind %in% c("staff", "all")))
+           "The administrative expenses this bank tags hold its staff expenses, so the two lines are not added. " else ""),
   paste0("Die Betriebserträge sind abgeleitet: das Ergebnis vor Steuern zuzüglich ",
          "Verwaltungsaufwand und Wertminderungen auf Finanzinstrumente, sodass sie ",
          "jede Ertragszeile enthalten, das sonstige betriebliche Ergebnis und die ",
-         "Bankenabgaben eingeschlossen. Der Verwaltungsaufwand wird nur abgeleitet, ",
-         "wo die Bank Personal- und Sachaufwand getrennt auszeichnet.")))
+         "Bankenabgaben eingeschlossen. ",
+         if (any(admin_kind %in% c("staff", "all")))
+           "Der Sachaufwand, den diese Bank auszeichnet, enthält ihren Personalaufwand; die beiden Zeilen werden nicht addiert. " else "")), "\n", sep = "")
+print_notes(blank_notes[names(blank_notes) %in% c("opex", "impairment")])
 ```
 
 {{< pagebreak >}}
@@ -1022,6 +1412,10 @@ render_lines(line_spec(
   unit_header = "%", drop_empty = FALSE)
 ```
 
+```{r ratios-notes, results='asis'}
+print_notes(blank_notes)
+```
+
 ```{r definitions, results='asis'}
 definitions <- tribble(
   ~en, ~de,
@@ -1029,11 +1423,11 @@ definitions <- tribble(
   "**Zinsüberschuss zu durchschnittlicher Bilanzsumme** -- Zinsüberschuss über dem Durchschnitt der Bilanzsumme zu Jahresbeginn und -ende; eine Marge auf die ganze Bilanz, nicht auf die zinstragenden Aktiva.",
   "**Fees in net interest and fee income** -- the net fee and commission income over the sum of it and the net interest income.",
   "**Provisionsanteil** -- Provisionsüberschuss über der Summe aus Zins- und Provisionsüberschuss.",
-  "**Cost-income ratio** -- the operating expenses over the operating income, both derived as the page before says.",
+  "**Cost-income ratio** -- the operating expenses over the operating income, derived as the page before says.",
   "**Aufwand-Ertrag-Relation** -- Verwaltungsaufwand über Betriebserträgen, beide wie auf der Seite davor abgeleitet.",
-  "**Cost of risk** -- the impairment on financial instruments under IFRS 9 over the average loans and advances to customers. It counts the impairment on securities and on commitments too, which the primary statements do not set apart.",
+  "**Cost of risk** -- the impairment on financial instruments under IFRS 9 over the average loans and advances to customers. It counts the impairment on securities and on commitments too where the bank tags them in one line.",
   "**Risikokosten** -- Wertminderungen auf Finanzinstrumente nach IFRS 9 über den durchschnittlichen Forderungen an Kunden, einschließlich der Wertminderungen auf Wertpapiere und Zusagen.",
-  "**Return on equity** -- the profit attributable to the owners of the parent over the average of their equity. Additional tier 1 capital a bank counts to the owners' equity, and the coupon on it, stay in.",
+  "**Return on equity** -- the profit attributable to the owners of the parent over the average of their equity, which is the total less the non-controlling interests where it is not tagged. Additional tier 1 capital a bank counts to the owners' equity, and the coupon on it, stay in.",
   "**Eigenkapitalrendite** -- Ergebnis der Eigentümer über dem Durchschnitt ihres Eigenkapitals; zusätzliches Kernkapital, das eine Bank dem Eigenkapital der Eigentümer zurechnet, bleibt enthalten.",
   "**Equity to total assets** -- a leverage ratio on the balance sheet, unweighted. **Not shown** -- the capital ratios, the liquidity coverage and the net stable funding ratio, which a bank discloses in its notes and its Pillar 3 report and does not tag in the primary statements.",
   "**Eigenkapitalquote** -- ungewichtet, auf die Bilanz. **Nicht gezeigt** -- die Kapitalquoten und die Liquiditätskennzahlen, die eine Bank im Anhang und im Offenlegungsbericht angibt.")
@@ -1169,7 +1563,8 @@ render_lines(line_spec(
   ~key,     ~en,                                        ~de,                                 ~unit, ~digits,
   "eps",    "Earnings per share",                       "Ergebnis je Aktie",                 "raw", 2,
   "dps",    "Dividend per share proposed for the year", "Vorgeschlagene Dividende je Aktie", "raw", 2,
-  "payout", "Payout ratio, %",                          "Ausschüttungsquote, %",             "pct", 1,
+  "payout", "Dividend proposed to earnings per share, %", "Vorgeschlagene Dividende zum Ergebnis je Aktie, %", "pct", 1,
+  "paid_out", "Dividends paid to the profit of the year before, %", "Gezahlte Dividenden zum Gewinn des Vorjahres, %", "pct", 1,
   "bvps",   "Book value per share",                     "Buchwert je Aktie",                 "raw", 2),
   unit_header = currency, drop_empty = FALSE)
 ```
@@ -1181,16 +1576,19 @@ cat(tr(
          else if (is.na(fallback_shares)) "a number of shares the reports give no means to derive"
          else "a number of shares derived as the proposed dividend over the proposed dividend per share",
          ". Where the owners' equity holds additional tier 1 capital, the book value ",
-         "per share is above what the ordinary shares alone carry. The payout ratio ",
-         "is the proposed dividend per share over the earnings per share. A cash ",
+         "per share is above what the ordinary shares alone carry. The dividend ",
+         "proposed is the one put to the shareholders after the year end: where a bank ",
+         "pays an interim dividend as well, the ratio to the earnings may leave it out, and ",
+         "the dividends paid, from the statement of cash flows, are the fuller measure. A cash ",
          "flow statement says little about a bank, whose operating cash flow is ",
          "mostly the change in its loans and deposits; it is shown for completeness."),
   paste0("Der Buchwert je Aktie ist das Eigenkapital der Eigentümer über ",
          if (shares_tagged) "der von der Bank ausgezeichneten durchschnittlichen Aktienzahl"
          else "einer aus der Dividende abgeleiteten Aktienzahl",
          ". Enthält es zusätzliches Kernkapital, liegt er über dem der Stammaktien. ",
-         "Die Ausschüttungsquote ist die vorgeschlagene Dividende je Aktie über dem ",
-         "Ergebnis je Aktie.")))
+         "Vorgeschlagen ist die Dividende, über die nach dem Jahresende beschlossen wird: ",
+         "eine Zwischendividende kann darin fehlen, und die gezahlten Dividenden aus der ",
+         "Kapitalflussrechnung sind dann das vollere Maß.")))
 ```
 
 {{< pagebreak >}}
@@ -1208,14 +1606,18 @@ peer_filings_all <- open_dataset(file.path(path_silver, "filings")) %>%
 peer_facts_all <- open_dataset(file.path(path_silver, "facts")) %>%
   filter(country %in% peer_countries,
          concept %in% c(unname(concepts), "ifrs-full:InsuranceRevenue")) %>%
-  collect()
+  collect() %>%
+  read_totals()
 # A bank that owns an insurer reports an insurance revenue as well -- BNP
 # Paribas, Crédit Agricole, KBC, CaixaBank -- so an issuer is taken for an
 # insurer only where its insurance revenue is more than three times its fee
 # and commission income, as at NN Group or ASR, whose fees are a few per cent
-# of it, and not at a bancassurer, whose fees are of the same order.
+# of it, and not at a bancassurer, whose fees are of the same order. La Banque
+# Postale is above that and yet a bank: one whose loans to customers or
+# deposits from them are a fifth of its assets stays in. NN Group's bank
+# holds deposits of a tenth of the group's.
 largest_of <- function(k) peer_facts_all %>%
-  filter(concept == k, is.na(dimensions), !is.na(value)) %>%
+  filter(concept %in% k, is.na(dimensions), !is.na(value)) %>%
   group_by(lei) %>%
   summarise(value = max(value), .groups = "drop")
 insurers <- largest_of("ifrs-full:InsuranceRevenue") %>%
@@ -1223,21 +1625,37 @@ insurers <- largest_of("ifrs-full:InsuranceRevenue") %>%
   filter(insurance > 0) %>%
   left_join(largest_of(concepts[["fee_income"]]) %>% rename(fees = value), by = "lei") %>%
   left_join(largest_of(concepts[["net_fee_income"]]) %>% rename(net_fees = value), by = "lei") %>%
-  filter(is.na(coalesce(fees, net_fees)) | insurance > 3 * coalesce(fees, net_fees)) %>%
+  left_join(largest_of(concepts[names(concepts) %in% c("loans_customers", "deposits_customers")]) %>%
+              rename(book = value), by = "lei") %>%
+  left_join(largest_of(concepts[c("assets", "equity_and_liabilities")]) %>% rename(total = value), by = "lei") %>%
+  filter(is.na(coalesce(fees, net_fees)) | insurance > 3 * coalesce(fees, net_fees),
+         coalesce(book / total, 0) < 0.2) %>%
   pull("lei")
-bank_leis <- intersect(
-  unique(peer_facts_all$lei[peer_facts_all$concept %in% bank_fee_concepts]),
-  unique(peer_facts_all$lei[peer_facts_all$concept %in% bank_book_concepts]))
-bank_leis <- union(setdiff(bank_leis, insurers), issuer_lei)
+bank_leis <- union(setdiff(bank_leis_of(peer_facts_all), insurers), issuer_lei)
 
 peer_filings <- choose_filings(peer_filings_all %>% filter(lei %in% bank_leis),
                                unique(peer_facts_all$filing))
+# What a tag means is settled from the other lines of its filing, those under
+# a bank's own concepts among them, so every figure of the banks is read.
+peer_statement <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(country %in% peer_countries, lei %in% bank_leis, !is.na(value)) %>%
+  collect() %>%
+  filter(filing %in% peer_filings$filing) %>%
+  read_totals() %>%
+  statement_facts()
 core_lookup <- lookup %>% filter(!extension)
-peer_wide <- derive(wide_of(
-  tag_figures(statement_facts(peer_facts_all %>% filter(filing %in% peer_filings$filing)),
-              core_lookup),
-  names(concepts))) %>%
-  filter(format(period_end, "%Y") == format(max_date, "%Y"), !is.na(assets))
+# One row per bank and calendar year. A bank that moved its year end has two
+# period ends in one, as Mediobanca has June and December 2025; the full year
+# is the one with a profit.
+peer_years <- figures_of(tag_figures(peer_statement, core_lookup), peer_statement,
+                         unique(names(concepts))) %>%
+  filter(!is.na(assets), lei != issuer_lei) %>%
+  bind_rows(wide %>% filter(!is.na(assets)) %>% mutate(lei = issuer_lei)) %>%
+  mutate(calendar = as.integer(format(period_end, "%Y"))) %>%
+  group_by(lei, calendar) %>%
+  arrange(is.na(profit), desc(period_end), .by_group = TRUE) %>%
+  slice(1) %>%
+  ungroup()
 
 names_of <- peer_filings %>%
   group_by(lei) %>%
@@ -1245,11 +1663,87 @@ names_of <- peer_filings %>%
   ungroup() %>%
   select(lei, name, country)
 
+# One entity per group. A report names the parent and the ultimate parent of
+# the company that files it, and a bank whose parent is another bank of the
+# benchmark is part of that bank's figures already: ING Bank of ING Groep,
+# Natixis of BPCE, Slovenská sporiteľňa of Erste Group. The names are compared
+# without their accents and legal forms, the member's name having to stand in
+# the name of the parent as a run of whole words. A bank found neither above nor
+# below another by its names is set beside the others of its country whose name begins alike: where the
+# loans to customers agree to a hundredth, the two are one group filing twice,
+# and the one with the larger assets stays. The groups are those of the latest
+# report, and a subsidiary stands in only for a year its parent has no row in.
+plain_name <- function(x) {
+  x <- tolower(gsub("[‘’'´`\"“”.]", "", x))
+  x <- chartr("áàâäãåéèêëíìîïóòôöõøúùûüýçñčšžřďťňľĺŕôőűāēīūłśźżćńęą",
+              "aaaaaaeeeeiiiioooooouuuuycncszrdtnllroouaeiulszzcnea", x)
+  x <- gsub("[^[:alnum:]]+", " ", x)
+  # The legal form ends a name; what a register adds after it is dropped too.
+  x <- gsub(paste0("\\b(aktiengesellschaft|aktiebolag|sociedad anonima|societa per azioni|",
+                   "ag|sa|nv|se|spa|plc|ab|abp|oyj|as|nyrt|zrt|ua|dd|publ|limited|ltd|",
+                   "group|groep|groupe|gruppe|grupo)\\b.*$"), "", x)
+  trimws(gsub("\\s+", " ", x))
+}
+own_names <- peer_facts_all %>% distinct(lei) %>% inner_join(names_of, by = "lei") %>%
+  mutate(plain = plain_name(name)) %>%
+  filter(nchar(plain) >= 3, !plain %in% c("bank", "banca", "banco", "banque"))
+parent_names <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(country %in% peer_countries, lei %in% bank_leis, concept %in% parent_concepts,
+         !is.na(text)) %>%
+  select(lei, filing, period_end, text) %>%
+  collect() %>%
+  filter(filing %in% peer_filings$filing) %>%
+  group_by(lei) %>%
+  filter(period_end == max(period_end)) %>%
+  ungroup() %>%
+  mutate(parent = plain_name(text)) %>%
+  distinct(lei, parent)
+parents <- parent_names %>%
+  cross_join(own_names %>% select(member = lei, plain)) %>%
+  filter(lei != member, nzchar(parent)) %>%
+  left_join(own_names %>% select(lei, own = plain), by = "lei") %>%
+  # A bank that names itself has no parent among the others.
+  filter(coalesce(parent != own, TRUE),
+         mapply(function(p, n) grepl(paste0(" ", n, " "), paste0(" ", p, " "), fixed = TRUE), parent, plain)) %>%
+  distinct(lei, member)
+twins <- peer_years %>%
+  filter(!is.na(loans_customers)) %>%
+  inner_join(own_names %>% transmute(lei, country, first = sub(" .*$", "", plain)), by = "lei") %>%
+  select(lei, calendar, country, first, loans_customers, assets)
+twins <- twins %>%
+  inner_join(twins, by = c("calendar", "country", "first"), relationship = "many-to-many",
+             suffix = c("", "_other")) %>%
+  filter(lei != lei_other, abs(loans_customers / loans_customers_other - 1) < 0.01,
+         assets < assets_other | (assets == assets_other & lei > lei_other)) %>%
+  distinct(lei, member = lei_other) %>%
+  filter(!lei %in% c(parents$lei, parents$member))
+parents <- bind_rows(parents, twins) %>% distinct(lei, member)
+# Everything above and below the bank itself is its own group.
+own_group <- issuer_lei
+repeat {
+  more <- unique(c(own_group, parents$member[parents$lei %in% own_group],
+                   parents$lei[parents$member %in% own_group]))
+  if (length(more) == length(own_group)) break
+  own_group <- more
+}
+in_group <- peer_years %>%
+  select(lei, calendar) %>%
+  inner_join(parents, by = "lei", relationship = "many-to-many") %>%
+  semi_join(peer_years, by = c("member" = "lei", "calendar")) %>%
+  distinct(lei, calendar)
+n_before <- sum(peer_years$calendar == as.integer(format(max_date, "%Y")))
+peer_years <- peer_years %>%
+  anti_join(in_group %>% filter(lei != issuer_lei), by = c("lei", "calendar")) %>%
+  filter(lei == issuer_lei | !lei %in% own_group)
+peer_wide <- peer_years %>% filter(calendar == as.integer(format(max_date, "%Y")))
+n_grouped <- n_before - nrow(peer_wide)
+
 # The currency of each bank, from the unit of its total assets, and its total
 # assets in the target currency at the reference rate of its period end, or
 # the last one quoted before it.
 ccy_of <- peer_facts_all %>%
-  filter(filing %in% peer_filings$filing, concept == concepts[["assets"]],
+  filter(filing %in% peer_filings$filing,
+         concept %in% concepts[c("assets", "equity_and_liabilities")],
          is.na(dimensions), !is.na(unit)) %>%
   arrange(prd_end) %>%
   group_by(lei) %>%
@@ -1313,9 +1807,11 @@ peer_keys <- tribble(
   "roe",            "Return on equity",               "Eigenkapitalrendite",               1,
   "roa",            "Return on assets",               "Gesamtkapitalrendite",              2,
   "nii_to_assets",  "Net interest income to assets",  "Zinsüberschuss zu Bilanzsumme",     2,
-  "fee_share",      "Fee share of operating income",  "Provisionsanteil am Betriebsertrag", 1,
+  "fee_share",      "Fees in net interest and fee income", "Provisionsanteil", 1,
   "cost_income",    "Cost-income ratio",              "Aufwand-Ertrag-Relation",           1,
   "cost_of_risk",   "Cost of risk",                   "Risikokosten",                      2,
+  "pre_provision_to_assets", "Result before impairment to assets", "Ergebnis vor Wertminderungen zu Bilanzsumme", 2,
+  "impairment_burden", "Impairment to the result before it", "Wertminderungen zum Ergebnis davor", 1,
   "loan_to_deposit", "Loans to deposits",             "Kredite zu Einlagen",               1,
   "equity_ratio",   "Equity to total assets",         "Eigenkapitalquote",                 1)
 
@@ -1420,6 +1916,7 @@ chart_peers
 
 ```{r peers-text, results='asis'}
 n_cost <- sum(!is.na(peer_wide$cost_income))
+n_no_equity <- sum(is.na(peer_wide$owners_equity))
 by_country <- peer_wide %>% count(country, sort = TRUE)
 country_list <- paste0(by_country$country, " ", by_country$n, collapse = ", ")
 n_unsized <- sum(is.na(peer_wide$assets_target))
@@ -1431,12 +1928,13 @@ cat(tr(
          "listed sector as far as its reports reach the repository of filings.xbrl.org, ",
          "not the whole",
          if ("DE" %in% peer_countries) ": German banks, which file with the Unternehmensregister, are missing, and" else ";",
-         " a group and a subsidiary filing on its own both stand in it. ",
+         " a bank whose report names another bank of the benchmark as its parent is left out, its figures being in the parent's, as is one that files twice with the same loans (", n_grouped, " entities, the bank's own group included). ",
          "The quartiles and the median are those of the other banks, the rank counts ",
          "from the highest value. Every figure is derived from concepts of the IFRS ",
-         "taxonomy alone; the cost-income ratio could be derived for ", n_cost,
-         " of the banks, those that tag their staff and their other administrative ",
-         "expenses apart."),
+         "taxonomy alone, except the bank's own marked † on the pages before. A ratio its tags do not settle is ",
+         "left blank and out of the quartiles, not estimated: the column of banks counts those that remain. The cost-income ratio stands for ", n_cost,
+         " of the banks", if (n_no_equity > 0) paste0(", and ", n_no_equity,
+         " have no return on equity, most of them Italian banks, which tag the total of their equity under no concept of the taxonomy") else "", "."),
   paste0("Vergleichsmaßstab ist jede Bank ", if (peer_is_eu) "der Europäischen Union" else
            paste("aus", peer_label),
          ", die ihren Jahresfinanzbericht im ESEF einreicht und deren Bericht für ",
@@ -1446,7 +1944,9 @@ cat(tr(
          if ("DE" %in% peer_countries) ": deutsche Banken, die beim Unternehmensregister einreichen, fehlen" else "",
          ". Quartile und Median sind ",
          "die der anderen Banken, der Rang zählt vom höchsten Wert. Die ",
-         "Aufwand-Ertrag-Relation ließ sich für ", n_cost, " der Banken ableiten.")))
+         "Aufwand-Ertrag-Relation ließ sich für ", n_cost, " der Banken ableiten; was die ",
+         "Auszeichnung offen lässt, bleibt leer und außerhalb der Quartile. Eine Bank, deren ",
+         "Bericht eine andere Bank des Vergleichs als Mutter nennt, zählt nicht mit (", n_grouped, ").")))
 ```
 
 {{< pagebreak >}}
@@ -1503,10 +2003,264 @@ cat(tr(
 
 {{< pagebreak >}}
 
+## `r tr("Where the bank has stood", "Der Platz der Bank über die Jahre")`
+
+```{r path-prep}
+# The place of the bank among the others in every year, not in the latest
+# alone: the share of the other banks with a lower value, half of those equal
+# counted. The banks of a year are those whose reports for it the lake holds,
+# so a step may come from the banks that joined or left as well as from the
+# bank; the number of them stands under the table. Fewer than eight make no
+# percentile.
+path_keys <- tribble(
+  ~key,            ~en,                             ~de,                              ~digits,
+  "roe",           "Return on equity",              "Eigenkapitalrendite",            1,
+  "nii_to_assets", "Net interest income to assets", "Zinsüberschuss zu Bilanzsumme",  2,
+  "fee_share",     "Fee share",                     "Provisionsanteil",               1,
+  "cost_income",   "Cost-income ratio",             "Aufwand-Ertrag-Relation",        1,
+  "cost_of_risk",  "Cost of risk",                  "Risikokosten",                   2,
+  "equity_ratio",  "Equity to total assets",        "Eigenkapitalquote",              1)
+path_label <- if (report_lang == "de") path_keys$de else path_keys$en
+place <- bind_rows(lapply(seq_len(nrow(path_keys)), function(i) {
+  bind_rows(lapply(seq_len(n_shown), function(j) {
+    k <- path_keys$key[i]
+    v <- peer_years %>%
+      filter(calendar == as.integer(format(wide$period_end[j], "%Y")), lei != issuer_lei) %>%
+      pull(all_of(k))
+    v <- v[!is.na(v)]
+    x <- wide[[k]][j]
+    tibble(key = k, label = path_label[i], digits = path_keys$digits[i], period_end = wide$period_end[j],
+           value = x, n = length(v),
+           median = if (length(v) >= 8) median(v) else NA_real_,
+           percentile = if (length(v) >= 8 && !is.na(x)) (sum(v < x) + sum(v == x) / 2) / length(v) * 100 else NA_real_)
+  }))
+}))
+place$label <- factor(place$label, levels = path_label)
+place_shown <- place %>% filter(!is.na(percentile))
+has_path <- nrow(place_shown) > 0
+alt_path <- ""
+```
+
+```{r path-chart}
+#| eval: !expr has_path
+#| fig-height: 3.4
+#| fig-alt: !expr alt_path
+alt_path <- paste0(
+  tr("Line charts, one panel per indicator, of the bank's percentile among the other banks by financial year. ",
+     "Liniendiagramme, ein Feld je Kennzahl, des Perzentils der Bank unter den anderen Banken je Geschäftsjahr. "),
+  paste(vapply(unique(as.character(place_shown$label)), function(l) {
+    d <- place_shown %>% filter(label == l)
+    paste0(l, ": ", paste0(fy_label(d$period_end), " ", fmt(d$percentile), collapse = ", "))
+  }, character(1)), collapse = "; "), ".")
+ggplot(place_shown, aes(x = period_end, y = percentile)) +
+  geom_hline(yintercept = 50, linetype = "dashed", colour = "grey45", linewidth = 0.4) +
+  geom_line(colour = palette_accessible[1], linewidth = linewidth_corporate_design) +
+  geom_point(colour = palette_accessible[1], size = 1.8) +
+  facet_wrap(~label, ncol = 3) +
+  scale_x_years() +
+  scale_y_continuous(limits = c(0, 100), breaks = c(0, 25, 50, 75, 100)) +
+  labs(caption = wrap_caption(paste(
+         tr("100 is the highest value, which is the better end for the return and the worse for the cost-income ratio and the cost of risk. The dashed line is the median.",
+            "100 ist der höchste Wert: das bessere Ende bei der Rendite, das schlechtere bei Aufwand-Ertrag-Relation und Risikokosten. Die gestrichelte Linie ist der Median."),
+         source_caption)),
+       subtitle = tr("Percentile of the bank among the other banks", "Perzentil der Bank unter den anderen Banken")) +
+  theme_corporate_design(base_size = chart_base_size, axis.title = element_blank()) +
+  theme(panel.spacing.x = unit(1.2, "lines"), plot.margin = margin(4, 14, 4, 4))
+```
+
+```{r path-table}
+path_cell <- function(d) paste0(mapply(fmt, d$value, d$digits), " (", mapply(fmt, d$median, d$digits), ")")
+temp <- tibble(item = path_label)
+for (j in seq_len(n_shown)) {
+  d <- place %>% filter(period_end == wide$period_end[j]) %>% arrange(label)
+  temp[[years[j]]] <- path_cell(d)
+}
+knitr::kable(temp, col.names = c(tr("Per cent, the bank (median of the others)", "Prozent, die Bank (Median der anderen)"), years),
+             align = paste0("l", strrep("r", n_shown)))
+```
+
+```{r path-text, results='asis'}
+counts <- place %>% group_by(period_end) %>% summarise(lo = min(n), hi = max(n), .groups = "drop")
+cat(tr(
+  paste0("The percentile is the share of the other banks with a lower value in the same year. ",
+         "The banks compared change with the reports the lake holds, and with what they tag: ",
+         paste0(counts$lo, " to ", counts$hi, " in ", fy_label(counts$period_end), collapse = ", "),
+         ", by indicator. A dash is a figure the tags do not settle."),
+  paste0("Das Perzentil ist der Anteil der anderen Banken mit einem niedrigeren Wert im selben Jahr. ",
+         "Die verglichenen Banken wechseln mit den Berichten im Data Lake: ",
+         paste0(counts$lo, " bis ", counts$hi, " in ", fy_label(counts$period_end), collapse = ", "),
+         ", je nach Kennzahl. Ein Strich steht für eine Zahl, die die Auszeichnung offen lässt.")))
+```
+
+{{< pagebreak >}}
+
+## `r tr("What the return is made of", "Woraus die Rendite besteht")`
+
+```{r roe-prep}
+# The return on equity as the sum of the lines of the statement over the
+# average equity. How far it can be taken apart depends on what the tags
+# settle: with operating expenses and impairment, into income, expenses and
+# impairment; without the expenses, the other income and the expenses stand
+# net in one line; without the impairment, the three do.
+latest_has <- function(k) !is.na(wide[[k]][n_shown])
+roe_lines <- if (latest_has("roe_opex") && latest_has("roe_other")) {
+  c("roe_nii", "roe_fees", "roe_other", "roe_opex", "roe_impairment", "roe_tax", "roe_outside")
+} else if (latest_has("roe_net_other")) {
+  c("roe_nii", "roe_fees", "roe_net_other", "roe_impairment", "roe_tax", "roe_outside")
+} else {
+  c("roe_nii", "roe_fees", "roe_rest", "roe_tax", "roe_outside")
+}
+roe_names <- c(
+  roe_nii = tr("Net interest income", "Zinsüberschuss"),
+  roe_fees = tr("Net fees", "Provisionsüberschuss"),
+  roe_other = tr("Other income", "Sonstige Erträge"),
+  roe_opex = tr("Operating expenses", "Verwaltungsaufwand"),
+  roe_net_other = tr("Other income less operating expenses", "Sonstige Erträge abzüglich Verwaltungsaufwand"),
+  roe_rest = tr("Other income less expenses and impairment", "Sonstige Erträge abzüglich Aufwand und Wertminderungen"),
+  roe_impairment = tr("Impairment", "Wertminderungen"),
+  roe_tax = tr("Income tax", "Ertragsteuern"),
+  roe_outside = tr("Minorities and discontinued", "Minderheiten und aufgegebene Bereiche"))
+roe_years <- wide %>% filter(if_all(all_of(roe_lines), ~ !is.na(.x)))
+has_roe <- nrow(roe_years) > 0
+alt_roe <- ""
+```
+
+```{r roe-table}
+#| eval: !expr has_roe
+roe_rows <- c(roe_lines, "roe", "leverage", "return_on_assets_owners")
+temp <- tibble(item = c(unname(roe_names[roe_lines]),
+                        paste0("**", tr("Return on equity", "Eigenkapitalrendite"), "**"),
+                        tr("Assets to equity, times", "Bilanzsumme zu Eigenkapital, -fach"),
+                        tr("Return on assets, owners", "Gesamtkapitalrendite, Eigentümer")))
+row_digits <- c(rep(1, length(roe_lines) + 2), 2)
+for (i in seq_len(n_shown)) {
+  shown <- mapply(fmt, unlist(wide[i, roe_rows]), row_digits)
+  shown[roe_rows == "roe"] <- paste0("**", shown[roe_rows == "roe"], "**")
+  temp[[years[i]]] <- shown
+}
+temp$others <- vapply(seq_along(roe_rows), function(i) {
+  v <- others[[roe_rows[i]]]
+  if (sum(!is.na(v)) < 8) "–" else fmt(median(v, na.rm = TRUE), row_digits[i])
+}, character(1))
+knitr::kable(temp, col.names = c(tr("Percentage points of average equity", "Prozentpunkte des durchschnittlichen Eigenkapitals"),
+                                 years, tr("Median, others", "Median, andere")),
+             align = paste0("l", strrep("r", n_shown + 1)))
+```
+
+```{r roe-chart}
+#| eval: !expr has_roe
+#| fig-height: 3
+#| fig-alt: !expr alt_roe
+chart_roe <- chart_stacked(roe_lines, unname(roe_names[roe_lines]),
+                           subtitle = tr("Contribution to the return on equity, percentage points",
+                                         "Beitrag zur Eigenkapitalrendite, Prozentpunkte"),
+                           data = roe_years, scale_by = 1) +
+  geom_point(data = roe_years, aes(x = period_end, y = roe), inherit.aes = FALSE,
+             shape = 23, size = 2.4, fill = "white", colour = "#22282E")
+alt_roe <- paste0(chart_alt("stacked", chart_data(roe_lines, unname(roe_names[roe_lines]), 1, roe_years),
+                            tr("percentage points of equity", "Prozentpunkte des Eigenkapitals"), 1),
+                  tr(" A diamond marks the return on equity: ", " Eine Raute markiert die Eigenkapitalrendite: "),
+                  paste0(fy_label(roe_years$period_end), " ", fmt(roe_years$roe, 1), collapse = ", "), ".")
+chart_roe
+```
+
+```{r roe-text, results='asis'}
+cat(tr(
+  paste0("Each line of the statement is set over the average equity, so the lines sum to the return ",
+         "on equity, which the diamond marks. The same return is the return on assets times the ",
+         "assets to equity: a high return on a thin equity shows in the second. ",
+         if (!"roe_opex" %in% roe_lines) "The tags do not settle every line for the latest year, so the lines they leave open stand together in one. " else "",
+         "The medians are taken line by line and need not add up."),
+  paste0("Jede Zeile der GuV steht über dem durchschnittlichen Eigenkapital, sodass die Zeilen sich zur ",
+         "Eigenkapitalrendite addieren, die die Raute markiert. Sie ist zugleich die ",
+         "Gesamtkapitalrendite mal Bilanzsumme zu Eigenkapital. ",
+         if (!"roe_opex" %in% roe_lines) "Die Auszeichnung legt für das letzte Jahr nicht jede Zeile fest; die offenen stehen zusammen in einer. " else "",
+         "Die Mediane sind Zeile für Zeile gebildet und addieren sich nicht.")))
+if (!has_roe) cat(tr(" The tags do not give the figures for it in any of the years.",
+                     " Die Auszeichnung gibt die Zahlen dafür in keinem der Jahre her."))
+```
+
+{{< pagebreak >}}
+
+## `r tr("Resilience and growth", "Tragfähigkeit und Wachstum")`
+
+```{r resilience}
+render_lines(line_spec(
+  ~key,                       ~en,                                                   ~de,                                                     ~unit,    ~digits,
+  "pre_provision",            paste0("Result before impairment, ", amount_label),    paste0("Ergebnis vor Wertminderungen, ", amount_label),  "amount", 0,
+  "pre_provision_to_assets",  "Result before impairment to average assets, %",       "Ergebnis vor Wertminderungen zu Bilanzsumme, %",        "pct",    2,
+  "impairment_burden",        "Impairment to the result before it, %",               "Wertminderungen zum Ergebnis davor, %",                 "pct",    1,
+  "cost_of_risk",             "Cost of risk, %",                                     "Risikokosten, %",                                       "pct",    2,
+  "pre_provision_to_loans",   "Cost of risk that takes the whole result, %",         "Risikokosten, die das ganze Ergebnis aufzehren, %",     "pct",    2,
+  "buffer_to_loans",          "Result before impairment and equity to loans, %",     "Ergebnis vor Wertminderungen und Eigenkapital zu Krediten, %", "pct", 1),
+  drop_empty = FALSE)
+```
+
+```{r resilience-text, results='asis'}
+cat(tr(
+  paste0("The result before impairment is the first thing to absorb a loss on loans: over the average ",
+         "loans to customers it is the cost of risk at which the profit before tax is nil. With the ",
+         "equity of the owners added it is what stands behind the loans altogether, on accounting ",
+         "figures and before any capital requirement."),
+  paste0("Das Ergebnis vor Wertminderungen trägt Kreditverluste zuerst: über den durchschnittlichen ",
+         "Kundenforderungen sind es die Risikokosten, bei denen das Ergebnis vor Steuern null ist. Mit dem ",
+         "Eigenkapital der Eigentümer ist es, was bilanziell insgesamt hinter den Krediten steht, vor ",
+         "jeder Kapitalanforderung.")), "\n", sep = "")
+print_notes(blank_notes[names(blank_notes) == "impairment"])
+```
+
+```{r growth}
+render_lines(line_spec(
+  ~key,               ~en,                                          ~de,                                            ~unit,    ~digits,
+  "loans_growth",     "Loans to customers",                         "Forderungen an Kunden",                        "signed", 1,
+  "deposits_growth",  "Deposits from customers",                    "Verbindlichkeiten gegenüber Kunden",           "signed", 1,
+  "assets_growth",    "Total assets",                               "Bilanzsumme",                                  "signed", 1,
+  "equity_growth",    "Equity of the owners",                       "Eigenkapital der Eigentümer",                  "signed", 1,
+  "nii_growth",       "Net interest income",                        "Zinsüberschuss",                               "signed", 1,
+  "fees_growth",      "Net fee and commission income",              "Provisionsüberschuss",                         "signed", 1,
+  "income_growth",    "Operating income, derived",                  "Betriebserträge, abgeleitet",                  "signed", 1,
+  "opex_growth",      "Operating expenses",                         "Verwaltungsaufwand",                           "signed", 1,
+  "jaws",             "Operating jaws, percentage points",          "Ertrags- minus Aufwandswachstum, Prozentpunkte", "signed", 1,
+  "core_jaws",        "Jaws on net interest and fees, points",      "Dasselbe auf Zins und Provisionen, Punkte",    "signed", 1),
+  unit_header = tr("Change on the year before, %", "Veränderung zum Vorjahr, %"), drop_empty = FALSE)
+```
+
+```{r growth-chart-prep, include=FALSE}
+growth_keys <- c("loans_growth", "deposits_growth", "core_growth", "opex_growth")
+growth_names <- c(tr("Loans to customers", "Forderungen an Kunden"),
+                  tr("Deposits from customers", "Kundeneinlagen"),
+                  tr("Net interest and fee income", "Zins- und Provisionsüberschuss"),
+                  tr("Operating expenses", "Verwaltungsaufwand"))
+grown <- vapply(growth_keys, function(k) sum(!is.na(wide[[k]])) > 1, logical(1))
+has_growth <- any(grown)
+growth_years <- wide %>% filter(if_any(all_of(growth_keys), ~ !is.na(.x)))
+alt_growth <- ""
+```
+
+```{r growth-chart}
+#| eval: !expr has_growth
+#| fig-height: 2.4
+#| fig-alt: !expr alt_growth
+chart_growth <- chart_lines(growth_keys[grown], growth_names[grown],
+                            subtitle = tr("Change on the year before, %", "Veränderung zum Vorjahr, %"),
+                            digits = 0, data = growth_years)
+alt_growth <- get_alt_text(chart_growth)
+chart_growth
+```
+
+```{r growth-text, results='asis'}
+cat(tr(
+  "The operating jaws are the growth of the operating income less that of the operating expenses: positive, and the cost-income ratio falls. The second line takes the net interest and fee income alone, without the trading and one-off results, a write-down of goodwill among them, that move the first. Growth is as reported: a purchase, a sale or an exchange rate is in it.",
+  "Die Differenz aus Ertrags- und Aufwandswachstum ist positiv, wenn die Aufwand-Ertrag-Relation fällt. Die zweite Zeile nimmt nur Zins- und Provisionsüberschuss, ohne Handels- und Einmalergebnisse. Das Wachstum ist das berichtete: Käufe, Verkäufe und Wechselkurse sind darin."), "\n", sep = "")
+```
+
+{{< pagebreak >}}
+
 ## `r tr("The tags", "Die Auszeichnungen")`
 
 ```{r corrections, results='asis'}
 notes <- c(
+  settled_notes,
   if (nrow(scale_notes)) scale_notes$note,
   if (nrow(paid_notes)) paid_notes$note)
 cat("**", tr("What was corrected or left out.", "Was berichtigt oder weggelassen wurde."), "**\n\n", sep = "")
@@ -1524,7 +2278,6 @@ restated_keys <- c(nii = tr("Net interest income", "Zinsüberschuss"),
                    profit = tr("Profit for the year", "Jahresergebnis"),
                    equity = tr("Equity", "Eigenkapital"),
                    assets = tr("Total assets", "Bilanzsumme"))
-first_derived <- derive(first_wide)
 rows <- list()
 for (k in names(restated_keys)) {
   for (i in seq_len(n_shown)) {
@@ -1560,7 +2313,8 @@ checks <- wide %>%
   transmute(year,
             diff_balance = assets - equity_and_liabilities,
             diff_interest = net_interest_income -
-              (coalesce(interest_income_total, interest_income + coalesce(interest_income_other, 0)) -
+              (coalesce(interest_income_total, interest_income + coalesce(interest_income_other, 0) +
+                                       coalesce(interest_income_fv, 0)) -
                  interest_expense - coalesce(interest_expense_other, 0)),
             diff_fees = net_fee_income - fee_income + fee_expense,
             diff_profit = profit - profit_before_tax + income_tax,

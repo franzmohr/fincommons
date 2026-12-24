@@ -405,7 +405,7 @@ Run over four real annual securities reports -- Kojima, which does not consolida
 | statement of operations | revenue to comprehensive income, with the margins and the cost structure |
 | balance sheet | both sides, the equity composed as the filer's standard composes it, and the working capital |
 | debt | interest-bearing debt summed from the lines, net debt, leverage and liquidity |
-| cash flow | the three flows over five years, and the statement's own detail beside them |
+| cash flow | the three flows over five years, and the statement's own detail beside them, with EBITDA and free cash flow |
 | the workforce | employees over five years, the average age, the length of service and the annual pay |
 | the holders | the ten largest by name, the register by class of investor, and the total shareholder return |
 | coverage | every line looked for and not found, every figure refused for its unit, and fourteen checks |
@@ -414,7 +414,7 @@ Run over four real annual securities reports -- Kojima, which does not consolida
 FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render edinet-analyst-factsheet.qmd
 ```
 
-The filer is set by its EDINET code in the first chunk (`filer_edinet_code`). The corporate design is in `r-corporate-design-functions-ggplot2.R`, one file for the whole package in `src/fincommons/templates`, three levels up from a template, which the esef and sec templates source as well, so that a factsheet of any regime looks like the others.
+The filer is set by its EDINET code, in the environment variable `FINCOMMONS_ISSUER` or in the first chunk (`filer_edinet_code`). The corporate design is in `r-corporate-design-functions-ggplot2.R`, one file for the whole package in `src/fincommons/templates`, three levels up from a template, which the esef and sec templates source as well, so that a factsheet of any regime looks like the others.
 
 Six things are worth knowing before the template is pointed at another filer.
 

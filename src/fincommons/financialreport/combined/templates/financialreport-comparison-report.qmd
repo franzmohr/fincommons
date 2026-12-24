@@ -67,6 +67,17 @@ min_companies <- 10
 n_years <- 8
 min_for_median <- 10
 
+# The least part of its fullest year's companies a regime holds in a year for
+# that year to be charted: the year a collection starts with holds a few
+# companies with unusual year ends, and its median is theirs.
+min_share <- 0.5
+
+# Pairs of issuers whose reports are one group, where the reports do not say
+# so themselves: "subsidiary<parent" by LEI, CIK or EDINET code, separated by
+# commas, in FINCOMMONS_SAME_GROUP. The subsidiary is left out of a year both
+# report.
+same_group_pairs <- Sys.getenv("FINCOMMONS_SAME_GROUP", "")
+
 # The point size of the text in a chart.
 chart_base_size <- 9
 
@@ -89,29 +100,13 @@ annual_forms <- c("10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A",
 measures_used <- c("revenue", "profit_loss",
                    "profit_loss_attributable_to_parent", "assets", "equity")
 
-# Banks and insurers, found from their own statements: a filer whose report
-# carries a line only a bank or an insurer presents is one, under any of the
-# three frameworks. Their revenue is interest or premium income and their
-# balance sheet is the business, so a margin or an equity ratio of theirs is
-# a different quantity from a company's and is left out of every figure. The
-# IFRS and US-GAAP lines are those of the esef sector factsheet and the
-# country quality factsheet; a Japanese bank, insurer or securities firm
-# tags the industry elements of the financial statements taxonomy, whose
-# names end in BNK, INS and SEC.
-financial_concepts <- c(
-  "ifrs-full:InterestRevenueCalculatedUsingEffectiveInterestMethod",
-  "ifrs-full:InsuranceRevenue",
-  "ifrs-full:InsuranceContractLiabilities",
-  "ifrs-full:InsuranceServiceResult",
-  "ifrs-full:InsuranceServiceExpenses",
-  "ifrs-full:LoansAndAdvancesToBanks",
-  "ifrs-full:DepositsFromCustomers",
-  "us-gaap:InterestAndDividendIncomeOperating",
-  "us-gaap:InterestIncomeExpenseNet",
-  "us-gaap:InterestAndFeeIncomeLoansAndLeases",
-  "us-gaap:PremiumsEarnedNet",
-  "us-gaap:PolicyholderBenefitsAndClaimsIncurredNet",
-  "us-gaap:LoansAndLeasesReceivableNetReportedAmount")
+# Banks and insurers are found from their own statements; see
+# `financial_filers` below. Their revenue is interest or premium income and
+# their balance sheet is the business, so a margin or an equity ratio of
+# theirs is a different quantity from a company's and is left out of every
+# figure. A Japanese bank, insurer or securities firm tags the industry
+# elements of the financial statements taxonomy, whose names end in BNK, INS
+# and SEC.
 japanese_financial_suffix <- "(BNK|INS|SEC)$"
 
 # --------------------------------------------------------------------------
@@ -157,6 +152,257 @@ catalogue <- read.csv(catalogue_path[1], stringsAsFactors = FALSE,
   as_tibble()
 
 # --------------------------------------------------------------------------
+# Reports that must not be counted, or not twice
+# --------------------------------------------------------------------------
+
+# These functions stand in this template, in the country factsheet, in the
+# sector factsheet and in the comparison report alike, so that the three
+# leave out the same reports. A change to one belongs in all three.
+
+# Whether a report states the name of the issuer it was filed under. A
+# filing agent's test report and a report filed under the agent's LEI do not.
+name_stop_words <- c("ag", "nv", "se", "plc", "sa", "spa", "gmbh", "kg", "bv",
+                     "the", "und", "and", "for", "fur", "der", "die", "das",
+                     "des", "holding", "holdings", "group", "gruppe",
+                     "aktiengesellschaft", "international", "limited", "ltd",
+                     "inc", "company", "beteiligungs", "europe", "european")
+plain <- function(x) {
+  x <- chartr("ÄÖÜäöüßÉéÈèÁáÀàÓóÍíÚúÇçÑñ", "AOUaousEeEeAaAaOoIiUuCcNn", x)
+  tolower(iconv(x, to = "ASCII", sub = " "))
+}
+name_tokens <- function(x) {
+  lapply(strsplit(gsub("[^a-z0-9]+", " ", plain(x)), " "),
+         function(t) setdiff(t[nchar(t) >= 3], name_stop_words))
+}
+# Two names agree where a word of one is in the other, run together so that
+# "LinzTextil" is "Linz Textil", or where a word of one is the initials of
+# the other, so that "SBO" is "Schoeller-Bleckmann Oilfield".
+names_agree <- function(a, b) {
+  ta <- name_tokens(a)
+  tb <- name_tokens(b)
+  sa <- gsub("[^a-z0-9]", "", plain(a))
+  sb <- gsub("[^a-z0-9]", "", plain(b))
+  as.logical(unlist(mapply(function(x, y, p, q) {
+    if (length(x) == 0 || length(y) == 0) return(NA)
+    ix <- paste(substr(x, 1, 1), collapse = "")
+    iy <- paste(substr(y, 1, 1), collapse = "")
+    any(vapply(x, function(t) grepl(t, q, fixed = TRUE), logical(1))) ||
+      any(vapply(y, function(t) grepl(t, p, fixed = TRUE), logical(1))) ||
+      any(startsWith(iy, x)) || any(startsWith(ix, y))
+  }, ta, tb, sa, sb, USE.NAMES = FALSE, SIMPLIFY = FALSE)))
+}
+
+# The reports under someone else's LEI: the stated name shares nothing with
+# the name held for the LEI, and no other report under the LEI does either.
+# A company that was renamed passes, since one of its reports agrees.
+# `reports` has lei, filing, name; `stated` has filing, stated.
+wrong_names <- function(reports, stated) {
+  reports %>%
+    select(lei, filing, name) %>%
+    inner_join(stated, by = "filing") %>%
+    mutate(agree = names_agree(name, stated)) %>%
+    group_by(lei) %>%
+    mutate(lei_agrees = any(agree %in% TRUE)) %>%
+    ungroup() %>%
+    filter(agree %in% FALSE, !lei_agrees)
+}
+
+# The reports filed on the wrong scale: thousands tagged as units, say. The
+# total assets a report gives for a date are set against those the issuer's
+# reports of other years give for the same date. A report that differs by a
+# factor of a thousand or a million from another and agrees with none is on
+# the wrong scale. `d` has issuer, filing, period_end, date, value.
+wrong_scale <- function(d) {
+  d <- d %>% filter(!is.na(value), value > 0) %>%
+    distinct(issuer, filing, period_end, date, value)
+  inner_join(d, d, by = c("issuer", "date"), suffix = c("", "_other"),
+             relationship = "many-to-many") %>%
+    filter(period_end != period_end_other) %>%
+    mutate(power = abs(log10(value / value_other)),
+           off = abs(power - 3) < 0.02 | abs(power - 6) < 0.02,
+           same = power < 0.02) %>%
+    group_by(filing) %>%
+    summarise(wrong = any(off) && !any(same), .groups = "drop") %>%
+    filter(wrong) %>%
+    pull(filing)
+}
+
+# A name with its legal form, written one way, so that "OMV
+# Aktiengesellschaft" is found in "Die OMV AG, Wien, ist das oberste
+# Mutterunternehmen" and "VERBUND AG" is not found in "RLB Verbund eGen".
+legal_name <- function(x) {
+  x <- plain(gsub("&amp;", "&", x, fixed = TRUE))
+  x <- gsub("aktiengesellschaft", "ag", x)
+  x <- gsub("\\b([a-z])\\.\\s?(?=[a-z]\\b)", "\\1", x, perl = TRUE)
+  paste0(" ", trimws(gsub("[^a-z0-9]+", " ", x)), " ")
+}
+
+# The pairs of issuers a setting names, "subsidiary<parent" by their
+# identifiers and separated by commas.
+read_pairs <- function(x) {
+  x <- trimws(strsplit(paste(x, collapse = ","), ",")[[1]])
+  x <- x[nzchar(x)]
+  if (length(x) == 0) return(tibble::tibble(key = character(), other = character()))
+  if (!all(grepl("^[^<]+<[^<]+$", x))) {
+    stop("A pair of FINCOMMONS_SAME_GROUP is not written subsidiary<parent: ",
+         paste(x[!grepl("^[^<]+<[^<]+$", x)], collapse = ", "))
+  }
+  tibble::tibble(key = trimws(sub("<.*$", "", x)), other = trimws(sub("^.*<", "", x)))
+}
+
+# The reports whose figures are inside another report of the same year.
+#
+# `d` has one row per issuer and year: fy, key, name, currency, assets,
+# revenue, equity, profit. `parents` has fy, key and `parent`, the text a
+# report gives for its parent or its ultimate parent. `aliases` has key and
+# alias, every name an issuer is known by. `pairs` is what the setting names.
+#
+# Three things find a pair, in this order: the setting; the parent a report
+# names itself, where that parent is another filer; and two reports of one
+# year that agree in assets, revenue, equity and the result, a holding and
+# the company it holds. The last needs the result as well as the size: two
+# banks of the same size are not one bank. What is found for one year is
+# carried to a year whose report names no parent at all.
+#
+# A parent named is not yet a parent that consolidates: an investment entity
+# carries its subsidiary at fair value. So a subsidiary is taken out only
+# where the parent's assets and revenue are at least its own.
+same_group <- function(d, parents, aliases, pairs,
+                       size = 0.02, equity_size = 0.10, profit_size = 0.05) {
+  none <- tibble::tibble(fy = integer(), key = character(), other = character(),
+                         how = character())
+  if (nrow(d) == 0) return(mutate(none, twin = character()))
+  d <- d %>% select(fy, key, name, currency, assets, revenue, equity, profit)
+
+  aliases <- aliases %>%
+    mutate(alias = legal_name(alias)) %>%
+    filter(lengths(strsplit(trimws(alias), " ")) >= 2) %>%
+    distinct(key, alias)
+  texts <- parents %>% filter(!is.na(parent)) %>%
+    mutate(text = legal_name(parent)) %>% distinct(fy, key, text)
+  named <- if (nrow(texts) == 0 || nrow(aliases) == 0) none else
+    bind_rows(lapply(seq_len(nrow(aliases)), function(i) {
+      texts %>%
+        filter(key != aliases$key[i], grepl(aliases$alias[i], text, fixed = TRUE)) %>%
+        transmute(fy, key, other = aliases$key[i], how = "parent")
+    })) %>% distinct()
+
+  both <- inner_join(d, d, by = c("fy", "currency"), suffix = c("", "_other"),
+                     relationship = "many-to-many") %>%
+    filter(key != key_other, assets > 0, assets_other > 0)
+  near <- function(a, b, tolerance) !is.na(a) & !is.na(b) & b != 0 & abs(a / b - 1) < tolerance
+  sized <- both %>%
+    filter(near(assets, assets_other, size), near(equity, equity_other, equity_size),
+           near(profit, profit_other, profit_size),
+           (is.na(revenue) & is.na(revenue_other)) | near(revenue, revenue_other, size),
+           equity < equity_other | (equity == equity_other & key > key_other)) %>%
+    transmute(fy, key, other = key_other, how = "size")
+
+  found <- bind_rows(named, sized)
+  carried <- d %>% distinct(fy, key) %>%
+    anti_join(texts, by = c("fy", "key")) %>%
+    inner_join(distinct(found, key, other, how), by = "key",
+               relationship = "many-to-many")
+  inside <- both %>%
+    filter(assets <= assets_other * (1 + size),
+           is.na(revenue) | revenue <= 0 |
+             (!is.na(revenue_other) & revenue <= revenue_other * (1 + size))) %>%
+    transmute(fy, key, other = key_other)
+  found <- bind_rows(found, carried) %>%
+    distinct(fy, key, other, .keep_all = TRUE) %>%
+    semi_join(inside, by = c("fy", "key", "other"))
+  set <- d %>% distinct(fy, key) %>%
+    inner_join(pairs, by = "key", relationship = "many-to-many") %>%
+    semi_join(d, by = c("fy", "other" = "key")) %>%
+    mutate(how = "setting")
+
+  found <- bind_rows(set, found) %>%
+    mutate(rank = match(how, c("setting", "parent", "size"))) %>%
+    arrange(fy, rank, key, other)
+  # Of two reports each found inside the other, the first finding stands.
+  back <- found %>% select(fy, other = key, key = other, rank_back = rank)
+  found %>%
+    left_join(back, by = c("fy", "key", "other")) %>%
+    filter(is.na(rank_back) | rank < rank_back | (rank == rank_back & key < other)) %>%
+    distinct(fy, key, .keep_all = TRUE) %>%
+    left_join(distinct(d, fy, other = key, twin = name), by = c("fy", "other")) %>%
+    select(fy, key, other, how, twin)
+}
+
+# The pairs of the setting, by the keys of a table whose key joins the LEI,
+# the central index key and the EDINET code with a bar.
+pair_keys <- function(pairs, keys) {
+  parts <- strsplit(keys, "|", fixed = TRUE)
+  find <- function(id) {
+    hit <- keys[vapply(parts, function(p) id %in% p, logical(1))]
+    if (length(hit) == 0) NA_character_ else hit[1]
+  }
+  pairs %>%
+    mutate(key = vapply(key, find, ""), other = vapply(other, find, "")) %>%
+    filter(!is.na(key), !is.na(other))
+}
+
+# Whether a filer is a bank or an insurer, from its own reports. A line of a
+# bank or an insurer alone does not make one: a retailer with a credit card,
+# a post office with a bank and a lessor present interest revenue too, and
+# are companies. So a report is a bank's or an insurer's where the interest
+# or the premiums it states are at least half of its revenue, or where it
+# states such a line and no revenue at all, as most banks do; and a filer is
+# one where more than half of its annual reports are, in every year alike,
+# so that it does not change population with a year that tagged less.
+#
+# `d` has issuer, filing, concept and value: the undimensioned figures of the
+# report's own year. Two lines are enough alone, since only an insurer has a
+# change in unearned premiums and only a bank a noninterest income.
+financial_share <- 0.5
+financial_lines <- list(
+  revenue = c("ifrs-full:Revenue", "ifrs-full:RevenueFromContractsWithCustomers",
+              "us-gaap:Revenues", "us-gaap:SalesRevenueNet",
+              "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+              "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax"),
+  interest = c("ifrs-full:InterestRevenueCalculatedUsingEffectiveInterestMethod",
+               "ifrs-full:InterestIncomeForFinancialAssetsMeasuredAtAmortisedCost",
+               "us-gaap:InterestAndDividendIncomeOperating",
+               "us-gaap:InterestAndFeeIncomeLoansAndLeases"),
+  premiums = c("ifrs-full:InsuranceRevenue", "us-gaap:PremiumsEarnedNet"),
+  other = c("ifrs-full:InsuranceContractLiabilities",
+            "ifrs-full:InsuranceServiceResult",
+            "ifrs-full:InsuranceServiceExpenses",
+            "ifrs-full:LoansAndAdvancesToBanks",
+            "ifrs-full:DepositsFromCustomers",
+            "us-gaap:PolicyholderBenefitsAndClaimsIncurredNet"),
+  own = c("us-gaap:IncreaseDecreaseInUnearnedPremiums", "us-gaap:NoninterestIncome"))
+financial_filers <- function(d) {
+  largest <- function(concept, value, line) {
+    v <- abs(value[concept %in% financial_lines[[line]] & !is.na(value)])
+    if (length(v) == 0) 0 else max(v)
+  }
+  d %>%
+    group_by(issuer, filing) %>%
+    summarise(revenue = largest(concept, value, "revenue"),
+              interest = largest(concept, value, "interest"),
+              premiums = largest(concept, value, "premiums"),
+              other = largest(concept, value, "other"),
+              own = any(concept %in% financial_lines$own),
+              .groups = "drop") %>%
+    mutate(financial = own |
+             (revenue > 0 & (interest >= financial_share * revenue |
+                               premiums >= financial_share * revenue)) |
+             (revenue == 0 & interest + premiums + other > 0)) %>%
+    group_by(issuer) %>%
+    summarise(financial = mean(financial) > 0.5, .groups = "drop") %>%
+    filter(financial) %>%
+    pull(issuer)
+}
+
+# The length of a flow in days. A report states a quarter or the months
+# since a company was founded beside its year, and only a year is compared.
+is_year <- function(prd_start, prd_end) {
+  days <- as.numeric(prd_end - prd_start)
+  is.na(days) | (days >= 330 & days <= 400)
+}
+
+# --------------------------------------------------------------------------
 # The Silver layer
 # --------------------------------------------------------------------------
 
@@ -199,40 +445,102 @@ fund_ids <- if (length(edinet_ids) == 0) character(0) else
            grepl("^jpsps", concept) | grepl("FND$", concept)) %>%
     distinct(filing) %>% collect() %>% pull(filing)
 
-# Banks and insurers, by issuer: an issuer that ever presented one of their
-# lines is one in every year, so that a bank does not move into the
-# population of companies in a year whose report happened to tag less.
-financial_issuers <- open_dataset(file.path(path_silver, "fact")) %>%
-  filter(concept %in% financial_concepts |
-           (source == "edinet" & grepl(japanese_financial_suffix, concept))) %>%
-  distinct(lei, cik, edinet_code) %>%
+fact <- open_dataset(file.path(path_silver, "fact"))
+issuers <- annual %>% distinct(source, filing, issuer)
+
+# Banks and insurers, by issuer.
+line_facts <- fact %>%
+  filter(source != "edinet", concept %in% unlist(financial_lines),
+         !is.na(value), is.na(dimensions), prd_end == period_end) %>%
+  select(source, filing, concept, prd_start, prd_end, value) %>%
   collect() %>%
-  mutate(issuer = paste0(coalesce(lei, ""), "|", coalesce(cik, ""), "|",
-                         coalesce(edinet_code, ""))) %>%
-  pull(issuer) %>% unique()
+  mutate(source = as.character(source)) %>%
+  filter(is_year(prd_start, prd_end)) %>%
+  inner_join(issuers, by = c("source", "filing"))
+japanese_financial <- fact %>%
+  filter(source == "edinet", grepl(japanese_financial_suffix, concept)) %>%
+  distinct(filing) %>% collect() %>%
+  inner_join(issuers %>% filter(source == "edinet"), by = "filing")
+financial_issuers <- union(financial_filers(line_facts), japanese_financial$issuer)
+
+# The reports filed under someone else's LEI and those filed on the wrong
+# scale, which are in no figure here.
+esef_text <- fact %>%
+  filter(source == "esef", is.na(dimensions), !is.na(text),
+         concept %in% c("ifrs-full:NameOfReportingEntityOrOtherMeansOfIdentification",
+                        "ifrs-full:NameOfParentEntity",
+                        "ifrs-full:NameOfUltimateParentOfGroup")) %>%
+  select(filing, concept, text) %>% collect() %>%
+  mutate(text = gsub("\\s+", " ", trimws(text)))
+stated_names <- esef_text %>%
+  filter(grepl("NameOfReportingEntity", concept)) %>%
+  distinct(filing, .keep_all = TRUE) %>%
+  select(filing, stated = text)
+identity <- wrong_names(annual %>% filter(source == "esef"), stated_names)
+off_scale <- fact %>%
+  filter(source == "esef", concept == "ifrs-full:Assets", is.na(dimensions),
+         !is.na(value)) %>%
+  select(issuer = lei, filing, period_end, date = prd_end, value) %>%
+  collect() %>%
+  wrong_scale()
 
 annual <- annual %>%
   mutate(fund = filing %in% fund_ids,
-         financial = issuer %in% financial_issuers)
-companies_all <- annual %>% filter(!fund, !financial)
+         financial = issuer %in% financial_issuers,
+         wrong = source == "esef" & filing %in% c(identity$filing, off_scale))
+companies_all <- annual %>% filter(!fund, !financial, !wrong)
 
 # The measures of each report: the group's figure for the report's own year,
 # or the parent company's own where a Japanese filer prepares no group
 # accounts; under the framework of the filing, since a Japanese group
 # reporting under IFRS states its parent's accounts under Japan GAAP too.
+#
+# The materialised column `measure` names the first concept of a framework
+# alone, and a third of the registrants of the Commission state their equity
+# or their revenue under another. So the concepts are read themselves, in the
+# order of the catalogue, and the equity of the shareholders of the parent
+# where a report states no total. One departure from the order: a registrant
+# with revenue outside its contracts with customers, from leases say, states
+# a larger total under `Revenues`, and that is its revenue.
+#
+# A flow counts only for a year of 330 to 400 days: reports state a quarter
+# beside the year, ending on the same day.
 basis_members <- c("NonConsolidatedMember")
-values <- open_dataset(file.path(path_silver, "fact")) %>%
-  filter(measure %in% measures_used, !is.na(value), prd_end == period_end,
+wanted <- catalogue %>%
+  filter(measure %in% c(measures_used, "equity_attributable_to_parent")) %>%
+  transmute(framework, concept = paste0(taxonomy, ":", element), measure, priority) %>%
+  # The parent's share is a fallback further down and not the total, so that
+  # the table can say how often a figure is the one or the other.
+  group_by(framework, concept) %>%
+  filter(!any(grepl("attributable_to_parent$", measure)) |
+           grepl("attributable_to_parent$", measure)) %>%
+  ungroup()
+values <- fact %>%
+  filter(concept %in% wanted$concept, !is.na(value), prd_end == period_end,
          is.na(dimensions) | dimensions %in% basis_members) %>%
-  select(source, filing, framework, measure, dimensions, value) %>%
+  select(source, filing, framework, concept, prd_start, prd_end, dimensions, value) %>%
   collect() %>%
   mutate(source = as.character(source)) %>%
+  filter(is_year(prd_start, prd_end)) %>%
   semi_join(companies_all, by = c("source", "filing", "framework")) %>%
-  arrange(source, filing, measure, !is.na(dimensions)) %>%
+  inner_join(wanted, by = c("framework", "concept"),
+             relationship = "many-to-many") %>%
+  group_by(source, filing, measure) %>%
+  mutate(priority = ifelse(measure == "revenue" & concept == "us-gaap:Revenues" &
+                             value >= max(value), 0, priority)) %>%
+  ungroup() %>%
+  arrange(source, filing, measure, !is.na(dimensions), priority,
+          abs(coalesce(as.numeric(prd_end - prd_start), 364) - 364)) %>%
   distinct(source, filing, measure, .keep_all = TRUE) %>%
   select(source, filing, measure, value) %>%
   pivot_wider(names_from = measure, values_from = value)
-for (key in setdiff(measures_used, names(values))) values[[key]] <- NA_real_
+for (key in setdiff(c(measures_used, "equity_attributable_to_parent"), names(values))) {
+  values[[key]] <- NA_real_
+}
+values <- values %>%
+  mutate(equity_basis = ifelse(!is.na(equity), "total",
+                               ifelse(!is.na(equity_attributable_to_parent), "parent", NA)),
+         equity = coalesce(equity, equity_attributable_to_parent))
 
 # One report per company and year: the one stating most of the measures, and
 # between equals the latest filing by its identifier, so that an amendment
@@ -253,6 +561,29 @@ companies <- companies_all %>%
     roe = ifelse(!is.na(equity) & equity > 0, profit / equity * 100, NA),
     loss = profit < 0,
     regime = factor(unname(regimes[source]), levels = unname(regimes)))
+
+# A subsidiary whose figures are inside another report of the same regime and
+# year is taken out, so that a group counts once.
+inside <- bind_rows(lapply(unique(companies$source), function(s) {
+  d <- companies %>% filter(source == s)
+  same_group(
+    d %>% transmute(fy, key = issuer, name, currency = "one", assets, revenue,
+                    equity, profit),
+    parents = esef_text %>% filter(grepl("Parent", concept)) %>%
+      inner_join(d %>% select(filing, issuer, fy), by = "filing") %>%
+      transmute(fy, key = issuer, parent = text),
+    aliases = bind_rows(
+      d %>% transmute(key = issuer, alias = name),
+      d %>% inner_join(stated_names, by = "filing") %>%
+        transmute(key = issuer, alias = stated)),
+    pairs = pair_keys(read_pairs(same_group_pairs), unique(d$issuer))) %>%
+    mutate(source = s)
+}))
+inside <- inside %>%
+  left_join(companies %>% distinct(source, fy, key = issuer, name),
+            by = c("source", "fy", "key"))
+companies <- companies %>%
+  anti_join(inside, by = c("source", "fy", "issuer" = "key"))
 
 counts_by_year <- companies %>% count(source, fy)
 eligible <- counts_by_year %>%
@@ -331,10 +662,10 @@ regime_colours <- setNames(palette_accessible[1:3], c("ESEF", "SEC", "EDINET"))
 regime_shapes <- c("ESEF" = 16, "SEC" = 17, "EDINET" = 15)
 
 # The median and the quartiles of a ratio, over the companies that state its
-# two figures.
+# two figures. Fewer than three companies have no median here.
 quart <- function(x) {
   x <- x[!is.na(x)]
-  if (length(x) == 0) return(c(n = 0, q1 = NA, med = NA, q3 = NA))
+  if (length(x) < 3) return(c(n = length(x), q1 = NA, med = NA, q3 = NA))
   q <- unname(quantile(x, c(.25, .5, .75), type = 7))
   c(n = length(x), q1 = q[1], med = q[2], q3 = q[3])
 }
@@ -423,6 +754,7 @@ temp <- year_rows %>%
   transmute(Regime = as.character(regime), Framework = framework,
             Companies = fmt(companies),
             `Net margin, %` = fmt(margin, 1),
+            `Of` = fmt(margin_n),
             `Quartiles, %` = ifelse(is.na(margin_q1), "–",
                                     paste0(fmt(margin_q1, 1), " to ",
                                            fmt(margin_q3, 1))),
@@ -430,9 +762,11 @@ temp <- year_rows %>%
             `ROE, %` = fmt(roe, 1),
             `With a loss, %` = fmt(loss),
             `Result as total, %` = fmt(total_basis))
-cat(typst_table(temp, widths = c("auto", "auto", "1fr", rep("auto", 6)),
-                align = c("left", "left", rep("right", 7))))
-cat("Medians over the companies whose report states both figures of a ratio. ",
+cat(typst_table(temp, widths = c("auto", "auto", "1fr", rep("auto", 7)),
+                align = c("left", "left", rep("right", 8))))
+cat("Medians over the companies whose report states both figures of a ratio, ",
+    "which for the net margin are the number beside it; fewer than three ",
+    "have none. ",
     "Net margin is the result over revenue; the equity ratio is equity over ",
     "total assets, both at the year end; the return on equity is the result ",
     "over year-end equity, for companies whose equity is positive. The ",
@@ -441,6 +775,15 @@ cat("Medians over the companies whose report states both figures of a ratio. ",
     "column says how often it was the total. A framework is the one a ",
     "report's concepts belong to: the IFRS row of the SEC is the foreign ",
     "issuers filing with the Commission under IFRS.\n\n", sep = "")
+both <- inner_join(
+  year_rows %>% filter(source == "esef") %>%
+    transmute(esef_name = name, id = trimws(legal_name(name))),
+  year_rows %>% filter(source == "sec") %>% transmute(id = trimws(legal_name(name))),
+  by = "id") %>% filter(nzchar(id)) %>% distinct(id, .keep_all = TRUE)
+if (nrow(both) > 0) {
+  cat("Counted under ESEF and under the SEC, since they file with both: ",
+      sub("\\.$", "", paste(both$esef_name, collapse = ", ")), ".\n\n", sep = "")
+}
 ```
 
 ```{r year-chart-data}
@@ -504,16 +847,24 @@ ggplot(temp, aes(x = clipped, y = regime, colour = regime)) +
 
 ```{r trend-data}
 years <- seq(report_year - n_years + 1, report_year)
+# The threshold is on the companies that state the ratio and not on those of
+# the year: before 2018 half of the registrants tag a revenue the
+# catalogue holds. A median below it is not drawn.
+charted_years <- companies %>%
+  count(regime, fy) %>%
+  group_by(regime) %>%
+  filter(n >= min_share * max(n)) %>%
+  ungroup()
 temp <- companies %>%
   filter(fy %in% years) %>%
-  group_by(regime, fy) %>%
-  summarise(n = n(),
-            `Net margin, %` = median(net_margin, na.rm = TRUE),
-            `Equity ratio, %` = median(equity_ratio, na.rm = TRUE),
-            `Return on equity, %` = median(roe, na.rm = TRUE),
-            .groups = "drop") %>%
+  semi_join(charted_years, by = c("regime", "fy")) %>%
+  select(regime, fy, `Net margin, %` = net_margin,
+         `Equity ratio, %` = equity_ratio, `Return on equity, %` = roe) %>%
+  pivot_longer(-c(regime, fy), names_to = "ratio", values_to = "value") %>%
+  filter(!is.na(value)) %>%
+  group_by(regime, fy, ratio) %>%
+  summarise(n = n(), value = median(value), .groups = "drop") %>%
   filter(n >= min_for_median) %>%
-  pivot_longer(-c(regime, fy, n), names_to = "ratio", values_to = "value") %>%
   mutate(ratio = factor(ratio, levels = c("Net margin, %", "Equity ratio, %",
                                           "Return on equity, %")))
 
@@ -542,8 +893,8 @@ alt_trend <- if (nrow(trend_text) == 0) {
   paste0("Line chart in three panels of the median net margin, equity ratio ",
          "and return on equity in per cent by financial year, ", min(years),
          " to ", max(years), ", one line per regime told apart by colour, line ",
-         "type and point shape, drawn where a regime holds at least ",
-         min_for_median, " companies in the year. ",
+         "type and point shape, drawn where at least ",
+         min_for_median, " companies of the regime state the ratio. ",
          paste(trend_text$text, collapse = ". "), ".")
 }
 ```
@@ -562,8 +913,8 @@ ggplot(temp, aes(x = fy, y = value, colour = regime, linetype = regime,
   scale_x_continuous(breaks = function(l) seq(ceiling(l[1]), floor(l[2]), by = 2)) +
   facet_wrap(~ratio, nrow = 1, scales = "free_y") +
   labs(subtitle = wrap_caption(paste0(
-         "Medians by financial year, where a regime holds at least ",
-         min_for_median, " companies in the year"), 110),
+         "Medians by financial year, where at least ", min_for_median,
+         " companies of the regime state the ratio"), 110),
        caption = wrap_caption(source_caption)) +
   theme_corporate_design(base_size = chart_base_size, grid = "y",
                          axis.title = element_blank()) +
@@ -581,7 +932,9 @@ cat("The regimes do not cover the same years: ",
            collapse = ", "),
     ". A line is the same population of filers only as far as the lake ",
     "collected the same filers each year, and the latest year of a regime ",
-    "can be one still being filed.\n\n", sep = "")
+    "can be one still being filed. A year in which a regime holds fewer than ",
+    fmt(100 * min_share), " % of the companies of its fullest year is not ",
+    "drawn.\n\n", sep = "")
 ```
 
 ## IFRS in three regimes
@@ -642,12 +995,19 @@ cat(typst_table(used %>% transmute(`Where` = breakable(where), Caveat = caveat),
 n_funds <- sum(annual$fund & annual$fy == report_year)
 n_financial <- n_distinct(annual$issuer[annual$financial & !annual$fund &
                                           annual$fy == report_year])
+n_wrong <- sum(annual$wrong & annual$fy == report_year)
+inside_year <- inside %>% filter(fy == report_year)
 notes <- c(
   paste0("**What it reads.** The tables *filing* and *fact* of ",
-         "`fincommons.financialreport.combined`, and the materialised ",
-         "measures of the fact table: a figure counts where the report tags ",
-         "the concept the catalogue ranks first for its framework, for the ",
-         "entity as a whole and for the report's own year. A Japanese filer ",
+         "`fincommons.financialreport.combined`: a figure counts where the ",
+         "report tags a concept the catalogue holds for its framework, the ",
+         "first of them it tags, for the entity as a whole and for the ",
+         "report's own year of 330 to 400 days. US-GAAP revenue is the total ",
+         "under `Revenues` where that is the larger. Equity is the total, or ",
+         "the share of the parent's owners where a report states no total, ",
+         "as for ", fmt(sum(year_rows$equity_basis %in% "parent")),
+         " companies of ", report_year, ". What a report tags under none of ",
+         "these is left blank. A Japanese filer ",
          "that prepares no group accounts is read from its own, which it ",
          "states under `NonConsolidatedMember`."),
   paste0("**Which reports.** Annual reports only -- every ESEF filing, the ",
@@ -655,8 +1015,19 @@ notes <- c(
          "types 120 and 130 with the agency -- and one per company and year, ",
          "the one that states most of the measures. Left out of ", report_year,
          ": ", fmt(n_financial), " banks and insurers, found from the lines ",
-         "their own reports present, and ", fmt(n_funds), " annual reports ",
-         "of Japanese investment funds."),
+         "their own reports present -- interest or premiums of at least ",
+         fmt(100 * financial_share), " % of revenue, or such a line and no ",
+         "revenue -- and ", fmt(n_funds), " annual reports of Japanese ",
+         "investment funds.",
+         if (n_wrong > 0) paste0(" Also left out: ", fmt(n_wrong), " ESEF ",
+           if (n_wrong == 1) "report" else "reports", " filed under another ",
+           "entity's LEI or a thousand times off in scale.") else "",
+         if (nrow(inside_year) > 0) paste0(" Counted once, since the figures ",
+           "are inside the other report: ",
+           paste0(inside_year$name, " in ", inside_year$twin, collapse = "; "),
+           ". ") else " ",
+         "A subsidiary whose report does not name its listed parent is not ",
+         "found and counts beside it, unless FINCOMMONS_SAME_GROUP names it."),
   paste0("**Which year.** A financial year is the calendar year it mostly ",
          "falls in: a year ending on or before 30 June counts as the year ",
          "before, so a Japanese year to 31 March 2026 is 2025.",

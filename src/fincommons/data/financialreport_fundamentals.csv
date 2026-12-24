@@ -1,0 +1,294 @@
+key,label,statement,kind,framework,priority,concept
+revenue,Revenue,income,flow,IFRS,1,ifrs-full:Revenue
+revenue,Revenue,income,flow,IFRS,2,ifrs-full:RevenueFromContractsWithCustomers
+revenue,Revenue,income,flow,IFRS,3,ifrs-full:RevenueAndOperatingIncome
+revenue,Revenue,income,flow,US-GAAP,1,us-gaap:Revenues
+revenue,Revenue,income,flow,US-GAAP,2,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax
+revenue,Revenue,income,flow,US-GAAP,3,us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax
+revenue,Revenue,income,flow,US-GAAP,4,us-gaap:SalesRevenueNet
+revenue,Revenue,income,flow,US-GAAP,5,us-gaap:RevenuesNetOfInterestExpense
+cost_of_sales,Cost of sales,income,flow,IFRS,1,ifrs-full:CostOfSales
+cost_of_sales,Cost of sales,income,flow,US-GAAP,1,us-gaap:CostOfRevenue
+cost_of_sales,Cost of sales,income,flow,US-GAAP,2,us-gaap:CostOfGoodsAndServicesSold
+cost_of_sales,Cost of sales,income,flow,US-GAAP,3,us-gaap:CostOfGoodsSold
+gross_profit,Gross profit,income,flow,IFRS,1,ifrs-full:GrossProfit
+gross_profit,Gross profit,income,flow,US-GAAP,1,us-gaap:GrossProfit
+employee_expense,Employee expense,income,flow,IFRS,1,ifrs-full:EmployeeBenefitsExpense
+employee_expense,Employee expense,income,flow,US-GAAP,1,us-gaap:LaborAndRelatedExpense
+rd_expense,Research and development,income,flow,IFRS,1,ifrs-full:ResearchAndDevelopmentExpense
+rd_expense,Research and development,income,flow,US-GAAP,1,us-gaap:ResearchAndDevelopmentExpense
+rd_expense,Research and development,income,flow,US-GAAP,2,us-gaap:ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost
+sga_expense,"Selling, general and administrative",income,flow,IFRS,1,ifrs-full:SellingGeneralAndAdministrativeExpense
+sga_expense,"Selling, general and administrative",income,flow,US-GAAP,1,us-gaap:SellingGeneralAndAdministrativeExpense
+admin_expense,Administrative expense,income,flow,IFRS,1,ifrs-full:AdministrativeExpense
+admin_expense,Administrative expense,income,flow,IFRS,2,ifrs-full:GeneralAndAdministrativeExpense
+admin_expense,Administrative expense,income,flow,US-GAAP,1,us-gaap:GeneralAndAdministrativeExpense
+distribution_costs,Selling and distribution,income,flow,IFRS,1,ifrs-full:DistributionCosts
+distribution_costs,Selling and distribution,income,flow,IFRS,2,ifrs-full:SalesAndMarketingExpense
+distribution_costs,Selling and distribution,income,flow,US-GAAP,1,us-gaap:SellingAndMarketingExpense
+ebit,Operating result,income,flow,IFRS,1,ifrs-full:ProfitLossFromOperatingActivities
+ebit,Operating result,income,flow,US-GAAP,1,us-gaap:OperatingIncomeLoss
+associates_result,Result of associates and joint ventures,income,flow,IFRS,1,ifrs-full:ShareOfProfitLossOfAssociatesAndJointVenturesAccountedForUsingEquityMethod
+associates_result,Result of associates and joint ventures,income,flow,IFRS,2,ifrs-full:ShareOfProfitLossOfAssociatesAccountedForUsingEquityMethod
+associates_result,Result of associates and joint ventures,income,flow,US-GAAP,1,us-gaap:IncomeLossFromEquityMethodInvestments
+finance_costs,Finance costs,income,flow,IFRS,1,ifrs-full:FinanceCosts
+finance_costs,Finance costs,income,flow,IFRS,2,ifrs-full:InterestExpense
+finance_costs,Finance costs,income,flow,US-GAAP,1,us-gaap:InterestExpenseNonoperating
+finance_costs,Finance costs,income,flow,US-GAAP,2,us-gaap:InterestExpense
+finance_costs,Finance costs,income,flow,US-GAAP,3,us-gaap:InterestExpenseDebt
+finance_costs,Finance costs,income,flow,US-GAAP,4,us-gaap:InterestAndDebtExpense
+finance_income,Finance income,income,flow,IFRS,1,ifrs-full:FinanceIncome
+finance_income,Finance income,income,flow,US-GAAP,1,us-gaap:InvestmentIncomeInterest
+finance_income,Finance income,income,flow,US-GAAP,2,us-gaap:InvestmentIncomeInterestAndDividend
+profit_before_tax,Profit before tax,income,flow,IFRS,1,ifrs-full:ProfitLossBeforeTax
+profit_before_tax,Profit before tax,income,flow,US-GAAP,1,us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest
+profit_before_tax,Profit before tax,income,flow,US-GAAP,2,us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments
+income_tax,Income tax,income,flow,IFRS,1,ifrs-full:IncomeTaxExpenseContinuingOperations
+income_tax,Income tax,income,flow,US-GAAP,1,us-gaap:IncomeTaxExpenseBenefit
+profit_discontinued,Discontinued operations,income,flow,IFRS,1,ifrs-full:ProfitLossFromDiscontinuedOperations
+profit_discontinued,Discontinued operations,income,flow,US-GAAP,1,us-gaap:IncomeLossFromDiscontinuedOperationsNetOfTax
+profit,Profit for the year,income,flow,IFRS,1,ifrs-full:ProfitLoss
+profit,Profit for the year,income,flow,US-GAAP,1,us-gaap:ProfitLoss
+profit,Profit for the year,income,flow,US-GAAP,2,us-gaap:NetIncomeLoss
+profit_owners,Profit attributable to owners,income,flow,IFRS,1,ifrs-full:ProfitLossAttributableToOwnersOfParent
+profit_owners,Profit attributable to owners,income,flow,IFRS,2,ifrs-full:ProfitLossAttributableToOrdinaryEquityHoldersOfParentEntity
+profit_owners,Profit attributable to owners,income,flow,US-GAAP,1,us-gaap:NetIncomeLoss
+comprehensive_income,Comprehensive income,income,flow,IFRS,1,ifrs-full:ComprehensiveIncome
+comprehensive_income,Comprehensive income,income,flow,US-GAAP,1,us-gaap:ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest
+comprehensive_income,Comprehensive income,income,flow,US-GAAP,2,us-gaap:ComprehensiveIncomeNetOfTax
+da_income,Depreciation and amortisation,income,flow,IFRS,1,ifrs-full:DepreciationAndAmortisationExpense
+da_cashflow,"Depreciation and amortisation, cash flow statement",cashflow,flow,IFRS,1,ifrs-full:AdjustmentsForDepreciationAndAmortisationExpense
+da_cashflow,"Depreciation and amortisation, cash flow statement",cashflow,flow,US-GAAP,1,us-gaap:DepreciationDepletionAndAmortization
+da_other,"Depreciation and amortisation, as otherwise tagged",cashflow,flow,US-GAAP,1,us-gaap:DepreciationAndAmortization
+da_accretion,"Depreciation, amortisation and accretion",cashflow,flow,US-GAAP,1,us-gaap:DepreciationAmortizationAndAccretionNet
+da_impairment,"Depreciation, amortisation and impairment",cashflow,flow,IFRS,1,ifrs-full:DepreciationAmortisationAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss
+da_impairment,"Depreciation, amortisation and impairment",cashflow,flow,IFRS,2,ifrs-full:AdjustmentsForDepreciationAndAmortisationExpenseAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss
+depreciation,Depreciation,cashflow,flow,IFRS,1,ifrs-full:DepreciationExpense
+depreciation,Depreciation,cashflow,flow,IFRS,2,ifrs-full:AdjustmentsForDepreciationExpense
+depreciation,Depreciation,cashflow,flow,US-GAAP,1,us-gaap:Depreciation
+amortisation,Amortisation,cashflow,flow,IFRS,1,ifrs-full:AmortisationExpense
+amortisation,Amortisation,cashflow,flow,IFRS,2,ifrs-full:AdjustmentsForAmortisationExpense
+amortisation,Amortisation,cashflow,flow,US-GAAP,1,us-gaap:AmortizationOfIntangibleAssets
+impairment,Impairment,cashflow,flow,IFRS,1,ifrs-full:ImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss
+impairment,Impairment,cashflow,flow,IFRS,2,ifrs-full:AdjustmentsForImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss
+impairment,Impairment,cashflow,flow,US-GAAP,1,us-gaap:AssetImpairmentCharges
+goodwill_impairment,Goodwill impairment,cashflow,flow,IFRS,1,ifrs-full:ImpairmentLossRecognisedInProfitOrLossGoodwill
+goodwill_impairment,Goodwill impairment,cashflow,flow,US-GAAP,1,us-gaap:GoodwillImpairmentLoss
+assets,Total assets,balance,instant,IFRS,1,ifrs-full:Assets
+assets,Total assets,balance,instant,US-GAAP,1,us-gaap:Assets
+noncurrent_assets,Non-current assets,balance,instant,IFRS,1,ifrs-full:NoncurrentAssets
+current_assets,Current assets,balance,instant,IFRS,1,ifrs-full:CurrentAssets
+current_assets,Current assets,balance,instant,US-GAAP,1,us-gaap:AssetsCurrent
+ppe,"Property, plant and equipment",balance,instant,IFRS,1,ifrs-full:PropertyPlantAndEquipmentIncludingRightofuseAssets
+ppe,"Property, plant and equipment",balance,instant,IFRS,2,ifrs-full:PropertyPlantAndEquipment
+ppe,"Property, plant and equipment",balance,instant,US-GAAP,1,us-gaap:PropertyPlantAndEquipmentNet
+ppe,"Property, plant and equipment",balance,instant,US-GAAP,2,us-gaap:PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization
+rou_assets,Right-of-use assets,balance,instant,IFRS,1,ifrs-full:RightofuseAssets
+rou_assets,Right-of-use assets,balance,instant,IFRS,2,ifrs-full:RightofuseAssetsThatDoNotMeetDefinitionOfInvestmentProperty
+rou_assets,Right-of-use assets,balance,instant,US-GAAP,1,us-gaap:OperatingLeaseRightOfUseAsset
+investment_property,Investment property,balance,instant,IFRS,1,ifrs-full:InvestmentProperty
+investment_property,Investment property,balance,instant,IFRS,2,ifrs-full:InvestmentPropertyCompleted
+investment_property,Investment property,balance,instant,US-GAAP,1,us-gaap:RealEstateInvestmentPropertyNet
+goodwill,Goodwill,balance,instant,IFRS,1,ifrs-full:Goodwill
+goodwill,Goodwill,balance,instant,US-GAAP,1,us-gaap:Goodwill
+intangibles,Intangible assets other than goodwill,balance,instant,IFRS,1,ifrs-full:IntangibleAssetsOtherThanGoodwill
+intangibles,Intangible assets other than goodwill,balance,instant,US-GAAP,1,us-gaap:IntangibleAssetsNetExcludingGoodwill
+intangibles,Intangible assets other than goodwill,balance,instant,US-GAAP,2,us-gaap:FiniteLivedIntangibleAssetsNet
+goodwill_and_intangibles_tagged,Goodwill and intangible assets,balance,instant,IFRS,1,ifrs-full:IntangibleAssetsAndGoodwill
+goodwill_and_intangibles_tagged,Goodwill and intangible assets,balance,instant,US-GAAP,1,us-gaap:IntangibleAssetsNetIncludingGoodwill
+inventories,Inventories,balance,instant,IFRS,1,ifrs-full:Inventories
+inventories,Inventories,balance,instant,US-GAAP,1,us-gaap:InventoryNet
+receivables,Trade receivables,balance,instant,IFRS,1,ifrs-full:TradeAndOtherCurrentReceivables
+receivables,Trade receivables,balance,instant,IFRS,2,ifrs-full:CurrentTradeReceivables
+receivables,Trade receivables,balance,instant,IFRS,3,ifrs-full:TradeAndOtherReceivables
+receivables,Trade receivables,balance,instant,IFRS,4,ifrs-full:TradeReceivables
+receivables,Trade receivables,balance,instant,US-GAAP,1,us-gaap:AccountsReceivableNetCurrent
+receivables,Trade receivables,balance,instant,US-GAAP,2,us-gaap:ReceivablesNetCurrent
+receivables,Trade receivables,balance,instant,US-GAAP,3,us-gaap:AccountsNotesAndLoansReceivableNetCurrent
+receivables,Trade receivables,balance,instant,US-GAAP,4,us-gaap:AccountsAndOtherReceivablesNetCurrent
+cash,Cash and cash equivalents,balance,instant,IFRS,1,ifrs-full:CashAndCashEquivalents
+cash,Cash and cash equivalents,balance,instant,IFRS,2,ifrs-full:Cash
+cash,Cash and cash equivalents,balance,instant,US-GAAP,1,us-gaap:CashAndCashEquivalentsAtCarryingValue
+cash,Cash and cash equivalents,balance,instant,US-GAAP,2,us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents
+cash,Cash and cash equivalents,balance,instant,US-GAAP,3,us-gaap:Cash
+liquid_investments,Short-term investments,balance,instant,IFRS,1,ifrs-full:CurrentInvestments
+liquid_investments,Short-term investments,balance,instant,IFRS,2,ifrs-full:ShorttermDepositsNotClassifiedAsCashEquivalents
+liquid_investments,Short-term investments,balance,instant,US-GAAP,1,us-gaap:ShortTermInvestments
+liquid_investments,Short-term investments,balance,instant,US-GAAP,2,us-gaap:MarketableSecuritiesCurrent
+liquid_investments,Short-term investments,balance,instant,US-GAAP,3,us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent
+securities_note,"Debt securities available for sale, from the notes",balance,instant,US-GAAP,1,us-gaap:AvailableForSaleSecuritiesDebtSecurities
+equity_and_liabilities,Equity and liabilities,balance,instant,IFRS,1,ifrs-full:EquityAndLiabilities
+equity_and_liabilities,Equity and liabilities,balance,instant,US-GAAP,1,us-gaap:LiabilitiesAndStockholdersEquity
+equity,Total equity,balance,instant,IFRS,1,ifrs-full:Equity
+equity,Total equity,balance,instant,US-GAAP,1,us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+equity,Total equity,balance,instant,US-GAAP,2,us-gaap:StockholdersEquity
+equity_owners,Equity attributable to owners,balance,instant,IFRS,1,ifrs-full:EquityAttributableToOwnersOfParent
+equity_owners,Equity attributable to owners,balance,instant,US-GAAP,1,us-gaap:StockholdersEquity
+nci,Non-controlling interests,balance,instant,IFRS,1,ifrs-full:NoncontrollingInterests
+nci,Non-controlling interests,balance,instant,US-GAAP,1,us-gaap:MinorityInterest
+retained_earnings,Retained earnings,balance,instant,IFRS,1,ifrs-full:RetainedEarnings
+retained_earnings,Retained earnings,balance,instant,US-GAAP,1,us-gaap:RetainedEarningsAccumulatedDeficit
+liabilities_tagged,Total liabilities,balance,instant,IFRS,1,ifrs-full:Liabilities
+liabilities_tagged,Total liabilities,balance,instant,US-GAAP,1,us-gaap:Liabilities
+noncurrent_liabilities,Non-current liabilities,balance,instant,IFRS,1,ifrs-full:NoncurrentLiabilities
+noncurrent_liabilities,Non-current liabilities,balance,instant,US-GAAP,1,us-gaap:LiabilitiesNoncurrent
+current_liabilities,Current liabilities,balance,instant,IFRS,1,ifrs-full:CurrentLiabilities
+current_liabilities,Current liabilities,balance,instant,US-GAAP,1,us-gaap:LiabilitiesCurrent
+payables,Trade payables,balance,instant,IFRS,1,ifrs-full:TradeAndOtherCurrentPayables
+payables,Trade payables,balance,instant,IFRS,2,ifrs-full:TradeAndOtherCurrentPayablesToTradeSuppliers
+payables,Trade payables,balance,instant,IFRS,3,ifrs-full:TradeAndOtherPayables
+payables,Trade payables,balance,instant,IFRS,4,ifrs-full:TradeAndOtherPayablesToTradeSuppliers
+payables,Trade payables,balance,instant,US-GAAP,1,us-gaap:AccountsPayableCurrent
+payables,Trade payables,balance,instant,US-GAAP,2,us-gaap:AccountsPayableTradeCurrent
+payables,Trade payables,balance,instant,US-GAAP,3,us-gaap:AccountsPayableAndAccruedLiabilitiesCurrent
+contract_liabilities,Contract liabilities,balance,instant,IFRS,1,ifrs-full:CurrentContractLiabilities
+contract_liabilities,Contract liabilities,balance,instant,IFRS,2,ifrs-full:ContractLiabilities
+contract_liabilities,Contract liabilities,balance,instant,US-GAAP,1,us-gaap:ContractWithCustomerLiabilityCurrent
+contract_liabilities,Contract liabilities,balance,instant,US-GAAP,2,us-gaap:ContractWithCustomerLiability
+pension_provisions,Provisions for employee benefits,balance,instant,IFRS,1,ifrs-full:NoncurrentProvisionsForEmployeeBenefits
+pension_provisions,Provisions for employee benefits,balance,instant,IFRS,2,ifrs-full:ProvisionsForEmployeeBenefits
+pension_provisions,Provisions for employee benefits,balance,instant,US-GAAP,1,us-gaap:PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent
+debt_total,"Borrowings, total",balance,instant,IFRS,1,ifrs-full:Borrowings
+debt_total,"Borrowings, total",balance,instant,US-GAAP,1,us-gaap:DebtLongtermAndShorttermCombinedAmount
+debt_noncurrent,"Borrowings, non-current",balance,instant,IFRS,1,ifrs-full:LongtermBorrowings
+debt_noncurrent,"Borrowings, non-current",balance,instant,US-GAAP,1,us-gaap:LongTermDebtNoncurrent
+debt_noncurrent,"Borrowings, non-current",balance,instant,US-GAAP,2,us-gaap:LongTermDebtAndCapitalLeaseObligations
+debt_noncurrent,"Borrowings, non-current",balance,instant,US-GAAP,3,us-gaap:LongTermNotesPayable
+debt_noncurrent,"Borrowings, non-current",balance,instant,US-GAAP,4,us-gaap:UnsecuredLongTermDebt
+debt_noncurrent,"Borrowings, non-current",balance,instant,US-GAAP,5,us-gaap:ConvertibleDebtNoncurrent
+debt_noncurrent,"Borrowings, non-current",balance,instant,US-GAAP,6,us-gaap:ConvertibleLongTermNotesPayable
+bonds_noncurrent,"Bonds, non-current",balance,instant,IFRS,1,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued
+loans_noncurrent,"Loans, non-current",balance,instant,IFRS,1,ifrs-full:NoncurrentPortionOfNoncurrentLoansReceived
+otherborrowings_noncurrent,"Other borrowings, non-current",balance,instant,IFRS,1,ifrs-full:NoncurrentPortionOfOtherNoncurrentBorrowings
+debt_current,"Borrowings, current, with the current part of long-term",balance,instant,IFRS,1,ifrs-full:CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings
+debt_current,"Borrowings, current, with the current part of long-term",balance,instant,US-GAAP,1,us-gaap:DebtCurrent
+debt_current_part,Current part of long-term borrowings,balance,instant,IFRS,1,ifrs-full:CurrentPortionOfLongtermBorrowings
+debt_current_part,Current part of long-term borrowings,balance,instant,US-GAAP,1,us-gaap:LongTermDebtCurrent
+debt_current_part,Current part of long-term borrowings,balance,instant,US-GAAP,2,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent
+debt_short,Short-term borrowings,balance,instant,IFRS,1,ifrs-full:ShorttermBorrowings
+debt_short,Short-term borrowings,balance,instant,US-GAAP,1,us-gaap:ShortTermBorrowings
+debt_short,Short-term borrowings,balance,instant,US-GAAP,2,us-gaap:CommercialPaper
+debt_short,Short-term borrowings,balance,instant,US-GAAP,3,us-gaap:OtherShortTermBorrowings
+debt_long_all,Long-term debt with its current part,balance,instant,US-GAAP,1,us-gaap:LongTermDebt
+debt_long_all,Long-term debt with its current part,balance,instant,US-GAAP,2,us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities
+lease_noncurrent,"Lease liabilities, non-current",balance,instant,IFRS,1,ifrs-full:NoncurrentLeaseLiabilities
+lease_noncurrent,"Lease liabilities, non-current",balance,instant,US-GAAP,1,us-gaap:OperatingLeaseLiabilityNoncurrent
+lease_current,"Lease liabilities, current",balance,instant,IFRS,1,ifrs-full:CurrentLeaseLiabilities
+lease_current,"Lease liabilities, current",balance,instant,US-GAAP,1,us-gaap:OperatingLeaseLiabilityCurrent
+lease_total,Lease liabilities,balance,instant,IFRS,1,ifrs-full:LeaseLiabilities
+lease_total,Lease liabilities,balance,instant,US-GAAP,1,us-gaap:OperatingLeaseLiability
+finlease_total,Finance lease liabilities,balance,instant,US-GAAP,1,us-gaap:FinanceLeaseLiability
+otherfin_noncurrent,"Other financial liabilities, non-current",balance,instant,IFRS,1,ifrs-full:OtherNoncurrentFinancialLiabilities
+otherfin_noncurrent,"Other financial liabilities, non-current",balance,instant,IFRS,2,ifrs-full:NoncurrentFinancialLiabilities
+otherfin_current,"Other financial liabilities, current",balance,instant,IFRS,1,ifrs-full:OtherCurrentFinancialLiabilities
+otherfin_current,"Other financial liabilities, current",balance,instant,IFRS,2,ifrs-full:CurrentFinancialLiabilities
+maturity_1,Debt due within one year,balance,instant,US-GAAP,1,us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths
+maturity_2,Debt due in year two,balance,instant,US-GAAP,1,us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearTwo
+maturity_3,Debt due in year three,balance,instant,US-GAAP,1,us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearThree
+maturity_4,Debt due in year four,balance,instant,US-GAAP,1,us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFour
+maturity_5,Debt due in year five,balance,instant,US-GAAP,1,us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFive
+maturity_6,Debt due after year five,balance,instant,US-GAAP,1,us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive
+operating_cash_flow,Operating cash flow,cashflow,flow,IFRS,1,ifrs-full:CashFlowsFromUsedInOperatingActivities
+operating_cash_flow,Operating cash flow,cashflow,flow,US-GAAP,1,us-gaap:NetCashProvidedByUsedInOperatingActivities
+investing_cash_flow,Investing cash flow,cashflow,flow,IFRS,1,ifrs-full:CashFlowsFromUsedInInvestingActivities
+investing_cash_flow,Investing cash flow,cashflow,flow,US-GAAP,1,us-gaap:NetCashProvidedByUsedInInvestingActivities
+financing_cash_flow,Financing cash flow,cashflow,flow,IFRS,1,ifrs-full:CashFlowsFromUsedInFinancingActivities
+financing_cash_flow,Financing cash flow,cashflow,flow,US-GAAP,1,us-gaap:NetCashProvidedByUsedInFinancingActivities
+capex_combined,"Purchase of property, plant, equipment and intangible assets",cashflow,flow,IFRS,1,ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets
+capex_combined,"Purchase of property, plant, equipment and intangible assets",cashflow,flow,US-GAAP,1,us-gaap:PaymentsToAcquireProductiveAssets
+capex_ppe,"Purchase of property, plant and equipment",cashflow,flow,IFRS,1,ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities
+capex_ppe,"Purchase of property, plant and equipment",cashflow,flow,US-GAAP,1,us-gaap:PaymentsToAcquirePropertyPlantAndEquipment
+capex_ppe,"Purchase of property, plant and equipment",cashflow,flow,US-GAAP,2,us-gaap:PaymentsToAcquireOtherPropertyPlantAndEquipment
+capex_intangibles,Purchase of intangible assets,cashflow,flow,IFRS,1,ifrs-full:PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities
+capex_intangibles,Purchase of intangible assets,cashflow,flow,US-GAAP,1,us-gaap:PaymentsToAcquireIntangibleAssets
+capex_intangibles,Purchase of intangible assets,cashflow,flow,US-GAAP,2,us-gaap:PaymentsToDevelopSoftware
+acquisitions,Acquisition of businesses,cashflow,flow,IFRS,1,ifrs-full:CashFlowsUsedInObtainingControlOfSubsidiariesOrOtherBusinessesClassifiedAsInvestingActivities
+acquisitions,Acquisition of businesses,cashflow,flow,US-GAAP,1,us-gaap:PaymentsToAcquireBusinessesNetOfCashAcquired
+disposals,Disposal of businesses,cashflow,flow,IFRS,1,ifrs-full:CashFlowsFromLosingControlOfSubsidiariesOrOtherBusinessesClassifiedAsInvestingActivities
+disposals,Disposal of businesses,cashflow,flow,US-GAAP,1,us-gaap:ProceedsFromDivestitureOfBusinessesNetOfCashDivested
+disposals,Disposal of businesses,cashflow,flow,US-GAAP,2,us-gaap:ProceedsFromDivestitureOfBusinesses
+dividends_paid,Dividends paid,cashflow,flow,IFRS,1,ifrs-full:DividendsPaidClassifiedAsFinancingActivities
+dividends_paid,Dividends paid,cashflow,flow,IFRS,2,ifrs-full:DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities
+dividends_paid,Dividends paid,cashflow,flow,US-GAAP,1,us-gaap:PaymentsOfDividends
+dividends_paid,Dividends paid,cashflow,flow,US-GAAP,2,us-gaap:PaymentsOfDividendsCommonStock
+dividends_paid,Dividends paid,cashflow,flow,US-GAAP,3,us-gaap:PaymentsOfOrdinaryDividends
+dividends_paid,Dividends paid,cashflow,flow,US-GAAP,4,us-gaap:DividendsCommonStockCash
+buybacks,Purchase of own shares,cashflow,flow,IFRS,1,ifrs-full:PaymentsToAcquireOrRedeemEntitysShares
+buybacks,Purchase of own shares,cashflow,flow,US-GAAP,1,us-gaap:PaymentsForRepurchaseOfCommonStock
+share_issues,Issue of shares,cashflow,flow,IFRS,1,ifrs-full:ProceedsFromIssuingShares
+share_issues,Issue of shares,cashflow,flow,US-GAAP,1,us-gaap:ProceedsFromIssuanceOfCommonStock
+share_issues,Issue of shares,cashflow,flow,US-GAAP,2,us-gaap:ProceedsFromIssuanceOrSaleOfEquity
+lease_payments,Payments of lease liabilities,cashflow,flow,IFRS,1,ifrs-full:PaymentsOfLeaseLiabilitiesClassifiedAsFinancingActivities
+proceeds_borrowings,Proceeds from borrowings,cashflow,flow,IFRS,1,ifrs-full:ProceedsFromBorrowingsClassifiedAsFinancingActivities
+proceeds_borrowings,Proceeds from borrowings,cashflow,flow,US-GAAP,1,us-gaap:ProceedsFromIssuanceOfLongTermDebt
+proceeds_borrowings,Proceeds from borrowings,cashflow,flow,US-GAAP,2,us-gaap:ProceedsFromIssuanceOfDebt
+proceeds_borrowings,Proceeds from borrowings,cashflow,flow,US-GAAP,3,us-gaap:ProceedsFromDebtNetOfIssuanceCosts
+repayments_borrowings,Repayment of borrowings,cashflow,flow,IFRS,1,ifrs-full:RepaymentsOfBorrowingsClassifiedAsFinancingActivities
+repayments_borrowings,Repayment of borrowings,cashflow,flow,US-GAAP,1,us-gaap:RepaymentsOfLongTermDebt
+repayments_borrowings,Repayment of borrowings,cashflow,flow,US-GAAP,2,us-gaap:RepaymentsOfDebt
+interest_paid_operating,"Interest paid, operating",cashflow,flow,IFRS,1,ifrs-full:InterestPaidClassifiedAsOperatingActivities
+interest_paid_operating,"Interest paid, operating",cashflow,flow,US-GAAP,1,us-gaap:InterestPaidNet
+interest_paid_operating,"Interest paid, operating",cashflow,flow,US-GAAP,2,us-gaap:InterestPaid
+interest_paid_financing,"Interest paid, financing",cashflow,flow,IFRS,1,ifrs-full:InterestPaidClassifiedAsFinancingActivities
+taxes_paid,Income tax paid,cashflow,flow,IFRS,1,ifrs-full:IncomeTaxesPaidRefundClassifiedAsOperatingActivities
+taxes_paid,Income tax paid,cashflow,flow,IFRS,2,ifrs-full:IncomeTaxesPaidClassifiedAsOperatingActivities
+taxes_paid,Income tax paid,cashflow,flow,US-GAAP,1,us-gaap:IncomeTaxesPaidNet
+taxes_paid,Income tax paid,cashflow,flow,US-GAAP,2,us-gaap:IncomeTaxesPaid
+share_compensation,Share-based compensation,cashflow,flow,IFRS,1,ifrs-full:AdjustmentsForSharebasedPayments
+share_compensation,Share-based compensation,cashflow,flow,US-GAAP,1,us-gaap:ShareBasedCompensation
+share_compensation,Share-based compensation,cashflow,flow,US-GAAP,2,us-gaap:AllocatedShareBasedCompensationExpense
+eps,"Earnings per share, basic",share,flow,IFRS,1,ifrs-full:BasicEarningsLossPerShare
+eps,"Earnings per share, basic",share,flow,IFRS,2,ifrs-full:BasicAndDilutedEarningsLossPerShare
+eps,"Earnings per share, basic",share,flow,US-GAAP,1,us-gaap:EarningsPerShareBasic
+eps,"Earnings per share, basic",share,flow,US-GAAP,2,us-gaap:EarningsPerShareBasicAndDiluted
+eps_diluted,"Earnings per share, diluted",share,flow,IFRS,1,ifrs-full:DilutedEarningsLossPerShare
+eps_diluted,"Earnings per share, diluted",share,flow,IFRS,2,ifrs-full:BasicAndDilutedEarningsLossPerShare
+eps_diluted,"Earnings per share, diluted",share,flow,US-GAAP,1,us-gaap:EarningsPerShareDiluted
+eps_diluted,"Earnings per share, diluted",share,flow,US-GAAP,2,us-gaap:EarningsPerShareBasicAndDiluted
+dps,Dividend per share,share,flow,IFRS,1,ifrs-full:DividendsProposedOrDeclaredBeforeFinancialStatementsAuthorisedForIssueButNotRecognisedAsDistributionToOwnersPerShare
+dps,Dividend per share,share,flow,IFRS,2,ifrs-full:DividendsRecognisedAsDistributionsToOwnersPerShare
+dps,Dividend per share,share,flow,US-GAAP,1,us-gaap:CommonStockDividendsPerShareDeclared
+shares_basic,Weighted average shares,share,flow,IFRS,1,ifrs-full:WeightedAverageShares
+shares_basic,Weighted average shares,share,flow,US-GAAP,1,us-gaap:WeightedAverageNumberOfSharesOutstandingBasic
+shares_basic,Weighted average shares,share,flow,US-GAAP,2,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted
+shares_diluted,"Weighted average shares, diluted",share,flow,IFRS,1,ifrs-full:AdjustedWeightedAverageShares
+shares_diluted,"Weighted average shares, diluted",share,flow,US-GAAP,1,us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding
+shares_diluted,"Weighted average shares, diluted",share,flow,US-GAAP,2,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted
+interest_income,Interest income,financial,flow,IFRS,1,ifrs-full:RevenueFromInterest
+interest_income,Interest income,financial,flow,US-GAAP,1,us-gaap:InterestAndDividendIncomeOperating
+interest_income_effective,"Interest income, effective interest method",financial,flow,IFRS,1,ifrs-full:InterestRevenueCalculatedUsingEffectiveInterestMethod
+interest_income_fair,Interest income on assets at fair value,financial,flow,IFRS,1,ifrs-full:InterestIncomeOnFinancialAssetsDesignatedAtFairValueThroughProfitOrLoss
+interest_income_other,Interest income on other assets,financial,flow,IFRS,1,ifrs-full:InterestIncomeOnOtherFinancialAssets
+interest_expense_bank,Interest expense,financial,flow,IFRS,1,ifrs-full:InterestExpense
+interest_expense_bank,Interest expense,financial,flow,US-GAAP,1,us-gaap:InterestExpense
+interest_expense_bank,Interest expense,financial,flow,US-GAAP,2,us-gaap:InterestExpenseOperating
+net_interest_income,Net interest income,financial,flow,IFRS,1,ifrs-full:InterestRevenueExpense
+net_interest_income,Net interest income,financial,flow,US-GAAP,1,us-gaap:InterestIncomeExpenseNet
+fee_income,Fee and commission income,financial,flow,IFRS,1,ifrs-full:FeeAndCommissionIncome
+fee_expense,Fee and commission expense,financial,flow,IFRS,1,ifrs-full:FeeAndCommissionExpense
+net_fee_income,Net fee and commission income,financial,flow,IFRS,1,ifrs-full:FeeAndCommissionIncomeExpense
+noninterest_income,Non-interest income,financial,flow,US-GAAP,1,us-gaap:NoninterestIncome
+operating_expense,Operating expenses,financial,flow,IFRS,1,ifrs-full:OperatingExpense
+operating_expense,Operating expenses,financial,flow,US-GAAP,1,us-gaap:NoninterestExpense
+credit_losses,Impairment on loans,financial,flow,IFRS,1,ifrs-full:ImpairmentLossImpairmentGainAndReversalOfImpairmentLossDeterminedInAccordanceWithIFRS9
+credit_losses,Impairment on loans,financial,flow,US-GAAP,1,us-gaap:ProvisionForLoanLeaseAndOtherLosses
+credit_losses,Impairment on loans,financial,flow,US-GAAP,2,us-gaap:ProvisionForLoanAndLeaseLosses
+credit_losses,Impairment on loans,financial,flow,US-GAAP,3,us-gaap:FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal
+credit_losses,Impairment on loans,financial,flow,US-GAAP,4,us-gaap:ProvisionForCreditLossExpenseReversal
+loans_customers,Loans to customers,financial,instant,IFRS,1,ifrs-full:LoansAndAdvancesToCustomers
+loans_customers,Loans to customers,financial,instant,US-GAAP,1,us-gaap:FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss
+loans_customers,Loans to customers,financial,instant,US-GAAP,2,us-gaap:LoansAndLeasesReceivableNetReportedAmount
+loans_customers,Loans to customers,financial,instant,US-GAAP,3,us-gaap:NotesReceivableNet
+deposits_customers,Deposits from customers,financial,instant,IFRS,1,ifrs-full:DepositsFromCustomers
+deposits_customers,Deposits from customers,financial,instant,US-GAAP,1,us-gaap:Deposits
+loans_banks,Loans to banks,financial,instant,IFRS,1,ifrs-full:LoansAndAdvancesToBanks
+deposits_banks,Deposits from banks,financial,instant,IFRS,1,ifrs-full:DepositsFromBanks
+central_bank_cash,Cash at central banks,financial,instant,IFRS,1,ifrs-full:CashAndBankBalancesAtCentralBanks
+insurance_revenue,Insurance revenue,financial,flow,IFRS,1,ifrs-full:InsuranceRevenue
+insurance_revenue,Insurance revenue,financial,flow,US-GAAP,1,us-gaap:PremiumsEarnedNet
+insurance_result,Insurance service result,financial,flow,IFRS,1,ifrs-full:InsuranceServiceResult
+insurance_liabilities,Insurance contract liabilities,financial,instant,IFRS,1,ifrs-full:InsuranceContractsThatAreLiabilities
+insurance_liabilities,Insurance contract liabilities,financial,instant,IFRS,2,ifrs-full:InsuranceContractsIssuedThatAreLiabilities
+insurance_liabilities,Insurance contract liabilities,financial,instant,IFRS,3,ifrs-full:InsuranceContractLiabilities
+insurance_liabilities,Insurance contract liabilities,financial,instant,US-GAAP,1,us-gaap:LiabilityForFuturePolicyBenefitsAndUnpaidClaimsAndClaimsAdjustmentExpense
+insurance_liabilities,Insurance contract liabilities,financial,instant,US-GAAP,2,us-gaap:LiabilityForClaimsAndClaimsAdjustmentExpense

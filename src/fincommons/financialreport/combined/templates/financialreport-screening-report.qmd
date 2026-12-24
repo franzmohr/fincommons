@@ -1,0 +1,421 @@
+---
+lang: en
+format:
+  typst:
+    pdf-standard: ua-1
+    papersize: a4
+    fontsize: 9pt
+    margin:
+      top: 2.1cm
+      bottom: 1.9cm
+      left: 1.7cm
+      right: 1.7cm
+    mainfont: "Segoe UI"
+    section-numbering: ""
+brand:
+  color:
+    palette:
+      paper: "#FFFFFF"
+      ink: "#22282E"
+      ink-soft: "#5C666F"
+      red: "#C10016"
+      blue: "#0F4C81"
+    background: paper
+    foreground: ink
+    primary: blue
+  typography:
+    headings:
+      weight: bold
+      color: red
+knitr:
+  opts_chunk:
+    echo: false
+    message: false
+    warning: false
+    dev: "ragg_png"
+    dev.args: {bg: "white"}
+    dpi: 300
+    fig-width: 6.8
+    fig-height: 2.6
+execute:
+  # A chunk that fails stops the render, so a report over a lake it could not
+  # read never comes out as a PDF of error messages with exit code 0.
+  error: false
+---
+
+```{r setup}
+# --------------------------------------------------------------------------
+# What to set for a report
+# --------------------------------------------------------------------------
+
+# Every company of the lake side by side: how the figures are spread, who
+# stands out on which side, whose figures raise questions, and how long an
+# advantage lasts. For a reader who looks for candidates to study, and for one
+# who studies the population. Rendered with
+#
+#   FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render financialreport-screening-report.qmd
+#
+# FINCOMMONS_SOURCES    esef, sec or both, separated by a comma (both)
+# FINCOMMONS_COUNTRY    countries by two-letter code, separated by commas (all)
+# FINCOMMONS_EXPORT     a directory: the panel behind the report and the
+#                       dictionary of its columns are written there as CSV
+# FINCOMMONS_PACKAGE    the directory of the installed package, for a template
+#                       copied out of it
+config_path <- Sys.getenv("FINCOMMONS_CONFIG", "paths.yaml")
+listed <- function(name, default = "") {
+  x <- trimws(strsplit(Sys.getenv(name, default), ",")[[1]])
+  x[nzchar(x)]
+}
+sources <- tolower(listed("FINCOMMONS_SOURCES", "esef,sec"))
+stopifnot(length(sources) > 0, all(sources %in% c("esef", "sec")))
+countries <- toupper(listed("FINCOMMONS_COUNTRY"))
+export_to <- Sys.getenv("FINCOMMONS_EXPORT")
+
+# What a company must meet to be listed as strong on every side. Change them
+# here; the report prints them.
+screen <- list(revenue_cagr3 = 3, roic = 12, fcf_to_profit = 70, net_debt_to_ebitda = 2.5, signs = 1)
+
+shared <- function(name) {
+  at <- c(name, file.path("..", "..", "..", "templates", name),
+          file.path(Sys.getenv("FINCOMMONS_PACKAGE"), "templates", name))
+  at <- at[file.exists(at)]
+  if (length(at) == 0) stop("The script ", name, " was not found; set FINCOMMONS_PACKAGE.")
+  at[1]
+}
+invisible(Sys.setlocale("LC_TIME", "C"))
+for (name in c("r-corporate-design-functions-ggplot2.R", "r-fundamentals.R",
+               "r-report-helpers.R")) source(shared(name))
+
+# --------------------------------------------------------------------------
+# The figures
+# --------------------------------------------------------------------------
+raw <- fundamentals_read(config_path, sources)
+panel <- fundamentals_flag(fundamentals_derive(fundamentals_annual(raw)))
+if (length(countries)) panel <- panel %>% filter(country %in% countries)
+if (nrow(panel) == 0) stop("No company of the lake meets FINCOMMONS_SOURCES and FINCOMMONS_COUNTRY.")
+indicators <- fundamentals_indicators()
+signs <- fundamentals_signs()
+mio <- 1e6
+
+# The latest year of each company that is no older than two years before the
+# newest of all, one row per company.
+latest <- panel %>% filter(!from_comparative) %>% group_by(id) %>%
+  slice_max(period_end, n = 1, with_ties = FALSE) %>% ungroup() %>%
+  filter(period_end > max(period_end) - 731) %>%
+  arrange(source != "esef", desc(period_end)) %>%
+  fundamentals_unique()
+latest <- latest %>% mutate(short = ifelse(nchar(name) > 34, paste0(substr(name, 1, 32), "…"), name))
+wrong_scale <- sum(latest$scale_off)
+latest <- latest %>% filter(!scale_off)
+firms <- latest %>% filter(kind == "company")
+strength <- fundamentals_strength(firms, indicators)
+groups <- if (nrow(strength)) fundamentals_groups(strength) else
+  tibble(id = character(0), group = character(0), score = numeric(0), n = integer(0), of = integer(0))
+group_order <- intersect(unique(indicators$group), groups$group)
+board <- groups %>% select(id, group, score) %>% tidyr::pivot_wider(names_from = group, values_from = score)
+board$sides <- rowSums(!is.na(board[group_order]))
+board$score <- rowMeans(board[group_order], na.rm = TRUE)
+board <- board %>% inner_join(firms %>% select(id, short, country, source, year, signs, signs_tested), by = "id") %>%
+  filter(sides >= max(1, length(group_order) - 1)) %>% arrange(desc(score))
+source_names <- c(esef = "ESEF", sec = "SEC")
+```
+
+```{r head, results='asis'}
+title <- "Screening report"
+typst_document_title(paste0(title, ", ", nrow(latest), " companies"))
+report_head("Financial statements", title,
+            paste0(nrow(latest), " companies", if (length(countries)) paste0(" · ", paste(countries, collapse = ", ")),
+                   " · latest annual reports, years ended ", format(min(latest$period_end), "%B %Y"), " to ", format(max(latest$period_end), "%B %Y")),
+            paste(nrow(latest), "companies"),
+            "Source: ESEF annual reports, filings.xbrl.org; reports to the SEC, data.sec.gov. Own calculations.")
+```
+
+## What the population looks like
+
+```{r findings, results='asis'}
+m <- function(k, d = firms) median(d[[k]], na.rm = TRUE)
+count <- function(k, d = firms) sum(is.finite(d[[k]]))
+share <- function(x) 100 * mean(x, na.rm = TRUE)
+if (nrow(firms) >= 10) {
+  cat("Of the ", nrow(latest), " companies, ", nrow(firms), " are neither banks, insurers nor property companies. ",
+      "The median one grew revenue by **", fmt(m("revenue_growth"), 1), " %**, earned an operating margin of **", fmt(m("ebit_margin"), 1),
+      " %** and a return on invested capital of **", fmt(m("roic"), 1), " %**. ",
+      fmt(share(firms$revenue_growth < 0)), " % saw revenue fall, ", fmt(share(firms$profit < 0)), " % made a loss, and ",
+      fmt(share(firms$free_cash_flow < 0)), " % had a free cash flow below nil. ",
+      fmt(share(firms$net_cash)), " % of those whose debt is known hold more cash than debt.\n\n", sep = "")
+}
+cat("**This is no sample of a market.** It is the companies whose reports were collected: ",
+    paste(vapply(split(latest, latest$source), function(d) {
+      c <- sort(table(d$country), decreasing = TRUE)
+      paste0(nrow(d), " under ", source_names[[d$source[1]]], " (", paste(head(names(c), 4), head(c, 4), collapse = ", "), if (length(c) > 4) " and others", ")")
+    }, ""), collapse = "; "),
+    ". The registrants of the SEC were chosen as the large companies of today, so their past looks better than that of the companies which were large then. A company is placed where it files, which for a foreign one with the SEC is the United States.",
+    if (wrong_scale) paste0(" ", wrong_scale, " latest reports tagged on a wrong scale are left out."), "\n\n", sep = "")
+```
+
+```{r universe}
+kinds <- c(company = "Companies", bank = "Banks", insurer = "Insurers", `real estate` = "Property companies")
+t <- latest %>% group_by(kind) %>%
+  summarise(esef = sum(source == "esef"), sec = sum(source == "sec"), all = n(),
+            years = median(vapply(id, function(i) sum(panel$id == i), numeric(1))), .groups = "drop") %>%
+  arrange(desc(all)) %>% transmute(kinds[kind], fmt(esef), fmt(sec), fmt(all), fmt(years))
+md_table(as.data.frame(t), header = c("", "ESEF", "SEC", "Together", "Years each, median"))
+```
+
+### How the indicators are spread
+
+Percentiles across companies, then the medians of those that report under IFRS and under US GAAP. Leases weigh on EBITDA under US GAAP and not under IFRS.
+
+```{r spread}
+regimes <- firms %>% mutate(regime = framework)
+spread <- function(d, k) quantile(d[[k]], c(.1, .25, .5, .75, .9), na.rm = TRUE, names = FALSE)
+use <- indicators %>% filter(kinds %in% c("all", "company"))
+t <- bind_rows(lapply(seq_len(nrow(use)), function(i) {
+  k <- use$key[i]; n <- count(k)
+  if (n < 10) return(NULL)
+  by <- vapply(c("IFRS", "US-GAAP"), function(r) { d <- regimes %>% filter(regime == r); if (count(k, d) < 10) NA_real_ else m(k, d) }, numeric(1))
+  v <- fmt(c(spread(firms, k), by), use$digits[i])
+  data.frame(Indicator = paste0(use$label[i], ifelse(use$unit[i] == "%", ", %", "")), t(v), n = fmt(n))
+}))
+if (nrow(t)) md_table(t, header = c("Companies only", "10th", "25th", "Median", "75th", "90th", "IFRS", "US GAAP", "Count"))
+```
+
+```{r trend, results='asis'}
+# The same companies in two years running, so that a year does not change
+# because companies entered the lake.
+years <- panel %>% filter(kind == "company", !scale_off) %>% fundamentals_unique()
+trend <- years %>% group_by(source, fy) %>%
+  summarise(across(c(revenue_growth, ebit_margin, roic, fcf_margin),
+                   list(mid = ~median(.x, na.rm = TRUE), low = ~quantile(.x, .25, na.rm = TRUE), high = ~quantile(.x, .75, na.rm = TRUE), n = ~sum(is.finite(.x))),
+                   .names = "{.col}__{.fn}"), .groups = "drop") %>%
+  tidyr::pivot_longer(-c(source, fy), names_to = c("key", ".value"), names_sep = "__") %>%
+  filter(n >= 20) %>% left_join(indicators %>% select(key, label), by = "key")
+```
+
+## How it changed over the years
+
+```{r trend-chart, fig.alt=if (is.null(g)) "Too few years" else g$labels$alt}
+#| fig-height: 3.9
+g <- NULL
+if (nrow(trend) > 4) {
+  trend <- trend %>% mutate(label = factor(paste0(label, ", %"), paste0(indicators$label, ", %")), Source = source_names[source])
+  ends <- trend %>% group_by(Source, label) %>% slice_max(fy, n = 1) %>% ungroup()
+  g <- ggplot(trend, aes(fy, mid, colour = Source, fill = Source, linetype = Source)) +
+    geom_ribbon(aes(ymin = low, ymax = high), alpha = .15, colour = NA) +
+    geom_line(linewidth = .8) + geom_point(aes(shape = Source), size = 1.4) +
+    facet_wrap(~label, scales = "free_y") +
+    scale_colour_accessible() + scale_fill_accessible() + scale_linetype_accessible() + scale_shape_accessible() +
+    scale_x_continuous(breaks = function(l) { b <- seq(ceiling(l[1]), floor(l[2])); rev(rev(b)[seq(1, length(b), by = ceiling(length(b) / 6))]) }) +
+    labs(subtitle = "Median, and the middle half of companies as a band",
+         alt = paste0("Four line charts of the median by financial year, with the middle half as a band. Latest medians: ",
+                      paste0(ends$label, " ", ends$Source, " ", fmt(ends$mid, 1), " in ", ends$fy, collapse = "; "), ".")) +
+    theme_corporate_design(base_size = 9, axis.title = element_blank(), legend.key.width = grid::unit(2.2, "lines"))
+}
+if (!is.null(g)) g
+```
+
+*Shown where at least twenty companies state the figure. Growth compares a company with itself, so a company joining the lake does not count as growth.*
+
+## Who is strong on every side
+
+```{r board-text, results='asis'}
+cat("Each indicator is turned into a place from 0, the weakest, to 100, the strongest, and averaged by side; the score is the plain average of the sides. ",
+    "A company needs figures for at least ", max(1, length(group_order) - 1), " of the ", length(group_order), " sides, which ", nrow(board), " of ", nrow(firms), " have. ",
+    "It is a way of sorting accounts and **says nothing about whether a share is cheap**: no price enters it. The accounts of a good year sort high, and a company that grows fast by investing is marked down for it under quality.\n\n", sep = "")
+```
+
+```{r board}
+cells <- function(d) {
+  out <- data.frame(d$short, d$country, d$year, fmt(d$score))
+  for (g in group_order) out[[g]] <- fmt(d[[g]])
+  out$signs <- fmt(d$signs)
+  out
+}
+heads <- c("Company", "Filed", "Year", "Score", sub("Balance sheet", "Balance", sub("Profitability", "Margins", group_order)), "Signs")
+if (nrow(board)) md_table(cells(head(board, 15)), "lll" %>% paste0(strrep("r", length(heads) - 3)), heads)
+```
+
+### At the other end
+
+```{r board-low}
+if (nrow(board) > 40) md_table(cells(tail(board, 10) %>% arrange(score)), "lll" %>% paste0(strrep("r", length(heads) - 3)), heads)
+```
+
+## Four questions, asked together
+
+```{r screen-text, results='asis'}
+cat("Revenue growing by at least ", screen$revenue_cagr3, " % a year over three years; a return on invested capital of at least ", screen$roic,
+    " %; at least ", screen$fcf_to_profit, " % of profit arriving as free cash flow; net debt no more than ", screen$net_debt_to_ebitda,
+    " times EBITDA, or net cash; and no more than ", screen$signs, " warning sign. The limits stand at the top of the template.\n\n", sep = "")
+low_debt <- with(firms, ifelse(net_cash %in% TRUE, TRUE, net_debt_to_ebitda <= screen$net_debt_to_ebitda))
+tests <- data.frame(firms$revenue_cagr3 >= screen$revenue_cagr3, firms$roic >= screen$roic, firms$fcf_to_profit >= screen$fcf_to_profit,
+                    low_debt, firms$signs <= screen$signs)
+passed <- firms[rowSums(!as.matrix(tests) | is.na(tests)) == 0, ] %>% arrange(desc(roic))
+open <- sum(rowSums(is.na(tests)) > 0 & rowSums(!as.matrix(tests), na.rm = TRUE) == 0)
+cat("**", nrow(passed), "** companies meet all of it. ", open, " more fail nothing but lack a figure, and are not listed.\n\n", sep = "")
+if (nrow(passed)) {
+  d <- head(passed, 30)
+  cat(md_table(data.frame(d$short, d$country, d$year, fmt(d$revenue / mio), d$currency, fmt(d$revenue_cagr3, 1), fmt(d$roic, 1), fmt(d$ebit_margin, 1), fmt(d$fcf_to_profit),
+                          ifelse(d$net_cash %in% TRUE, "net cash", fmt(d$net_debt_to_ebitda, 1)), fmt(d$signs)), "lllrlrrrrrr",
+               c("Company", "Filed", "Year", "Revenue, m", "", "Growth", "ROIC", "Margin", "Cash", "Debt", "Signs")))
+  if (nrow(passed) > 30) cat("*", nrow(passed) - 30, " more are not shown.*\n\n", sep = "")
+}
+```
+
+## Whose figures raise questions
+
+```{r signs-table}
+t <- signs %>% transmute(label, question,
+  raised = vapply(sign, function(s) sum(latest[[paste0("sign_", s)]], na.rm = TRUE), numeric(1)),
+  tested = vapply(sign, function(s) sum(!is.na(latest[[paste0("sign_", s)]])), numeric(1))) %>%
+  filter(tested > 0) %>% mutate(share = 100 * raised / tested) %>% arrange(desc(share))
+md_table(data.frame(t$label, t$question, fmt(t$raised), fmt(t$tested), fmt(t$share)), "llrrr", c("Sign", "What is asked", "Raised", "Tested", "%"), wide = 2)
+```
+
+```{r signs-list, results='asis'}
+d <- latest %>% filter(signs >= 4) %>% arrange(desc(signs), name) %>% head(25)
+if (nrow(d)) {
+  cat("### Companies with four signs or more\n")
+  which_signs <- vapply(seq_len(nrow(d)), function(i) paste(tolower(signs$label[vapply(signs$sign, function(s) isTRUE(d[[paste0("sign_", s)]][i]), logical(1))]), collapse = "; "), "")
+  cat(md_table(data.frame(d$short, d$country, d$year, paste0(d$signs, " of ", d$signs_tested), which_signs), "lllll",
+               c("Company", "Filed", "Year", "Signs", "Which"), widths = c("auto", "auto", "auto", "auto", "1fr")))
+  cat("*A sign is a question to put to the company, not a finding against it. Several often have one cause, such as a write-down or an acquisition.*\n\n")
+}
+```
+
+{{< pagebreak >}}
+
+## How long an advantage lasts
+
+```{r persistence, results='asis'}
+# Companies are sorted into fifths each year within their source, and found
+# again three years later.
+later <- 3
+stay <- function(k) {
+  d <- years %>% filter(is.finite(.data[[k]])) %>% group_by(source, fy) %>% filter(n() >= 25) %>%
+    mutate(fifth = ntile(.data[[k]], 5)) %>% ungroup() %>% select(id, source, fy, fifth)
+  d %>% inner_join(d %>% transmute(id, fy = fy - later, then = fifth), by = c("id", "fy"))
+}
+keys <- c("ebit_margin", "roic", "revenue_growth", "fcf_margin", "accruals")
+t <- bind_rows(lapply(keys, function(k) {
+  d <- stay(k)
+  if (nrow(d) < 100) return(NULL)
+  r <- cor(d$fifth, d$then, method = "spearman")
+  data.frame(indicators$label[indicators$key == k], fmt(100 * mean(d$then[d$fifth == 5] == 5)), fmt(100 * mean(d$then[d$fifth == 5] <= 2)),
+             fmt(100 * mean(d$then[d$fifth == 1] == 1)), fmt(r, 2), fmt(nrow(d)))
+}))
+if (nrow(t)) {
+  cat("Companies are sorted into fifths each year and looked up again three years later. By chance 20 % would be found in the same fifth, and 40 % of the top in the lower two.\n")
+  cat(md_table(t, header = c("Sorted by", "Top fifth still there, %", "Fell to lower two, %", "Bottom fifth still there, %", "Rank correlation", "Pairs")))
+} else cat("*The lake holds too few companies over enough years for this.*\n\n")
+```
+
+```{r persistence-chart, fig.alt=if (is.null(g)) "Too few years" else g$labels$alt}
+#| fig-height: 2.7
+# The return on capital of each fifth in the years after it was formed.
+g <- NULL
+base <- years %>% filter(is.finite(roic)) %>% group_by(source, fy) %>% filter(n() >= 25) %>%
+  mutate(fifth = ntile(roic, 5)) %>% ungroup()
+if (nrow(base) >= 100) {
+  path <- bind_rows(lapply(0:5, function(h) base %>% select(id, fy, fifth) %>%
+    inner_join(years %>% transmute(id, fy = fy - h, roic), by = c("id", "fy")) %>% filter(is.finite(roic)) %>%
+    group_by(fifth) %>% summarise(mid = median(roic), n = n(), .groups = "drop") %>% mutate(after = h))) %>%
+    filter(n >= 20) %>% mutate(Fifth = factor(fifth, 5:1, c("Highest fifth", "Second", "Middle", "Fourth", "Lowest fifth")))
+  a <- path %>% group_by(Fifth) %>% summarise(t = paste0(Fifth[1], " from ", fmt(mid[after == 0], 1), " to ", fmt(mid[which.max(after)], 1), " after ", max(after), " years"))
+  g <- ggplot(path, aes(after, mid, colour = Fifth, linetype = Fifth, shape = Fifth)) +
+    geom_line(linewidth = .8) + geom_point(size = 1.6) + scale_colour_accessible() + scale_linetype_accessible() + scale_shape_accessible() +
+    labs(subtitle = "Median return on invested capital, %, by years after sorting",
+         alt = paste0("Line chart of the median return on invested capital of five groups after sorting. ", paste(a$t, collapse = "; "), ".")) +
+    theme_corporate_design(base_size = 9, axis.title = element_blank(), legend.key.width = grid::unit(2.2, "lines"))
+}
+if (!is.null(g)) g
+```
+
+### Is profit that came as cash worth more
+
+```{r accrual-test, results='asis'}
+# Sloan (1996) on this population: next year's return on assets on this year's
+# cash flow and accruals, each year with its own mean, and the standard errors
+# clustered by company.
+d <- years %>% arrange(id, period_end) %>% group_by(id) %>%
+  mutate(next_roa = ifelse(lead(consecutive) %in% TRUE, lead(roa), NA)) %>% ungroup() %>%
+  transmute(id, source, fy, next_roa, accrual = accruals, cash = roa - accruals) %>%
+  filter(if_all(c(next_roa, accrual, cash), is.finite)) %>%
+  group_by(source, fy) %>% filter(n() >= 20) %>% ungroup()
+if (nrow(d) >= 200) {
+  # The ends are drawn in to the first and last hundredth, as is usual with
+  # ratios, whose few extremes would decide the result.
+  trim <- function(x) pmin(pmax(x, quantile(x, .01)), quantile(x, .99))
+  d <- d %>% mutate(across(c(next_roa, accrual, cash), trim)) %>% group_by(source, fy) %>%
+    mutate(across(c(next_roa, accrual, cash), ~ .x - mean(.x))) %>% ungroup()
+  X <- as.matrix(d[c("cash", "accrual")]); y <- d$next_roa
+  bread <- solve(crossprod(X)); b <- drop(bread %*% crossprod(X, y)); e <- drop(y - X %*% b)
+  s <- rowsum(X * e, d$id); firms_n <- nrow(s)
+  V <- bread %*% crossprod(s) %*% bread * firms_n / (firms_n - 1)
+  gap <- b[["cash"]] - b[["accrual"]]; gap_se <- sqrt(V[1, 1] + V[2, 2] - 2 * V[1, 2])
+  cat("Of one point of return on assets that came as cash, **", fmt(b[["cash"]], 2), "** is still there a year later; of one that came as accruals, **", fmt(b[["accrual"]], 2),
+      "**. The difference of ", fmt(gap, 2), " has a standard error of ", fmt(gap_se, 2), if (abs(gap) > 1.96 * gap_se) ", so chance alone hardly explains it" else ", so chance could explain it",
+      ". Regression of next year's return on assets, ", fmt(nrow(d)), " years of ", firms_n, " companies, means of each year removed, errors clustered by company (after Sloan 1996).\n\n", sep = "")
+} else cat("*The lake holds too few consecutive years for this.*\n\n")
+```
+
+{{< pagebreak >}}
+
+## Banks
+
+```{r banks, results='asis'}
+b <- latest %>% filter(kind == "bank")
+if (nrow(b) >= 10) {
+  st <- fundamentals_strength(b, indicators)
+  use <- indicators %>% filter(kinds %in% c("all", "bank"), key %in% names(b))
+  t <- bind_rows(lapply(seq_len(nrow(use)), function(i) { k <- use$key[i]; n <- count(k, b); if (n < 10) return(NULL)
+    data.frame(paste0(use$label[i], ifelse(use$unit[i] == "%", ", %", "")), t(fmt(spread(b, k), use$digits[i])), fmt(n)) }))
+  cat("### How ", nrow(b), " banks are spread\n", sep = "")
+  cat(md_table(t, header = c("Banks", "10th", "25th", "Median", "75th", "90th", "Count")))
+  d <- b %>% filter(is.finite(assets)) %>% group_by(currency) %>% mutate(rank = rank(-assets)) %>% ungroup() %>%
+    filter(currency %in% c("EUR", "USD")) %>% arrange(currency, desc(assets)) %>% group_by(currency) %>% slice_head(n = 12) %>% ungroup()
+  cat("### The largest that report in euro and in dollar\n")
+  cat(md_table(data.frame(d$short, d$country, d$year, paste(d$currency, fmt(d$assets / 1e9)), fmt(d$roe, 1), fmt(d$roa, 2), fmt(d$equity_ratio, 1), fmt(d$nim, 2), fmt(d$cost_of_risk), fmt(d$loan_growth, 1)),
+               "lllrrrrrrr", c("Bank", "Filed", "Year", "Assets, billion", "ROE", "ROA", "Equity ratio", "NII/assets", "Risk cost, bp", "Loans")))
+  cat("*A parent and a subsidiary that both report appear both. Equity is book equity: neither source tags the regulatory ratios.*\n\n")
+} else cat("*Fewer than ten banks are held.*\n\n")
+```
+
+## What the figures rest on
+
+```{r coverage}
+use <- indicators %>% filter(kinds %in% c("all", "company"))
+t <- use %>% transmute(label, definition, esef = vapply(key, function(k) share(is.finite(firms[[k]][firms$source == "esef"])), numeric(1)),
+                       sec = vapply(key, function(k) share(is.finite(firms[[k]][firms$source == "sec"])), numeric(1)))
+md_table(data.frame(t$label, t$definition, fmt(t$esef), fmt(t$sec)), "llrr", c("Indicator", "How it is worked out", "ESEF, %", "SEC, %"), wide = 2)
+```
+
+The last two columns are the share of companies whose reports allow the figure. What is not tagged is left blank and never taken as nil, so an average is of those that tag. Companies that file in Europe and with the SEC count once, by their European report. Amounts stay in the currency of the report. Earlier share counts and earnings per share are adjusted for later splits.
+
+```{r export, results='asis'}
+if (nzchar(export_to)) {
+  dir.create(export_to, recursive = TRUE, showWarnings = FALSE)
+  amounts <- raw$catalogue %>% distinct(key, .keep_all = TRUE)
+  first <- c("id", "name", "source", "country", "kind", "framework", "currency", "fy", "period_end", "filing", "from_comparative", "scale_off")
+  sign_keys <- paste0("sign_", signs$sign)
+  built <- c(ebitda = "Operating result plus depreciation and amortisation", debt = "Borrowings and leases, or the nearest tagged; see debt_basis",
+             debt_basis = "Which tags the debt was read from", da_basis = "Which tags depreciation was read from", liquidity = "Cash and short-term investments",
+             net_debt = "Debt less liquidity", free_cash_flow = "Operating cash flow less investment, leases and interest under financing",
+             nopat = "Operating result after tax", invested_capital = "Equity plus net debt", eps_adj = "Diluted earnings per share, adjusted for later splits",
+             split_factor = "Factor by which later splits changed the share count", signs = "Warning signs raised", signs_tested = "Warning signs that could be tested")
+  first <- intersect(first, names(panel))
+  cols <- unique(c(first, intersect(amounts$key, names(panel)), intersect(names(built), names(panel)), intersect(indicators$key, names(panel)), sign_keys))
+  out <- panel %>% select(all_of(cols)) %>% arrange(source, id, period_end)
+  dictionary <- data.frame(column = cols) %>%
+    left_join(amounts %>% transmute(column = key, a = paste0(label, " (as tagged)")), by = "column") %>%
+    left_join(indicators %>% transmute(column = key, b = paste0(label, if_else(unit == "", "", paste0(", ", unit)), ". ", definition)), by = "column") %>%
+    left_join(signs %>% transmute(column = paste0("sign_", sign), c = paste0(label, ". ", question)), by = "column") %>%
+    mutate(meaning = coalesce(unname(built[column]), b, c, a, c(id = "LEI or central index key", name = "Name", source = "esef or sec", country = "Country", kind = "company, bank, insurer or real estate",
+             framework = "Accounting standards", currency = "Currency of the amounts", fy = "Financial year", period_end = "Last day of the year", filing = "The report read",
+             from_comparative = "Taken from the comparative figures of the next report", scale_off = "Tagged on another scale than the years around it")[column]))  %>% select(column, meaning)
+  write.csv(out, file.path(export_to, "financialreport-panel.csv"), row.names = FALSE, na = "", fileEncoding = "UTF-8")
+  write.csv(dictionary, file.path(export_to, "financialreport-panel-dictionary.csv"), row.names = FALSE, na = "", fileEncoding = "UTF-8")
+  cat("The panel behind this report, ", fmt(nrow(out)), " years of ", fmt(n_distinct(out$id)), " companies and ", length(cols), " columns, was written to `financialreport-panel.csv`, with a dictionary beside it.\n\n", sep = "")
+} else cat("Set `FINCOMMONS_EXPORT` to a directory to have the panel behind this report written there as a CSV file, with a dictionary of its columns.\n\n")
+cat("*", report_notice, " Compiled on ", format(Sys.Date(), "%d %B %Y"), ".*\n", sep = "")
+```

@@ -1,0 +1,618 @@
+---
+lang: en
+format:
+  typst:
+    pdf-standard: ua-1
+    papersize: a4
+    fontsize: 9pt
+    margin:
+      top: 2.1cm
+      bottom: 1.9cm
+      left: 1.7cm
+      right: 1.7cm
+    mainfont: "Segoe UI"
+    section-numbering: ""
+brand:
+  color:
+    palette:
+      paper: "#FFFFFF"
+      ink: "#22282E"
+      ink-soft: "#5C666F"
+      red: "#C10016"
+      blue: "#0F4C81"
+    background: paper
+    foreground: ink
+    primary: blue
+  typography:
+    headings:
+      weight: bold
+      color: red
+knitr:
+  opts_chunk:
+    echo: false
+    message: false
+    warning: false
+    dev: "ragg_png"
+    dev.args: {bg: "white"}
+    dpi: 300
+    fig-width: 6.8
+    fig-height: 2.6
+execute:
+  # A chunk that fails stops the render, so a report over a lake it could not
+  # read never comes out as a PDF of error messages with exit code 0.
+  error: false
+---
+
+```{r setup}
+# --------------------------------------------------------------------------
+# What to set for a report
+# --------------------------------------------------------------------------
+
+# One company, from its annual reports, for a reader who has to judge it: what
+# grew, what it earns on its capital, whether profit arrives as cash, what the
+# debt asks of it, which figures to question, and where it stands among others.
+#
+#   FINCOMMONS_CONFIG=/path/to/paths.yaml FINCOMMONS_ISSUER=<LEI or CIK> \
+#     quarto render financialreport-investor-report.qmd
+#
+# A template copied out of the package needs FINCOMMONS_PACKAGE, the directory
+# of the installed package, to find the scripts it shares with other reports.
+config_path <- Sys.getenv("FINCOMMONS_CONFIG", "paths.yaml")
+
+# An LEI reads the esef module and a central index key the sec module.
+issuer <- toupper(trimws(Sys.getenv("FINCOMMONS_ISSUER", "529900ZAXBMQDIWPNB72")))
+if (grepl("^[0-9]{1,10}$", issuer)) issuer <- sprintf("%010.0f", as.numeric(issuer))
+if (!grepl("^([A-Z0-9]{20}|[0-9]{10})$", issuer)) {
+  stop("The issuer is given as \"", issuer, "\", which is neither an LEI of ",
+       "twenty characters nor a central index key of up to ten digits.")
+}
+source_of <- if (nchar(issuer) == 20) "esef" else "sec"
+
+# The companies it is compared with, by LEI or CIK and separated by commas.
+# Left empty, every company of the same kind and the same source is taken:
+# neither source carries an industry, so that is a market and not a sector.
+peers_set <- toupper(trimws(strsplit(Sys.getenv("FINCOMMONS_PEERS", ""), ",")[[1]]))
+peers_set <- peers_set[nzchar(peers_set)]
+peers_set <- ifelse(grepl("^[0-9]{1,10}$", peers_set),
+                    formatC(suppressWarnings(as.numeric(peers_set)), width = 10, flag = "0", format = "f", digits = 0),
+                    peers_set)
+
+# The most financial years shown.
+n_years <- as.integer(Sys.getenv("FINCOMMONS_YEARS", "8"))
+
+shared <- function(name) {
+  at <- c(name, file.path("..", "..", "..", "templates", name),
+          file.path(Sys.getenv("FINCOMMONS_PACKAGE"), "templates", name))
+  at <- at[file.exists(at)]
+  if (length(at) == 0) stop("The script ", name, " was not found; set FINCOMMONS_PACKAGE.")
+  at[1]
+}
+invisible(Sys.setlocale("LC_TIME", "C"))
+for (name in c("r-corporate-design-functions-ggplot2.R", "r-fundamentals.R",
+               "r-report-helpers.R")) source(shared(name))
+
+# --------------------------------------------------------------------------
+# The figures
+# --------------------------------------------------------------------------
+raw <- fundamentals_read(config_path, unique(c(source_of, if (any(nchar(peers_set) == 20)) "esef",
+                                               if (any(nchar(peers_set) == 10)) "sec")))
+if (!issuer %in% raw$facts$id) {
+  stop("The lake holds no facts of ", issuer, ". Collect its reports with the ",
+       source_of, " module first.")
+}
+panel <- fundamentals_flag(fundamentals_derive(fundamentals_annual(raw)))
+own <- panel %>% filter(id == issuer) %>% arrange(period_end)
+if (nrow(own) == 0) stop("No annual report of ", issuer, " could be read.")
+own <- own %>% slice_tail(n = n_years)
+cur <- as.list(own[nrow(own), ])
+prv <- if (nrow(own) > 1) as.list(own[nrow(own) - 1, ]) else NULL
+kind <- cur$kind
+lender <- kind %in% c("bank", "insurer")
+money <- paste(cur$currency, "million")
+mio <- 1e6
+last_reported <- !cur$from_comparative
+
+# The latest year of every other company that ended in the eighteen months up
+# to this one's, so that a year is set beside the same stretch of time.
+peers <- panel %>%
+  filter(id != issuer, !scale_off, !from_comparative,
+         period_end <= cur$period_end + 183, period_end > cur$period_end - 366) %>%
+  group_by(id) %>% slice_max(period_end, n = 1, with_ties = FALSE) %>% ungroup()
+peers <- if (length(peers_set)) peers %>% filter(id %in% peers_set) else
+  peers %>% filter(source == source_of, kind == cur$kind)
+peers <- fundamentals_unique(peers)
+peers <- peers %>% filter(!(name == cur$name))
+
+indicators <- fundamentals_indicators() %>%
+  filter(kinds == "all" | kinds == kind | (kind == "real estate" & kinds == "company"))
+standing <- indicators %>% mutate(
+  value = vapply(key, function(k) as.numeric(cur[[k]]), numeric(1)),
+  n = vapply(key, function(k) sum(is.finite(peers[[k]])), numeric(1)),
+  q1 = vapply(key, function(k) quantile(peers[[k]], .25, na.rm = TRUE, names = FALSE), numeric(1)),
+  median = vapply(key, function(k) median(peers[[k]], na.rm = TRUE), numeric(1)),
+  q3 = vapply(key, function(k) quantile(peers[[k]], .75, na.rm = TRUE, names = FALSE), numeric(1)),
+  rank = vapply(key, function(k) percentile_in(as.numeric(cur[[k]]), peers[[k]]), numeric(1)))
+few <- standing$n < 5
+standing$q1[few] <- standing$median[few] <- standing$q3[few] <- NA
+```
+
+```{r head, results='asis'}
+typst_document_title(paste0("Investor report, ", cur$name, ", ", cur$year))
+regime <- if (source_of == "esef") "ESEF annual reports, filings.xbrl.org" else
+  "annual and quarterly reports to the U.S. Securities and Exchange Commission, data.sec.gov"
+report_head("Investor report", cur$name,
+            paste0(c(bank = "Bank", insurer = "Insurer", company = "Company",
+                     `real estate` = "Real estate company")[[kind]], " · ", cur$country, " · ", issuer,
+                   " · financial year ", cur$year, ", to ", format(cur$period_end, "%d %B %Y"),
+                   " · ", cur$framework, " · ", cur$currency),
+            paste("Investor report ·", cur$year),
+            paste0("Source: ", regime, ". Own calculations."))
+```
+
+```{r findings}
+# --------------------------------------------------------------------------
+# What stands out, in words. Every sentence is a comparison the tables below
+# hold, chosen by rules and never by the name of the company.
+# --------------------------------------------------------------------------
+say <- character(0)
+add <- function(...) say <<- c(say, paste0(...))
+has <- function(...) all(vapply(list(...), function(x) length(x) == 1 && is.finite(x), logical(1)))
+place <- function(k) {
+  r <- standing$rank[standing$key == k]
+  if (length(r) == 0 || is.na(r)) return("")
+  paste0(", above ", fmt(r), " % of the ", standing$n[standing$key == k], " companies compared")
+}
+if (!lender) {
+  if (has(cur$revenue_growth, cur$ebit_margin)) {
+    add("**Growth.** Revenue ", if (cur$revenue_growth >= 0) "rose" else "fell", " by ",
+        fmt(abs(cur$revenue_growth), 1), " % to ", fmt(cur$revenue / mio), " ", money,
+        if (has(cur$revenue_cagr3)) paste0("; over three years it changed by ", fmt_signed(cur$revenue_cagr3), " % a year"), ". ",
+        "The operating margin was ", fmt(cur$ebit_margin, 1), " %",
+        if (!is.null(prv) && has(prv$ebit_margin)) paste0(", after ", fmt(prv$ebit_margin, 1), " % the year before"),
+        place("ebit_margin"), ".")
+  }
+  if (has(cur$roic)) {
+    add("**Returns.** The company earned ", fmt(cur$roic, 1), " % after tax on the capital invested in it",
+        place("roic"),
+        if (has(cur$roic_incremental)) paste0(". The capital added over three years earned ",
+                                               fmt(cur$roic_incremental, 1), " %"), ".")
+  }
+  if (has(cur$free_cash_flow, cur$profit)) {
+    add("**Cash.** Free cash flow was ", fmt(cur$free_cash_flow / mio), " ", money, " against a profit of ",
+        fmt(cur$profit / mio),
+        if (has(cur$fcf3, cur$profit3) && cur$profit3 > 0) paste0("; over three years ", fmt(100 * cur$fcf3 / cur$profit3),
+                                                " % of profit became free cash flow"), ".")
+  }
+  if (has(cur$net_debt)) {
+    add("**Debt.** ", if (cur$net_debt < 0) paste0("Cash and short-term investments exceed debt by ", fmt(-cur$net_debt / mio), " ", money)
+        else paste0("Net debt was ", fmt(cur$net_debt / mio), " ", money,
+                    if (has(cur$net_debt_to_ebitda)) paste0(", ", fmt(cur$net_debt_to_ebitda, 1), " times EBITDA")),
+        if (has(cur$interest_cover)) paste0("; the operating result covers finance costs ", fmt(cur$interest_cover, 1), " times"), ".")
+  } else {
+    add("**Debt.** The borrowings could not be found under a tag of the taxonomy, so no net debt is shown. It is not nil.")
+  }
+} else {
+  if (has(cur$roe)) add("**Returns.** The return on equity was ", fmt(cur$roe, 1), " %",
+                        if (!is.null(prv) && has(prv$roe)) paste0(", after ", fmt(prv$roe, 1), " % the year before"),
+                        place("roe"), ".")
+  if (has(cur$net_interest_income)) add("**Income.** Net interest income was ", fmt(cur$net_interest_income / mio), " ", money,
+      if (!is.null(prv) && has(prv$net_interest_income) && prv$net_interest_income > 0)
+        paste0(", ", fmt_signed(100 * (cur$net_interest_income / prv$net_interest_income - 1)), " % on the year before"),
+      if (has(cur$nim)) paste0(", or ", fmt(cur$nim, 2), " % of total assets"), ".")
+  if (has(cur$cost_of_risk)) add("**Credit losses.** Impairment took ", fmt(cur$cost_of_risk), " basis points of customer loans", place("cost_of_risk"), ".")
+  if (has(cur$equity_ratio)) add("**Capital.** Equity was ", fmt(cur$equity_ratio, 1), " % of total assets", place("equity_ratio"),
+                                 ". This is book equity, not regulatory capital.")
+}
+signs <- fundamentals_signs() %>% mutate(
+  now = vapply(sign, function(s) as.logical(cur[[paste0("sign_", s)]]), logical(1)),
+  before = vapply(sign, function(s) if (is.null(prv)) NA else as.logical(prv[[paste0("sign_", s)]]), logical(1)))
+raised <- signs %>% filter(now %in% TRUE)
+```
+
+## What stands out
+
+`r paste(say, collapse = "\n\n")`
+
+`r if (cur$scale_off) "**The latest report appears to be tagged on the wrong scale, a thousand times off the next one. Its amounts are not to be relied on.**"`
+
+`r if (nrow(raised)) paste0("**Questions to ask** (", nrow(raised), " of ", sum(!is.na(signs$now)), " warning signs tested): ", paste(tolower(substr(raised$label, 1, 1)), substring(raised$label, 2), sep = "", collapse = "; "), ". Page \"Can the figures be trusted\" shows each.") else paste0("**None of the ", sum(!is.na(signs$now)), " warning signs that could be tested** is raised.")`
+
+```{r summary}
+summary_spec <- if (!lender) line_spec(
+  "revenue", paste0("Revenue, ", money), 0, mio, "ebitda", paste0("EBITDA, ", money), 0, mio,
+  "ebit", paste0("Operating result, ", money), 0, mio, "profit", paste0("Profit, ", money), 0, mio,
+  "free_cash_flow", paste0("Free cash flow, ", money), 0, mio,
+  "net_debt", paste0("Net debt, ", money), 0, mio,
+  "eps_adj", paste0("Earnings per share, diluted, ", cur$currency), 2, 1,
+  "ebit_margin", "Operating margin, %", 1, 1, "roic", "Return on invested capital, %", 1, 1,
+  "roe", "Return on equity, %", 1, 1, "net_debt_to_ebitda", "Net debt to EBITDA", 1, 1,
+  "equity_ratio", "Equity ratio, %", 1, 1, "signs", "Warning signs raised", 0, 1
+) else line_spec(
+  "assets", paste0("Total assets, ", money), 0, mio, "equity", paste0("Equity, ", money), 0, mio,
+  "net_interest_income", paste0("Net interest income, ", money), 0, mio,
+  "insurance_revenue", paste0("Insurance revenue, ", money), 0, mio,
+  "insurance_result", paste0("Insurance service result, ", money), 0, mio,
+  "profit", paste0("Profit, ", money), 0, mio,
+  "eps_adj", paste0("Earnings per share, diluted, ", cur$currency), 2, 1,
+  "roe", "Return on equity, %", 1, 1, "roa", "Return on assets, %", 2, 1,
+  "equity_ratio", "Equity ratio, %", 1, 1, "signs", "Warning signs raised", 0, 1)
+if (kind == "bank") summary_spec <- summary_spec %>% filter(!startsWith(key, "insurance"))
+if (kind == "insurer") summary_spec <- summary_spec %>% filter(key != "net_interest_income")
+year_table(own %>% slice_tail(n = 6), summary_spec)
+```
+
+```{r scorecard, results='asis'}
+# Where the company stands on each side of the analysis, among those it is
+# compared with: the average place of the indicators below.
+pool <- bind_rows(peers, own[nrow(own), ])
+card <- fundamentals_strength(pool, indicators)
+if (nrow(card)) card <- fundamentals_groups(card) %>% filter(id == issuer) %>%
+  mutate(group = factor(group, unique(indicators$group))) %>% arrange(group)
+if (nrow(card)) {
+  about <- c(Growth = "Is it growing", Profitability = "What it keeps of its revenue", Returns = "What it earns on capital and assets",
+             Cash = "Whether profit arrives as cash", `Balance sheet` = "What it owes and can carry",
+             Quality = "Restraint in accruals, assets and shares", Bank = "Interest margin and credit losses", Insurer = "Insurance service margin")
+  cat("### Strength among ", nrow(peers), " companies compared\n", sep = "")
+  bar <- vapply(card$score, function(v) paste0(strrep("\u25a0", round(v / 10)), strrep("\u25a1", 10 - round(v / 10))), "")
+  cat(md_table(data.frame(as.character(card$group), about[as.character(card$group)], bar, fmt(card$score), paste(card$n, "of", card$of)), "lllrr",
+               c("", "Asked", "0 weakest, 100 strongest", "Score", "Indicators"), wide = 2))
+}
+```
+
+```{r comparative-note, results='asis'}
+if (any(own$from_comparative)) cat("*", paste(own$year[own$from_comparative], collapse = ", "),
+  ": from the comparative figures of the following year's report, the company's own report of that year not being held.*\n", sep = "")
+```
+
+{{< pagebreak >}}
+
+## Growth and margins
+
+```{r growth-chart, fig.alt=if (is.null(g)) "No figures" else g$labels$alt}
+#| fig-height: 2.5
+g <- if (!lender) chart_years(own, c("revenue", "ebit", "free_cash_flow"),
+                 c("Revenue", "Operating result", "Free cash flow"), money, "bar", mio, 0,
+                 paste0("Bar charts by financial year, ", money)) else
+  chart_years(own, c("assets", "equity", "profit"), c("Total assets", "Equity", "Profit"), money, "bar", mio, 0,
+              paste0("Bar charts by financial year, ", money))
+if (!is.null(g)) g
+```
+
+```{r growth-table}
+if (!lender) {
+  year_table(own, line_spec(
+    "revenue_growth", "Revenue growth, %", 1, 1, "revenue_cagr3", "Revenue growth, 3 years, % a year", 1, 1,
+    "ebit_growth", "Operating result growth, %", 1, 1, "eps_growth", "Earnings per share growth, %", 1, 1,
+    "gross_margin", "Gross margin, %", 1, 1, "ebitda_margin", "EBITDA margin, %", 1, 1,
+    "ebit_margin", "Operating margin, %", 1, 1, "net_margin", "Net margin, %", 1, 1,
+    "employee_ratio", "Employee expense to revenue, %", 1, 1, "rd_ratio", "Research to revenue, %", 1, 1,
+    "tax_rate", "Tax rate, %", 1, 1))
+} else {
+  own <- own %>% mutate(nii_growth = 100 * (net_interest_income / ifelse(consecutive, lag(net_interest_income), NA) - 1))
+  year_table(own, line_spec(
+    "nii_growth", "Net interest income growth, %", 1, 1, "asset_growth", "Asset growth, %", 1, 1,
+    "loan_growth", "Loan growth, %", 1, 1, "deposit_growth", "Deposit growth, %", 1, 1,
+    "nim", "Net interest income to assets, %", 2, 1, "cost_of_risk", "Impairment to loans, basis points", 0, 1,
+    "loans_to_deposits", "Loans to deposits, %", 0, 1, "insurance_margin", "Insurance service margin, %", 1, 1,
+    "eps_growth", "Earnings per share growth, %", 1, 1, "tax_rate", "Tax rate, %", 1, 1) %>%
+      filter(!(kind == "insurer" & key %in% c("nii_growth", "loan_growth", "deposit_growth", "nim", "cost_of_risk", "loans_to_deposits")),
+             !(kind == "bank" & key == "insurance_margin")))
+}
+```
+
+```{r leverage-operating, results='asis', eval=!lender}
+# How much of a change in revenue reaches the operating result. Two years with
+# almost the same revenue say nothing about it.
+d <- own %>% filter(is.finite(revenue), revenue > 0, is.finite(ebit))
+if (nrow(d) >= 2) {
+  a <- d[1, ]; b <- d[nrow(d), ]
+  if (abs(b$revenue / a$revenue - 1) > 0.05) {
+    cat("From ", a$year, " to ", b$year, " revenue changed by ", fmt_signed((b$revenue - a$revenue) / mio, 0),
+        " and the operating result by ", fmt_signed((b$ebit - a$ebit) / mio, 0), " ", money, ": **",
+        fmt(100 * (b$ebit - a$ebit) / (b$revenue - a$revenue), 1), "** of every 100 of ",
+        if (b$revenue > a$revenue) "added" else "lost", " revenue reached the operating result, against an operating margin of ",
+        fmt(a$ebit_margin, 1), " % at the start.\n\n", sep = "")
+  }
+}
+```
+
+```{r quarters, results='asis', eval=source_of == "sec" && !lender}
+# The quarters since the last annual report, and the twelve months up to each.
+q <- fundamentals_quarters(list(filings = raw$filings %>% filter(id == issuer),
+                                facts = raw$facts %>% filter(id == issuer), catalogue = raw$catalogue))
+ends <- sort(unique(q$period_end[q$key %in% c("revenue", "ebit") & !is.na(q$quarter)]))
+ends <- tail(ends, 6)
+if (length(ends) >= 2) {
+  cell <- function(k, what, at, by = mio, digits = 0) {
+    v <- vapply(at, function(e) { x <- q[[what]][q$key == k & q$period_end == e]; if (length(x)) x[1] else NA_real_ }, numeric(1))
+    list(raw = v, text = fmt(v / by, digits))
+  }
+  rows <- list()
+  put <- function(label, text) rows[[length(rows) + 1]] <<- c(label, text)
+  rev <- cell("revenue", "quarter", ends); ebit <- cell("ebit", "quarter", ends)
+  year_ago <- vapply(ends, function(e) {
+    x <- q %>% filter(key == "revenue", abs(as.numeric(as.Date(e, origin = "1970-01-01") - period_end) - 364) <= 10)
+    if (nrow(x)) x$quarter[1] else NA_real_ }, numeric(1))
+  put("Revenue, quarter", rev$text)
+  put("on the same quarter a year before, %", fmt_signed(100 * (rev$raw / year_ago - 1)))
+  put("Operating margin, quarter, %", fmt(100 * ebit$raw / rev$raw, 1))
+  put("Revenue, twelve months", cell("revenue", "ttm", ends)$text)
+  put("Operating result, twelve months", cell("ebit", "ttm", ends)$text)
+  put("Profit, twelve months", cell("profit", "ttm", ends)$text)
+  put("Operating cash flow, twelve months", cell("operating_cash_flow", "ttm", ends)$text)
+  t <- as.data.frame(do.call(rbind, rows))
+  cat("### The latest quarters\n\n")
+  cat(md_table(t, header = c(money, format(as.Date(ends, origin = "1970-01-01"), "%b %Y"))), sep = "\n")
+  cat("\n\n*A fourth quarter is the year less nine months. Twelve months are the last year plus this year so far, less the same months of the year before.*\n\n")
+}
+```
+
+```{r returns-title, results='asis'}
+cat(if (!lender) "## What the capital earns\n" else "## What the equity earns\n")
+```
+
+```{r returns-chart, fig.alt=if (is.null(g)) "No figures" else g$labels$alt}
+#| fig-height: 2.4
+g <- if (!lender) chart_years(own, c("roic", "roe", "ebit_margin"),
+       c("Return on invested capital", "Return on equity", "Operating margin"), "%", "line", 1, 0, "Line chart by financial year, per cent") else
+  chart_years(own, c("roe", "equity_ratio"), c("Return on equity", "Equity ratio"), "%", "line", 1, 0, "Line chart by financial year, per cent")
+if (!is.null(g)) g
+```
+
+```{r returns-table}
+own <- own %>% mutate(leverage_multiple = ifelse(equity_owners > 0, assets / equity_owners, NA),
+                      tangible = equity_owners - goodwill_and_intangibles,
+                      nopat_margin = ifelse(revenue > 0, 100 * nopat / revenue, NA))
+if (!lender) year_table(own, line_spec(
+  "nopat_margin", "Operating margin after tax, %", 1, 1, "capital_turnover", "Revenue to invested capital", 2, 1,
+  "roic", "Return on invested capital, %", 1, 1, "roic_incremental", "Return on capital added in 3 years, %", 1, 1,
+  "gross_profitability", "Gross profit to assets, %", 1, 1, "asset_turnover", "Revenue to total assets", 2, 1,
+  "invested_capital", paste0("Invested capital, ", money), 0, mio)) else year_table(own, line_spec(
+  "roa", "Return on assets, %", 2, 1, "leverage_multiple", "Assets to equity", 1, 1,
+  "roe", "Return on equity, %", 1, 1, "equity_owners", paste0("Equity of the owners, ", money), 0, mio,
+  "tangible", paste0("without goodwill and intangibles, ", money), 0, mio))
+```
+
+```{r cash, results='asis', eval=!lender}
+cat("{{< pagebreak >}}\n\n## Does profit arrive as cash, and where does it go\n\n")
+```
+
+```{r cash-table, eval=!lender}
+own <- own %>% mutate(
+  minus_capex = -capex, minus_lease = -(coalesce(lease_payments, 0) + coalesce(interest_paid_financing, 0)),
+  minus_lease = ifelse(minus_lease == 0, NA, minus_lease),
+  fcf_after_sbc = free_cash_flow - share_compensation)
+year_table(own, line_spec(
+  "ebitda", "EBITDA", 0, mio, "operating_cash_flow", "Operating cash flow", 0, mio,
+  "minus_capex", "less investment", 0, mio, "minus_lease", "less leases and interest shown under financing", 0, mio,
+  "free_cash_flow", "Free cash flow", 0, mio, "fcf_after_sbc", "after share-based pay", 0, mio,
+  "cash_conversion", "Operating cash flow to EBITDA, %", 0, 1, "fcf_to_profit", "Free cash flow to profit, %", 0, 1,
+  "capex_ratio", "Investment to revenue, %", 1, 1, "capex_to_da", "Investment to depreciation", 2, 1,
+  "receivable_days", "Days of receivables", 0, 1, "inventory_days", "Days of inventory", 0, 1,
+  "payable_days", "Days of payables", 0, 1), money)
+```
+
+```{r uses, results='asis', eval=!lender}
+# Where the operating cash of the years shown went. The remainder is what the
+# lines cannot name: borrowing, repayment, the change in cash and all else.
+d <- own %>% filter(is.finite(operating_cash_flow), is.finite(capex))
+if (nrow(d) >= 2 && sum(d$operating_cash_flow) > 0) {
+  total <- sum(d$operating_cash_flow)
+  use <- c("Investment in fixed and intangible assets" = sum(d$capex),
+           "Leases and interest shown under financing" = -sum(d$minus_lease, na.rm = TRUE),
+           "Acquisitions, less disposals" = sum(d$net_acquisitions, na.rm = TRUE),
+           "Dividends" = sum(d$dividends_paid, na.rm = TRUE),
+           "Purchase of own shares" = sum(d$buybacks, na.rm = TRUE))
+  known <- c(TRUE, any(is.finite(d$minus_lease)), any(is.finite(d$net_acquisitions)), any(is.finite(d$dividends_paid)), any(is.finite(d$buybacks)))
+  rest <- total - sum(use)
+  t <- data.frame(use = names(use), amount = ifelse(known, fmt(use / mio), "not found"),
+                  share = ifelse(known, fmt(100 * use / total), "–"))
+  t <- rbind(t, data.frame(use = if (rest >= 0) "Left for debt, cash and everything else" else "Covered by debt, cash and everything else",
+                           amount = fmt(rest / mio), share = fmt(100 * rest / total)))
+  cat("### Where ", fmt(total / mio), " ", money, " of operating cash went, ", d$year[1], " to ", d$year[nrow(d)], "\n\n", sep = "")
+  cat(md_table(t, header = c("Use", money, "% of operating cash flow")), sep = "\n")
+  cat("\n\n")
+}
+```
+
+```{r debt, results='asis', eval=!lender}
+cat("## What the debt asks of the company\n\n")
+basis <- c("borrowings" = "The borrowings, current and non-current, are tagged in full.",
+  "non-current borrowings only" = "**Only non-current borrowings were found. The debt is at least this much.**",
+  "current borrowings only" = "**Only current borrowings were found. The debt is at least this much.**",
+  "other financial liabilities" = "The company tags no borrowings; its other financial liabilities are taken, which may hold more than debt.",
+  "no borrowings" = "No borrowings are tagged, none were raised or repaid in the year and finance costs are next to nothing: the company is taken to have none.",
+  "not found" = "**The borrowings stand under the company's own tags or none, so net debt and what rests on it are left blank.**")
+cat(basis[[cur$debt_basis]], "\n\n")
+```
+
+```{r debt-table, eval=!lender}
+own <- own %>% mutate(minus_liquidity = -liquidity, borrowings_shown = ifelse(is.na(debt), NA, borrowings))
+year_table(own, line_spec(
+  "borrowings_shown", "Borrowings", 0, mio, "leases", "Lease liabilities", 0, mio,
+  "minus_liquidity", "less cash and short-term investments", 0, mio, "net_debt", "Net debt", 0, mio,
+  "net_debt_to_ebitda", "Net debt to EBITDA", 1, 1, "interest_cover", "Interest cover", 1, 1,
+  "cost_of_debt", "Finance costs to average debt, %", 1, 1, "equity_ratio", "Equity ratio, %", 1, 1,
+  "current_ratio", "Current assets to current liabilities", 2, 1,
+  "goodwill_to_equity", "Goodwill and intangibles to equity, %", 0, 1), money)
+```
+
+```{r stress, results='asis', eval=!lender}
+# What it would take, from the figures of the latest year alone. No forecast:
+# the first line asks how far the result may fall, the others what a given
+# change would do with everything else as it was.
+cost <- if (has(cur$finance_costs)) cur$finance_costs else cur$interest_paid
+t <- list()
+if (has(cur$ebit, cost) && cost > 0 && cur$ebit > cost)
+  t[[1]] <- c("Fall in the operating result that leaves it equal to finance costs", paste0(fmt(100 * (1 - cost / cur$ebit)), " %"))
+if (has(cur$debt, cost, cur$ebit) && cur$debt > 0 && cur$ebit > 0)
+  t[[length(t) + 1]] <- c("Interest cover if all debt cost 2 percentage points more", fmt(cur$ebit / (cost + 0.02 * cur$debt), 1))
+if (has(cur$net_debt, cur$ebitda) && cur$net_debt > 0 && cur$ebitda > 0)
+  t[[length(t) + 1]] <- c("Net debt to EBITDA if EBITDA were 30 % lower", fmt(cur$net_debt / (0.7 * cur$ebitda), 1))
+if (has(cur$net_debt, cur$fcf3) && cur$net_debt > 0)
+  t[[length(t) + 1]] <- c("Years of free cash flow, average of three years, to repay net debt",
+                          if (cur$fcf3 > 0) fmt(3 * cur$net_debt / cur$fcf3, 1) else "none: free cash flow is below nil")
+if (has(cur$goodwill_and_intangibles, cur$equity, cur$assets) && cur$goodwill_and_intangibles > 0.05 * cur$equity && cur$equity > 0)
+  t[[length(t) + 1]] <- c("Equity ratio if a third of goodwill and intangibles were written off",
+       paste0(fmt(100 * (cur$equity - cur$goodwill_and_intangibles / 3) / (cur$assets - cur$goodwill_and_intangibles / 3), 1), " %"))
+if (length(t)) {
+  cat("### What it would take\n\n")
+  cat(md_table(as.data.frame(do.call(rbind, t)), header = c(paste("From the figures of", cur$year, "with all else unchanged"), "")), sep = "\n")
+  cat("\n\n")
+}
+due <- vapply(1:6, function(i) as.numeric(cur[[paste0("maturity_", i)]]), numeric(1))
+if (sum(is.finite(due)) >= 3) {
+  t <- as.data.frame(t(c("Debt falling due", fmt(due / mio))))
+  cat("### When the debt falls due\n\n")
+  cat(md_table(t, header = c(money, "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Later")), sep = "\n")
+  cat("\n\nCash and short-term investments were ", fmt(cur$liquidity / mio), " ", money, ".\n\n", sep = "")
+}
+```
+
+`r if (!lender) "{{< pagebreak >}}"`
+
+## Can the figures be trusted
+
+Each sign is a question to put to the company, not a verdict. A sign that could not be tested is marked as such, since a company that tags little must not look clean.
+
+```{r signs}
+word <- function(x) ifelse(is.na(x), "not tested", ifelse(x, "**raised**", "clear"))
+t <- signs %>% transmute(Sign = label, `What is asked` = question, now = word(now), before = word(before))
+if (lender) t <- t[!is.na(signs$now) | !is.na(signs$before), ]
+md_table(as.data.frame(t), "llll", c("Sign", "What is asked", cur$year, if (is.null(prv)) "–" else prv$year), wide = 2)
+```
+
+```{r quality-table}
+if (!lender) year_table(own, line_spec(
+  "accruals", "Profit less operating cash flow, % of assets", 1, 1,
+  "noa_ratio", "Net operating assets, % of assets a year before", 0, 1,
+  "receivable_gap", "Receivables growth less revenue growth, points", 1, 1,
+  "asset_growth", "Asset growth, %", 1, 1, "share_change", "Change in shares, %", 1, 1,
+  "sbc_ratio", "Share-based pay to revenue, %", 1, 1, "tax_rate", "Tax charged, % of pre-tax profit", 1, 1,
+  "cash_tax_rate", "Tax paid, % of pre-tax profit", 1, 1,
+  "f_score", "F-score, of nine", 0, 1, "z_score", "Z''-score", 1, 1, "m_score", "M-score", 2, 1)) else year_table(own, line_spec(
+  "share_change", "Change in shares, %", 1, 1, "asset_growth", "Asset growth, %", 1, 1,
+  "tax_rate", "Tax charged, % of pre-tax profit", 1, 1, "cash_tax_rate", "Tax paid, % of pre-tax profit", 1, 1,
+  "dividend_payout", "Dividends paid to profit, %", 0, 1))
+```
+
+```{r fscore, results='asis', eval=!lender}
+parts <- c(f_profit = "a profit", f_cash = "a positive operating cash flow", f_profit_up = "a higher return on assets",
+  f_accruals = "more cash than profit", f_leverage = "no more debt to assets", f_liquidity = "a higher current ratio",
+  f_shares = "no new shares", f_margin = "a higher margin", f_turnover = "a higher asset turnover")
+v <- vapply(names(parts), function(k) as.numeric(cur[[k]]), numeric(1))
+line <- function(label, x) if (length(x)) paste0(label, ": ", paste(x, collapse = ", "), ". ") else ""
+cat("The F-score's nine tests in ", cur$year, ". ", line("Passed", parts[v %in% 1]), line("Failed", parts[v %in% 0]),
+    line("Could not be tested", parts[is.na(v)]), "\n\n", sep = "")
+```
+
+### What later reports changed
+
+```{r restatements, results='asis'}
+r <- fundamentals_restatements(panel, 0.01) %>%
+  filter(id == issuer, period_end >= min(own$period_end)) %>%
+  inner_join(raw$catalogue %>% distinct(key, label, kind), by = "key") %>%
+  filter(kind == "flow" | key %in% c("assets", "equity", "cash"),
+         key %in% c("revenue", "gross_profit", "ebit", "profit", "profit_owners", "operating_cash_flow", "assets", "equity", "cash", "net_interest_income")) %>%
+  arrange(desc(period_end), desc(abs(change)))
+if (nrow(r)) {
+  shown <- head(r, 10)
+  cat(md_table(as.data.frame(shown %>% transmute(fy_name(period_end), label, fmt(value / mio), fmt(restated / mio), fmt_signed(100 * change))),
+               "llrrr", c("Year", "Line", paste("First reported,", money), "In the next report", "Change, %")), sep = "\n")
+  if (nrow(r) > 10) cat("\n\n*", nrow(r) - 10, " more are not shown.*", sep = "")
+  cat("\n\nA change may be a correction, a disposal moved out of continuing operations, or a new standard; the notes of the later report say which.\n\n")
+} else cat("No main line of the years shown was changed by more than 1 % in the report that followed", if (nrow(own) < 2) ", or no following report is held", ".\n\n", sep = "")
+```
+
+`r if (!lender) "{{< pagebreak >}}"`
+
+## Where it stands among others
+
+```{r peers-text, results='asis'}
+cat("The latest year is set beside **", nrow(peers), "** ",
+    if (length(peers_set)) "companies named for this report" else
+      paste0(c(company = "companies that are neither banks, insurers nor property companies", bank = "banks", insurer = "insurers", `real estate` = "property companies")[[kind]],
+             " of the same source"),
+    ", each with its own latest year ending between ", format(cur$period_end - 365, "%B %Y"), " and ", format(cur$period_end + 183, "%B %Y"), ". ",
+    if (!length(peers_set)) "**Neither source states an industry, so this is a market and not a sector**; name competitors in `FINCOMMONS_PEERS` for a closer comparison. ",
+    if (length(peers_set) && nrow(peers) <= 5) "Each is shown with its own figures, in the terms of its own accounting standards.\n\n" else "The last column is the share of them the company stands above. It takes ten figures to give that share, and five to give the quarters and the median.\n\n", sep = "")
+```
+
+```{r peers-table}
+# A handful of competitors named by the reader is shown one by one; quarters
+# and a median are for a crowd.
+named <- length(peers_set) > 0 && nrow(peers) <= 5
+if (named) {
+  short <- function(x) sub("[ ,]+$", "", substr(gsub("[,.]? *(inc|corp|corporation|n\\.v|plc|ag|se|s\\.a|ltd)\\.?$", "", x, ignore.case = TRUE), 1, 16))
+  t <- standing %>% filter(is.finite(value) | n > 0)
+  columns <- lapply(seq_len(nrow(peers)), function(i) {
+    fmt(vapply(t$key, function(k) as.numeric(peers[[k]][i]), numeric(1)), t$digits)
+  })
+  shown <- data.frame(paste0(t$label, ifelse(t$unit == "%", ", %", "")), fmt(t$value, t$digits), columns)
+  out <- md_table(shown, header = c("Indicator", short(cur$name), paste(short(peers$name), peers$year)))
+} else {
+t <- standing %>% filter(is.finite(value) | n >= 10) %>%
+  transmute(Indicator = paste0(label, ifelse(unit %in% c("%"), ", %", "")),
+            own = fmt(value, digits), q1 = fmt(q1, digits), median = fmt(median, digits), q3 = fmt(q3, digits),
+            n = fmt(n), above = fmt(rank))
+out <- md_table(as.data.frame(t), header = c("Indicator", "Company", "Lowest 25 %", "Median", "Top 25 %", "Count", "Above, %"))
+}
+out
+```
+
+```{r peers-chart, fig.alt=if (is.null(g)) "Too few companies to compare" else g$labels$alt}
+#| fig-height: 2.7
+d <- standing %>% filter(is.finite(rank), better != 0) %>%
+  mutate(strength = ifelse(better > 0, rank, 100 - rank)) %>%
+  arrange(strength) %>% mutate(label = factor(label, label))
+if (nrow(d) > 18) d <- d %>% filter(row_number() <= 9 | row_number() > n() - 9)
+g <- if (nrow(d) == 0) NULL else ggplot(d, aes(strength, label)) +
+  geom_vline(xintercept = 50, colour = design_colours()[["ink_soft"]], linewidth = .4) +
+  geom_segment(aes(x = 50, xend = strength, yend = label), colour = palette_accessible[1], linewidth = .7) +
+  geom_point(size = 2, colour = palette_accessible[1]) +
+  scale_x_continuous(limits = c(0, 100), breaks = c(0, 25, 50, 75, 100)) +
+  labs(subtitle = "Weaker than most (0) to stronger than most (100)",
+       alt = paste0("Position among the companies compared, from weakest at 0 to strongest at 100. ",
+                    paste0(d$label, " ", fmt(d$strength), collapse = "; "), ".")) +
+  theme_corporate_design(base_size = 8.5, grid = "x", axis.title = element_blank())
+if (!is.null(g)) g
+```
+
+{{< pagebreak >}}
+
+## What the figures rest on
+
+```{r provenance}
+lines <- c("revenue", "ebit", "da_income", "da_cashflow", "da_impairment", "finance_costs", "profit", "profit_owners", "operating_cash_flow", "capex_combined", "capex_ppe",
+           "capex_intangibles", "lease_payments", "dividends_paid", "buybacks", "assets", "equity", "cash", "debt_total", "debt_noncurrent", "debt_current", "debt_current_part",
+           "debt_short", "debt_long_all", "otherfin_noncurrent", "otherfin_current", "lease_total", "lease_noncurrent", "lease_current", "receivables", "goodwill",
+           "net_interest_income", "credit_losses", "loans_customers", "deposits_customers", "insurance_revenue", "insurance_result")
+t <- attr(panel, "long") %>% filter(id == issuer, period_end == cur$period_end, key %in% lines) %>%
+  inner_join(raw$catalogue %>% distinct(key, label), by = "key") %>%
+  arrange(match(key, lines)) %>%
+  transmute(label, concept = paste0("`", concept, "`"), value = fmt(value / mio))
+md_table(as.data.frame(t), "llr", c(paste("Line,", cur$year), "Read from the tag", money), widths = c("2fr", "3fr", "auto"))
+```
+
+```{r notes, results='asis'}
+notes <- c(
+  if (!lender && isTRUE(cur$ebit_derived)) "The company tags no operating result. It is worked out as profit before tax plus finance costs less finance income, which leaves the result of associates in it.",
+  if (!lender && cur$da_basis == "with impairment") "Depreciation and amortisation are tagged together with impairment, so EBITDA is before impairment too.",
+  if (!lender && cur$da_basis == "none") "No depreciation is tagged, so EBITDA and what rests on it are blank.",
+  if (isTRUE(cur$split_factor != 1) || any(own$split_factor != 1)) "Per-share figures of earlier years are adjusted for later share splits, read from the share counts and earnings per share later reports give for the same year.",
+  if (cur$framework == "US-GAAP" && !lender) "Under US GAAP the cost of operating leases stands above EBITDA, and under IFRS below it: an EBITDA of one is not comparable with one of the other.",
+  if (!lender && any(own$liquid_basis == "notes")) paste0("In ", paste(own$year[own$liquid_basis == "notes"], collapse = ", "), " the balance sheet line for short-term investments is not tagged. The securities available for sale in the notes stand in, which may include some counted as cash."),
+  if (!lender && any(own$capex_from_later)) paste0("The investment of ", paste(own$year[own$capex_from_later], collapse = ", "), " is taken from a later report, which states it beside its own year; the report of the year itself tags none."),
+  if (!lender && any(own$liquid_basis == "not found")) "Where short-term investments were tagged the year before and are not found, net debt is left blank.",
+  if (any(own$insurance_mixed)) paste0("In ", paste(own$year[own$insurance_mixed], collapse = ", "), " the insurance service result is tagged above the insurance revenue it is earned on. The two tags are taken to be the wrong way round and are exchanged."),
+  "A figure is what the company's own report of the year states; a figure not tagged is left blank and never taken as nil.")
+cat(paste0("- ", notes, collapse = "\n"), "\n\n")
+d <- indicators
+cat("### How each indicator is worked out\n\n",
+    "```{=typst}\n#[#set text(size: 7.5pt)\n#set par(leading: 0.5em)\n```\n\n",
+    paste0("**", d$label, ".** ", d$definition, collapse = " "),
+    "\n\n```{=typst}\n]\n```\n\n", sep = "")
+filed <- raw$filings %>% filter(filing %in% own$filing) %>% arrange(desc(period_end))
+cat("### The reports read\n\n", paste0(format(filed$period_end, "%d %b %Y"), " (", filed$form, ", `", filed$filing, "`)", collapse = "; "), ".\n\n", sep = "")
+cat("*", report_notice, " Compiled on ", format(Sys.Date(), "%d %B %Y"), ".*\n", sep = "")
+```

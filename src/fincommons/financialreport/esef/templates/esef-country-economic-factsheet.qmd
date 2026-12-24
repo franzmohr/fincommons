@@ -84,18 +84,23 @@ sum_currency <- "EUR"
 # The share of the best-covered year's issuers a year needs to be shown.
 min_coverage <- 0.5
 
-# How close two reports' total assets and revenue, and their equity, have to
-# be for the two to be taken as the same group reported twice, by a listed
-# holding and by its listed subsidiary. Heineken Holding's assets are 0.5 %
-# below Heineken's, and ING Groep's revenue 0.6 % above ING Bank's; equity
-# differs more, by the minorities and by what the holding holds besides.
-twin_tolerance <- 0.02
-twin_equity_tolerance <- 0.10
+# Pairs of issuers whose reports are one group, where the reports do not say
+# so themselves: "subsidiary<parent" by LEI, separated by commas. The
+# subsidiary is left out of every sum and median of a year both report.
+#
+#   FINCOMMONS_SAME_GROUP="LEI_OF_SUBSIDIARY<LEI_OF_PARENT"
+#
+# A parent that a report names under
+# NameOfParentEntity or NameOfUltimateParentOfGroup is found without it.
+same_group_pairs <- Sys.getenv("FINCOMMONS_SAME_GROUP", "")
 
 # The figures read, by concept of the IFRS taxonomy. A measure with two
 # concepts takes the first where the report tags it and the second where it
 # does not: revenue under IFRS 15 alone where the total is not tagged, the
-# parent's share of the result or of equity where the total is not.
+# parent's share of the result or of equity where the total is not. Cash
+# flows, dividends and investment are tagged in parts by some reports and as
+# a total by others, so their parts are read under keys of their own and put
+# together further down.
 measures <- tibble::tribble(
   ~measure,     ~concept,                                            ~rank, ~flow,
   "revenue",    "ifrs-full:Revenue",                                     1, TRUE,
@@ -106,12 +111,25 @@ measures <- tibble::tribble(
   "profit",     "ifrs-full:ProfitLossAttributableToOwnersOfParent",      2, TRUE,
   "staff",      "ifrs-full:EmployeeBenefitsExpense",                     1, TRUE,
   "ocf",        "ifrs-full:CashFlowsFromUsedInOperatingActivities",      1, TRUE,
-  "dividends",  "ifrs-full:DividendsPaidClassifiedAsFinancingActivities", 1, TRUE,
+  "ocf_continuing",   "ifrs-full:CashFlowsFromUsedInOperatingActivitiesContinuingOperations", 1, TRUE,
+  "ocf_discontinued", "ifrs-full:CashFlowsFromUsedInOperatingActivitiesDiscontinuedOperations", 1, TRUE,
+  "dividends",        "ifrs-full:DividendsPaidClassifiedAsFinancingActivities", 1, TRUE,
+  "dividends_parent", "ifrs-full:DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities", 1, TRUE,
+  "dividends_nci",    "ifrs-full:DividendsPaidToNoncontrollingInterestsClassifiedAsFinancingActivities", 1, TRUE,
+  "capex",            "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets", 1, TRUE,
+  "capex_ppe",        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", 1, TRUE,
+  "capex_intangible", "ifrs-full:PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", 1, TRUE,
+  "tax",              "ifrs-full:IncomeTaxExpenseContinuingOperations",  1, TRUE,
+  "finance_costs",    "ifrs-full:FinanceCosts",                          1, TRUE,
+  "finance_costs",    "ifrs-full:InterestExpense",                       2, TRUE,
   "assets",     "ifrs-full:Assets",                                      1, FALSE,
   "equity",     "ifrs-full:Equity",                                      1, FALSE,
   "equity",     "ifrs-full:EquityAttributableToOwnersOfParent",          2, FALSE,
   "cash",       "ifrs-full:CashAndCashEquivalents",                      1, FALSE,
-  "interest",   "ifrs-full:InterestRevenueCalculatedUsingEffectiveInterestMethod", 1, TRUE)
+  "interest",   "ifrs-full:InterestRevenueCalculatedUsingEffectiveInterestMethod", 1, TRUE,
+  "interest",   "ifrs-full:InterestIncomeForFinancialAssetsMeasuredAtAmortisedCost", 2, TRUE,
+  "deposits",   "ifrs-full:DepositsFromCustomers",                       1, FALSE,
+  "bank_loans", "ifrs-full:LoansAndAdvancesToBanks",                     1, FALSE)
 
 # The lines a bank or an insurer presents and an industrial issuer does not,
 # as in the sector factsheet. A bank's revenue is interest, its balance sheet
@@ -120,9 +138,10 @@ measures <- tibble::tribble(
 #
 # Interest revenue alone is not enough: a postal operator with a bank, or a
 # property company with loans to its ventures, presents it too. A company
-# is a bank here where its interest revenue is at least half its revenue,
-# or where it tags no revenue at all; an insurer is one wherever it presents
-# a line of IFRS 17.
+# is a bank here where its interest revenue is at least half its revenue, or
+# where it tags no revenue at all and presents interest revenue, deposits
+# from customers or loans to banks; an insurer is one wherever it presents a
+# line of IFRS 17.
 bank_interest_share <- 0.5
 financial_concepts <- c(
   "ifrs-full:InsuranceRevenue",
@@ -156,6 +175,184 @@ if (!grepl("UTF-8", Sys.getlocale("LC_CTYPE"), ignore.case = TRUE)) {
   stop("The session does not run in a UTF-8 locale, so the names of issuers ",
        "and the typographic characters of this factsheet would print as ",
        "<U+00D6> escapes. Render with LANG=en_US.UTF-8.")
+}
+
+# --------------------------------------------------------------------------
+# Reports that must not be counted, or not twice
+# --------------------------------------------------------------------------
+
+# These functions stand in this template, in the country factsheet, in the
+# sector factsheet and in the comparison report alike, so that the three
+# leave out the same reports. A change to one belongs in all three.
+
+# Whether a report states the name of the issuer it was filed under. A
+# filing agent's test report and a report filed under the agent's LEI do not.
+name_stop_words <- c("ag", "nv", "se", "plc", "sa", "spa", "gmbh", "kg", "bv",
+                     "the", "und", "and", "for", "fur", "der", "die", "das",
+                     "des", "holding", "holdings", "group", "gruppe",
+                     "aktiengesellschaft", "international", "limited", "ltd",
+                     "inc", "company", "beteiligungs", "europe", "european")
+plain <- function(x) {
+  x <- chartr("ÄÖÜäöüßÉéÈèÁáÀàÓóÍíÚúÇçÑñ", "AOUaousEeEeAaAaOoIiUuCcNn", x)
+  tolower(iconv(x, to = "ASCII", sub = " "))
+}
+name_tokens <- function(x) {
+  lapply(strsplit(gsub("[^a-z0-9]+", " ", plain(x)), " "),
+         function(t) setdiff(t[nchar(t) >= 3], name_stop_words))
+}
+# Two names agree where a word of one is in the other, run together so that
+# "LinzTextil" is "Linz Textil", or where a word of one is the initials of
+# the other, so that "SBO" is "Schoeller-Bleckmann Oilfield".
+names_agree <- function(a, b) {
+  ta <- name_tokens(a)
+  tb <- name_tokens(b)
+  sa <- gsub("[^a-z0-9]", "", plain(a))
+  sb <- gsub("[^a-z0-9]", "", plain(b))
+  as.logical(unlist(mapply(function(x, y, p, q) {
+    if (length(x) == 0 || length(y) == 0) return(NA)
+    ix <- paste(substr(x, 1, 1), collapse = "")
+    iy <- paste(substr(y, 1, 1), collapse = "")
+    any(vapply(x, function(t) grepl(t, q, fixed = TRUE), logical(1))) ||
+      any(vapply(y, function(t) grepl(t, p, fixed = TRUE), logical(1))) ||
+      any(startsWith(iy, x)) || any(startsWith(ix, y))
+  }, ta, tb, sa, sb, USE.NAMES = FALSE, SIMPLIFY = FALSE)))
+}
+
+# The reports under someone else's LEI: the stated name shares nothing with
+# the name held for the LEI, and no other report under the LEI does either.
+# A company that was renamed passes, since one of its reports agrees.
+# `reports` has lei, filing, name; `stated` has filing, stated.
+wrong_names <- function(reports, stated) {
+  reports %>%
+    select(lei, filing, name) %>%
+    inner_join(stated, by = "filing") %>%
+    mutate(agree = names_agree(name, stated)) %>%
+    group_by(lei) %>%
+    mutate(lei_agrees = any(agree %in% TRUE)) %>%
+    ungroup() %>%
+    filter(agree %in% FALSE, !lei_agrees)
+}
+
+# The reports filed on the wrong scale: thousands tagged as units, say. The
+# total assets a report gives for a date are set against those the issuer's
+# reports of other years give for the same date. A report that differs by a
+# factor of a thousand or a million from another and agrees with none is on
+# the wrong scale. `d` has issuer, filing, period_end, date, value.
+wrong_scale <- function(d) {
+  d <- d %>% filter(!is.na(value), value > 0) %>%
+    distinct(issuer, filing, period_end, date, value)
+  inner_join(d, d, by = c("issuer", "date"), suffix = c("", "_other"),
+             relationship = "many-to-many") %>%
+    filter(period_end != period_end_other) %>%
+    mutate(power = abs(log10(value / value_other)),
+           off = abs(power - 3) < 0.02 | abs(power - 6) < 0.02,
+           same = power < 0.02) %>%
+    group_by(filing) %>%
+    summarise(wrong = any(off) && !any(same), .groups = "drop") %>%
+    filter(wrong) %>%
+    pull(filing)
+}
+
+# A name with its legal form, written one way, so that "OMV
+# Aktiengesellschaft" is found in "Die OMV AG, Wien, ist das oberste
+# Mutterunternehmen" and "VERBUND AG" is not found in "RLB Verbund eGen".
+legal_name <- function(x) {
+  x <- plain(gsub("&amp;", "&", x, fixed = TRUE))
+  x <- gsub("aktiengesellschaft", "ag", x)
+  x <- gsub("\\b([a-z])\\.\\s?(?=[a-z]\\b)", "\\1", x, perl = TRUE)
+  paste0(" ", trimws(gsub("[^a-z0-9]+", " ", x)), " ")
+}
+
+# The pairs of issuers a setting names, "subsidiary<parent" by their
+# identifiers and separated by commas.
+read_pairs <- function(x) {
+  x <- trimws(strsplit(paste(x, collapse = ","), ",")[[1]])
+  x <- x[nzchar(x)]
+  if (length(x) == 0) return(tibble::tibble(key = character(), other = character()))
+  if (!all(grepl("^[^<]+<[^<]+$", x))) {
+    stop("A pair of FINCOMMONS_SAME_GROUP is not written subsidiary<parent: ",
+         paste(x[!grepl("^[^<]+<[^<]+$", x)], collapse = ", "))
+  }
+  tibble::tibble(key = trimws(sub("<.*$", "", x)), other = trimws(sub("^.*<", "", x)))
+}
+
+# The reports whose figures are inside another report of the same year.
+#
+# `d` has one row per issuer and year: fy, key, name, currency, assets,
+# revenue, equity, profit. `parents` has fy, key and `parent`, the text a
+# report gives for its parent or its ultimate parent. `aliases` has key and
+# alias, every name an issuer is known by. `pairs` is what the setting names.
+#
+# Three things find a pair, in this order: the setting; the parent a report
+# names itself, where that parent is another filer; and two reports of one
+# year that agree in assets, revenue, equity and the result, a holding and
+# the company it holds. The last needs the result as well as the size: two
+# banks of the same size are not one bank. What is found for one year is
+# carried to a year whose report names no parent at all.
+#
+# A parent named is not yet a parent that consolidates: an investment entity
+# carries its subsidiary at fair value. So a subsidiary is taken out only
+# where the parent's assets and revenue are at least its own.
+same_group <- function(d, parents, aliases, pairs,
+                       size = 0.02, equity_size = 0.10, profit_size = 0.05) {
+  none <- tibble::tibble(fy = integer(), key = character(), other = character(),
+                         how = character())
+  if (nrow(d) == 0) return(mutate(none, twin = character()))
+  d <- d %>% select(fy, key, name, currency, assets, revenue, equity, profit)
+
+  aliases <- aliases %>%
+    mutate(alias = legal_name(alias)) %>%
+    filter(lengths(strsplit(trimws(alias), " ")) >= 2) %>%
+    distinct(key, alias)
+  texts <- parents %>% filter(!is.na(parent)) %>%
+    mutate(text = legal_name(parent)) %>% distinct(fy, key, text)
+  named <- if (nrow(texts) == 0 || nrow(aliases) == 0) none else
+    bind_rows(lapply(seq_len(nrow(aliases)), function(i) {
+      texts %>%
+        filter(key != aliases$key[i], grepl(aliases$alias[i], text, fixed = TRUE)) %>%
+        transmute(fy, key, other = aliases$key[i], how = "parent")
+    })) %>% distinct()
+
+  both <- inner_join(d, d, by = c("fy", "currency"), suffix = c("", "_other"),
+                     relationship = "many-to-many") %>%
+    filter(key != key_other, assets > 0, assets_other > 0)
+  near <- function(a, b, tolerance) !is.na(a) & !is.na(b) & b != 0 & abs(a / b - 1) < tolerance
+  sized <- both %>%
+    filter(near(assets, assets_other, size), near(equity, equity_other, equity_size),
+           near(profit, profit_other, profit_size),
+           (is.na(revenue) & is.na(revenue_other)) | near(revenue, revenue_other, size),
+           equity < equity_other | (equity == equity_other & key > key_other)) %>%
+    transmute(fy, key, other = key_other, how = "size")
+
+  found <- bind_rows(named, sized)
+  carried <- d %>% distinct(fy, key) %>%
+    anti_join(texts, by = c("fy", "key")) %>%
+    inner_join(distinct(found, key, other, how), by = "key",
+               relationship = "many-to-many")
+  inside <- both %>%
+    filter(assets <= assets_other * (1 + size),
+           is.na(revenue) | revenue <= 0 |
+             (!is.na(revenue_other) & revenue <= revenue_other * (1 + size))) %>%
+    transmute(fy, key, other = key_other)
+  found <- bind_rows(found, carried) %>%
+    distinct(fy, key, other, .keep_all = TRUE) %>%
+    semi_join(inside, by = c("fy", "key", "other"))
+  set <- d %>% distinct(fy, key) %>%
+    inner_join(pairs, by = "key", relationship = "many-to-many") %>%
+    semi_join(d, by = c("fy", "other" = "key")) %>%
+    mutate(how = "setting")
+
+  found <- bind_rows(set, found) %>%
+    mutate(rank = match(how, c("setting", "parent", "size"))) %>%
+    arrange(fy, rank, key, other)
+  # Of two reports each found inside the other, the first finding stands.
+  back <- found %>% select(fy, other = key, key = other, rank_back = rank)
+  found %>%
+    left_join(back, by = c("fy", "key", "other")) %>%
+    filter(is.na(rank_back) | rank < rank_back | (rank == rank_back & key < other)) %>%
+    distinct(fy, key, .keep_all = TRUE) %>%
+    left_join(distinct(d, fy, other = key, twin = name), by = c("fy", "other")) %>%
+    select(fy, key, other, how, twin)
 }
 
 period_year <- function(date) {
@@ -256,62 +453,39 @@ issuer_names <- filings %>%
 # filed under, and no other report filed under the LEI does either, the
 # report is filed under someone else's LEI: a filing agent's test report
 # filed under the agent's own, or an issuer's report filed under the LEI of
-# the service that submitted it. A company that has been renamed states its
-# old name in its old reports and its new one in its new, so the LEI test
-# lets it pass. Such a report is left out of every figure here: its
-# figures are either not real or already counted under the right LEI.
-name_stop_words <- c("ag", "nv", "se", "plc", "sa", "spa", "gmbh", "kg", "bv",
-                     "the", "und", "and", "for", "fur", "der", "die", "das",
-                     "des", "holding", "holdings", "group", "gruppe",
-                     "aktiengesellschaft", "international", "limited", "ltd",
-                     "inc", "company", "beteiligungs", "europe", "european")
-plain <- function(x) {
-  x <- chartr("ÄÖÜäöüßÉéÈèÁáÀàÓóÍíÚúÇçÑñ", "AOUaousEeEeAaAaOoIiUuCcNn", x)
-  tolower(iconv(x, to = "ASCII", sub = " "))
-}
-name_tokens <- function(x) {
-  lapply(strsplit(gsub("[^a-z0-9]+", " ", plain(x)), " "),
-         function(t) setdiff(t[nchar(t) >= 3], name_stop_words))
-}
-# Two names agree where a word of one is in the other, run together so that
-# "LinzTextil" is "Linz Textil", or where a word of one is the initials of
-# the other, so that "SBO" is "Schoeller-Bleckmann Oilfield".
-names_agree <- function(a, b) {
-  ta <- name_tokens(a)
-  tb <- name_tokens(b)
-  sa <- gsub("[^a-z0-9]", "", plain(a))
-  sb <- gsub("[^a-z0-9]", "", plain(b))
-  mapply(function(x, y, p, q) {
-    if (length(x) == 0 || length(y) == 0) return(NA)
-    ix <- paste(substr(x, 1, 1), collapse = "")
-    iy <- paste(substr(y, 1, 1), collapse = "")
-    any(vapply(x, function(t) grepl(t, q, fixed = TRUE), logical(1))) ||
-      any(vapply(y, function(t) grepl(t, p, fixed = TRUE), logical(1))) ||
-      any(startsWith(iy, x)) || any(startsWith(ix, y))
-  }, ta, tb, sa, sb, USE.NAMES = FALSE)
-}
-stated_names <- open_dataset(file.path(path_silver, "facts")) %>%
+# the service that submitted it. Such a report is left out of every figure
+# here: its figures are either not real or already counted under the right
+# LEI. The texts naming the parent are read with it.
+texts <- open_dataset(file.path(path_silver, "facts")) %>%
   filter(country == report_country,
-         concept == "ifrs-full:NameOfReportingEntityOrOtherMeansOfIdentification",
+         concept %in% c("ifrs-full:NameOfReportingEntityOrOtherMeansOfIdentification",
+                        "ifrs-full:NameOfParentEntity",
+                        "ifrs-full:NameOfUltimateParentOfGroup"),
          is.na(dimensions), !is.na(text)) %>%
-  select(filing, stated = text) %>%
+  select(filing, concept, text) %>%
   collect() %>%
+  mutate(text = gsub("\\s+", " ", trimws(text)))
+stated_names <- texts %>%
+  filter(grepl("NameOfReportingEntity", concept)) %>%
   distinct(filing, .keep_all = TRUE) %>%
-  mutate(stated = gsub("\\s+", " ", trimws(stated)))
-identity <- filings %>%
-  select(lei, filing, name) %>%
-  inner_join(stated_names, by = "filing") %>%
-  mutate(agree = names_agree(name, stated)) %>%
-  group_by(lei) %>%
-  mutate(lei_agrees = any(agree %in% TRUE)) %>%
-  ungroup() %>%
-  filter(agree %in% FALSE, !lei_agrees)
+  select(filing, stated = text)
+identity <- wrong_names(filings, stated_names)
+
+# A report filed on the wrong scale is left out too, so that a corrected one
+# of the same year is taken instead, or none.
+off_scale <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(country == report_country, concept == "ifrs-full:Assets",
+         is.na(dimensions), !is.na(value)) %>%
+  select(issuer = lei, filing, period_end, date = prd_end, value) %>%
+  collect() %>%
+  wrong_scale()
 
 # One report per issuer and financial year: the one with the most facts
 # and, between equals, the one the repository processed last. A correction
 # or a second language of the same year is the same accounts again.
 primary <- filings %>%
-  filter(read, fy %in% report_years, !filing %in% identity$filing) %>%
+  filter(read, fy %in% report_years, !filing %in% identity$filing,
+         !filing %in% off_scale) %>%
   arrange(lei, fy, desc(period_end), desc(facts), desc(processed), filing) %>%
   distinct(lei, fy, .keep_all = TRUE)
 
@@ -394,48 +568,72 @@ firms <- primary %>%
   group_by(lei) %>%
   mutate(financial = lei %in% insurer_leis |
            any(!is.na(interest) & interest > 0 &
-                 (is.na(revenue) | interest >= bank_interest_share * revenue))) %>%
+                 (is.na(revenue) | interest >= bank_interest_share * revenue)) |
+           any(is.na(revenue) & (coalesce(deposits, 0) > 0 | coalesce(bank_loans, 0) > 0))) %>%
   ungroup() %>%
-  mutate(dividends = abs(dividends), dividends_prior = abs(dividends_prior),
+  # A report states its operating cash flow as one figure or for continuing
+  # and discontinued operations apart, and its dividends as one figure or to
+  # the shareholders and to the minorities apart. The parts are added only
+  # where the total is not tagged and the larger part is; a report that tags
+  # the smaller part alone states no total. An outflow is tagged with either
+  # sign, so the amounts are taken without it. Investment is that in
+  # property, plant and equipment, with intangible assets where tagged.
+  mutate(ocf = coalesce(ocf, ocf_continuing + coalesce(ocf_discontinued, 0)),
+         dividends = coalesce(abs(dividends),
+                              abs(dividends_parent) + coalesce(abs(dividends_nci), 0)),
+         capex = coalesce(abs(capex), abs(capex_ppe) + coalesce(abs(capex_intangible), 0)),
+         fcf = ocf - capex,
+         # What part of the result is not cash, against the average assets.
+         accruals = ratio(profit - ocf, (assets + assets_prior) / 2),
+         # A tax rate on a loss and a cover of no costs mean nothing.
+         tax_rate = ratio(tax, pretax),
+         cover = ratio(operating, finance_costs) / 100,
          op_margin = ratio(operating, revenue),
          net_margin = ratio(profit, revenue),
          equity_ratio = ratio(equity, assets),
          roe = ratio(profit, equity),
          roa = ratio(profit, assets),
-         revenue_growth = growth(revenue, revenue_prior),
+         # A revenue tagged as nought after one of a year before is a group
+         # that no longer consolidates what it did, not a fall in trade. It
+         # has no growth rate and is in no like-for-like change.
+         rescoped = !is.na(revenue) & revenue == 0 & !is.na(revenue_prior) &
+           revenue_prior > 0,
+         revenue_growth = ifelse(rescoped, NA_real_, growth(revenue, revenue_prior)),
          loss = profit < 0,
          in_sum = currency == sum_currency)
 
-# A listed holding and its listed subsidiary both report the same group:
-# Heineken Holding consolidates Heineken, ING Groep consolidates ING Bank.
-# Two reports of one year whose total assets agree to within
-# `twin_tolerance`, whose revenue does too where both state one, and whose
-# equity agrees to within `twin_equity_tolerance`, are taken to be one
-# group. The one with the larger equity -- the holding,
-# which carries the other's minorities -- stays in every sum, and the other
-# is shown in the tables and marked, but counted once.
-twins <- firms %>%
-  filter(!is.na(assets), assets > 0) %>%
-  select(fy, currency, lei, issuer, assets, revenue, equity) %>%
-  inner_join(., ., by = c("fy", "currency"), suffix = c("", "_other"),
-             relationship = "many-to-many") %>%
-  filter(lei != lei_other,
-         abs(assets / assets_other - 1) < twin_tolerance,
-         !is.na(equity), !is.na(equity_other), equity_other != 0,
-         abs(equity / equity_other - 1) < twin_equity_tolerance,
-         (is.na(revenue) & is.na(revenue_other)) |
-           (!is.na(revenue) & !is.na(revenue_other) & revenue_other != 0 &
-              abs(revenue / revenue_other - 1) < twin_tolerance),
-         coalesce(equity, -Inf) < coalesce(equity_other, -Inf) |
-           (coalesce(equity, -Inf) == coalesce(equity_other, -Inf) &
-              lei > lei_other)) %>%
-  distinct(fy, lei, .keep_all = TRUE) %>%
-  select(fy, lei, twin = issuer_other)
+# A listed parent and its listed subsidiary both report the subsidiary's
+# figures. The parent stays in every sum and median; the subsidiary is shown
+# in the tables, marked, and counted in none. How a pair is found is said at
+# `same_group` above.
+twins <- same_group(
+  firms %>% transmute(fy, key = lei, name = issuer, currency, assets, revenue,
+                      equity, profit),
+  parents = texts %>% filter(grepl("Parent", concept)) %>%
+    inner_join(primary %>% select(filing, lei, fy), by = "filing") %>%
+    transmute(fy, key = lei, parent = text),
+  aliases = bind_rows(
+    primary %>% transmute(key = lei, alias = name),
+    primary %>% inner_join(stated_names, by = "filing") %>%
+      transmute(key = lei, alias = stated)),
+  pairs = read_pairs(same_group_pairs)) %>%
+  rename(lei = key)
 
 firms <- firms %>%
-  left_join(twins, by = c("fy", "lei")) %>%
+  left_join(twins %>% select(fy, lei, twin), by = c("fy", "lei")) %>%
   mutate(in_sum = in_sum & is.na(twin),
          label = ifelse(is.na(twin), issuer, paste0(issuer, " ²")))
+
+# A report in another currency than the same issuer's other reports.
+most_common <- function(x) {
+  if (length(x) == 0) NA_character_ else names(which.max(table(x)))
+}
+odd_currency <- firms %>%
+  group_by(lei) %>%
+  filter(n() > 1, n_distinct(currency) > 1) %>%
+  mutate(usual = most_common(currency)) %>%
+  ungroup() %>%
+  filter(currency != usual)
 
 corporates <- firms %>% filter(!financial)
 financials <- firms %>% filter(financial)
@@ -451,15 +649,35 @@ if (nrow(corporates) == 0) {
 
 # A like-for-like change: the sum over the issuers that state both years of
 # the figure in one report, this year's against the year before's.
-lfl <- function(data, key) {
-  prior <- paste0(key, "_prior")
-  d <- data[!is.na(data[[key]]) & !is.na(data[[prior]]) & data$in_sum, ]
-  if (nrow(d) == 0 || sum(d[[prior]]) == 0) return(NA_real_)
-  100 * (sum(d[[key]]) / sum(d[[prior]]) - 1)
+# A report whose revenue was tagged as nought is in none of them.
+lfl_rows <- function(data, key) {
+  data$now <- data[[key]]
+  data$before <- data[[paste0(key, "_prior")]]
+  data[!is.na(data$now) & !is.na(data$before) & data$in_sum & !data$rescoped, ]
 }
-lfl_n <- function(data, key) {
-  prior <- paste0(key, "_prior")
-  sum(!is.na(data[[key]]) & !is.na(data[[prior]]) & data$in_sum)
+lfl_of <- function(d) {
+  if (nrow(d) == 0 || sum(d$before) <= 0) return(NA_real_)
+  100 * (sum(d$now) / sum(d$before) - 1)
+}
+lfl <- function(data, key) lfl_of(lfl_rows(data, key))
+lfl_n <- function(data, key) nrow(lfl_rows(data, key))
+# Which company moved a change the most, by how much, and what the change is
+# without it: a sum over a country is often the story of one company.
+lfl_driver <- function(data, key) {
+  d <- lfl_rows(data, key)
+  if (nrow(d) < 2) {
+    return(tibble(change = lfl_of(d), n = nrow(d), driver = NA_character_,
+                  amount = NA_real_, without = NA_real_))
+  }
+  i <- which.max(abs(d$now - d$before))
+  tibble(change = lfl_of(d), n = nrow(d), driver = d$issuer[i],
+         amount = d$now[i] - d$before[i], without = lfl_of(d[-i, ]))
+}
+# A ratio of two sums, over the companies that state both figures.
+sum_ratio <- function(data, a, b) {
+  ok <- data$in_sum & !is.na(data[[a]]) & !is.na(data[[b]])
+  if (!any(ok) || sum(data[[b]][ok]) <= 0) return(NA_real_)
+  100 * sum(data[[a]][ok]) / sum(data[[b]][ok])
 }
 q <- function(x, p) if (sum(!is.na(x)) >= 3) unname(quantile(x, p, na.rm = TRUE)) else NA_real_
 
@@ -475,6 +693,14 @@ by_year <- corporates %>%
     assets_sum = sum(.x$assets[.x$in_sum], na.rm = TRUE),
     ocf_sum = sum(.x$ocf[.x$in_sum], na.rm = TRUE),
     dividends_sum = sum(.x$dividends[.x$in_sum], na.rm = TRUE),
+    ocf_to_operating = sum_ratio(.x, "ocf", "operating"),
+    payout = sum_ratio(.x, "dividends", "profit"),
+    capex_sum = sum(.x$capex[.x$in_sum & !is.na(.x$fcf)]),
+    fcf_sum = sum(.x$fcf[.x$in_sum], na.rm = TRUE),
+    fcf_payers = sum(.x$fcf[.x$in_sum & !is.na(.x$dividends)], na.rm = TRUE),
+    dividends_fcf = sum(.x$dividends[.x$in_sum & !is.na(.x$fcf)], na.rm = TRUE),
+    dividends_to_fcf = sum_ratio(.x, "dividends", "fcf"),
+    fcf_covers = 100 * mean((.x$fcf >= .x$dividends)[.x$dividends > 0], na.rm = TRUE),
     cash_sum = sum(.x$cash[.x$in_sum], na.rm = TRUE),
     staff_sum = sum(.x$staff[.x$in_sum], na.rm = TRUE),
     revenue_lfl = lfl(.x, "revenue"),
@@ -490,6 +716,12 @@ by_year <- corporates %>%
     loss_share = 100 * mean(.x$loss, na.rm = TRUE),
     growing_share = 100 * mean(.x$revenue_growth > 0, na.rm = TRUE))) %>%
   ungroup()
+
+drivers <- bind_rows(lapply(
+  c(Revenue = "revenue", `Operating profit` = "operating",
+    `Result for the year` = "profit"), function(key) {
+    corporates %>% group_by(fy) %>% group_modify(~ lfl_driver(.x, key)) %>% ungroup()
+  }), .id = "what")
 
 latest <- corporates %>% filter(fy == latest_year)
 latest_fin <- financials %>% filter(fy == latest_year)
@@ -584,6 +816,13 @@ change_word <- function(x) {
   paste0(direction(x, "rose by ", "fell by "), fmt(abs(x), 1), " %")
 }
 
+# The change without the company that moved it most, said beside the change.
+without <- function(what_is) {
+  d <- drivers %>% filter(fy == latest_year, what == what_is)
+  if (nrow(d) == 0 || is.na(d$without)) return("")
+  paste0(" (", sub("^-", "−", fmt_signed(d$without)), " % without ", d$driver, ")")
+}
+
 top5_share <- {
   d <- latest %>% filter(in_sum, !is.na(revenue)) %>% arrange(desc(revenue))
   if (nrow(d) > 5) 100 * sum(head(d$revenue, 5)) / sum(d$revenue) else NA_real_
@@ -591,13 +830,15 @@ top5_share <- {
 
 bullets <- c(
   paste0("**Revenue.** Across the ", fmt(ly$revenue_lfl_n), " companies that ",
-         "report both years, revenue ", change_word(ly$revenue_lfl), " in ",
+         "report both years, revenue ", change_word(ly$revenue_lfl), without("Revenue"), " in ",
          latest_year, " like for like",
          if (nrow(py) == 1 && !is.na(py$revenue_lfl))
            paste0(", after ", fmt_signed(py$revenue_lfl), " % in ", latest_year - 1)
          else "", ". ", fmt(ly$growing_share), " % of them grew."),
   paste0("**Profits.** Operating profit ", change_word(ly$operating_lfl),
-         " and the result for the year ", change_word(ly$profit_lfl), ". ",
+         without("Operating profit"),
+         " and the result for the year ", change_word(ly$profit_lfl),
+         without("Result for the year"), ". ",
          fmt(ly$loss_share), " % of the companies made a loss",
          if (nrow(py) == 1) paste0(", against ", fmt(py$loss_share), " % a year before")
          else "", "."),
@@ -609,7 +850,10 @@ bullets <- c(
   paste0("**Balance sheets.** The median equity ratio is ",
          fmt(ly$equity_ratio_median, 1), " %. The companies hold ",
          sum_currency, " ", bn(ly$cash_sum), " bn in cash and paid out ",
-         sum_currency, " ", bn(ly$dividends_sum), " bn in dividends."),
+         sum_currency, " ", bn(ly$dividends_sum), " bn in dividends",
+         if (!is.na(ly$dividends_to_fcf)) paste0("; those that also state their ",
+           "investment paid out ", fmt(ly$dividends_to_fcf),
+           " % of their free cash flow") else "", "."),
   if (!is.na(top5_share)) paste0("**Concentration.** The five largest ",
          "companies account for ", fmt(top5_share), " % of the revenue of all ",
          fmt(sum(latest$in_sum & !is.na(latest$revenue))), "."),
@@ -741,8 +985,37 @@ cat(paste0("Sums are over the companies reporting in ", sum_currency,
            "Medians are over every company with the figures, in any currency.\n"))
 ```
 
+### What moved the totals
+
+```{r drivers, results='asis'}
+temp <- drivers %>%
+  mutate(what = factor(what, levels = unique(what))) %>%
+  arrange(what, fy) %>%
+  transmute(Figure = ifelse(duplicated(what), "", as.character(what)),
+            Year = as.character(fy),
+            Companies = fmt(n),
+            `Change, %` = fmt_signed(change),
+            `Largest contributor` = driver,
+            amount = ifelse(is.na(amount), "–",
+                            paste0(ifelse(amount > 0, "+", ""), bn(amount))),
+            `Without it, %` = fmt_signed(without))
+names(temp)[6] <- paste0("Its change, ", sum_currency, " bn")
+cat(typst_table(temp, widths = c("auto", "auto", "auto", "auto", "1fr", "auto", "auto"),
+                align = c("left", "left", "right", "right", "left", "right", "right")))
+rescoped <- corporates %>% filter(rescoped, currency == sum_currency)
+cat(paste0("The like-for-like change, the one company whose figure moved most, and ",
+           "the change over the others. Where the two changes differ much, the ",
+           "total says more about that company than about the country.",
+           if (nrow(rescoped) > 0) paste0(" Left out of every change: ",
+             paste0(rescoped$issuer, " (", rescoped$fy, ")", collapse = ", "),
+             ", whose report states no revenue any more after ", sum_currency, " ",
+             paste(bn(rescoped$revenue_prior), collapse = " and "),
+             " bn the year before, a change of what is consolidated.") else "", "\n"))
+```
+
 ```{r margin-alt}
 margins <- corporates %>%
+  filter(is.na(twin)) %>%
   select(fy, `Operating margin` = op_margin, `Net margin` = net_margin,
          `Return on equity` = roe, `Equity ratio` = equity_ratio) %>%
   pivot_longer(-fy, names_to = "what", values_to = "value") %>%
@@ -771,6 +1044,7 @@ alt_margin <- if (nrow(margins) == 0) {
 #| fig-height: 2.5
 #| fig-alt: !expr alt_margin
 temp <- corporates %>%
+  filter(is.na(twin)) %>%
   select(fy, `Operating margin` = op_margin, `Net margin` = net_margin,
          `Return on equity` = roe, `Equity ratio` = equity_ratio) %>%
   pivot_longer(-fy, names_to = "what", values_to = "value") %>%
@@ -792,6 +1066,38 @@ ggplot(temp, aes(x = fy, y = median)) +
        caption = wrap_caption(source_caption)) +
   theme_corporate_design(base_size = chart_base_size,
                          axis.title = element_blank())
+```
+
+### Margins, returns and the quality of the result
+
+```{r quartiles, results='asis'}
+# The median year by year and the middle half of the latest year. A median of
+# fewer than three companies is not shown, as everywhere on these pages.
+indicators <- c(op_margin = "Operating margin, %", net_margin = "Net margin, %",
+                roe = "Return on equity, %", accruals = "Accruals to assets, %",
+                tax_rate = "Effective tax rate, %", cover = "Interest cover, times")
+counted <- corporates %>% filter(is.na(twin))
+temp <- bind_rows(lapply(names(indicators), function(key) {
+  medians <- vapply(report_years, function(y) q(counted[[key]][counted$fy == y], .5),
+                    numeric(1))
+  x <- counted[[key]][counted$fy == latest_year]
+  row <- as.list(fmt(medians, 1))
+  names(row) <- year_cols
+  bind_cols(tibble(Median = indicators[[key]]), as_tibble(row),
+            tibble(quartiles = if (is.na(q(x, .25))) "–" else
+                     paste(fmt(q(x, .25), 1), "to", fmt(q(x, .75), 1)),
+                   n = fmt(sum(!is.na(x)))))
+}))
+names(temp)[ncol(temp) - 1:0] <- c(paste("Middle half,", latest_year),
+                                  paste("Companies,", latest_year))
+cat(typst_table(temp, widths = c("1fr", rep("auto", ncol(temp) - 1)),
+                align = c("left", rep("right", ncol(temp) - 1))))
+cat(paste0("Accruals are the result less the operating cash flow, over average ",
+           "assets: the further above zero, the less of the result came in as ",
+           "cash. The tax rate is the income tax over the profit before tax, of ",
+           "companies with a profit. Interest cover is operating profit over ",
+           "finance costs. A company that does not tag both figures is left out ",
+           "of that line.\n"))
 ```
 
 ## The largest companies, `r latest_year`
@@ -816,9 +1122,9 @@ others <- latest %>% filter(!is.na(revenue), currency != sum_currency)
 twin_note <- function(d) {
   d <- d %>% filter(!is.na(twin))
   if (nrow(d) == 0) return("")
-  paste0(" ² The same group as ", paste(unique(d$twin), collapse = ", "),
-         ": one listed company consolidates the other, and the group is ",
-         "counted once in every sum and median.")
+  paste0(" ² Inside the report of ", paste(unique(d$twin), collapse = ", "),
+         ": its report already holds these figures, so this one is in no ",
+         "sum or median.")
 }
 cat(paste0("By revenue in ", sum_currency, ", from the report for ", latest_year,
            ". Growth is against the figure the same report gives for the year ",
@@ -931,10 +1237,8 @@ rows <- rbind(
   row(paste0("Dividends paid, ", sum_currency, " bn"), by_year$dividends_sum / 1e9),
   row(paste0("Cash held, ", sum_currency, " bn"), by_year$cash_sum / 1e9),
   row(paste0("Staff costs, ", sum_currency, " bn"), by_year$staff_sum / 1e9),
-  row("Dividends to the result, %",
-      ifelse(by_year$profit_sum > 0, 100 * by_year$dividends_sum / by_year$profit_sum, NA)),
-  row("Operating cash flow to operating profit, %",
-      ifelse(by_year$operating_sum > 0, 100 * by_year$ocf_sum / by_year$operating_sum, NA)))
+  row("Operating cash flow to operating profit, %", by_year$ocf_to_operating),
+  row("Dividends to the result, companies paying, %", by_year$payout))
 temp <- as.data.frame(rows, stringsAsFactors = FALSE)
 names(temp) <- c("", year_cols)
 cat(typst_table(temp, widths = c("1fr", rep("1.6cm", length(year_cols))),
@@ -946,12 +1250,45 @@ cat(paste0("Sums over the companies reporting in ", sum_currency, " that tag the
            "line: in ", latest_year, ", ", fmt(coverage$ocf), " of ", fmt(coverage$n),
            " tag their operating cash flow, ", fmt(coverage$dividends),
            " dividends paid and ", fmt(coverage$staff), " their staff costs. ",
-           "A company that pays no dividend usually tags nothing, so the sum ",
-           "of dividends is complete where the others may not be.\n"))
+           "Dividends include those to minorities where tagged. A company ",
+           "without the tag may have paid none or not have tagged it, so the ",
+           "sum is the least that was paid. Each ratio is over the companies ",
+           "that state both of its figures.\n"))
+```
+
+### Free cash flow against dividends
+
+```{r fcf, results='asis'}
+rows <- rbind(
+  row(paste0("Investment, ", sum_currency, " bn"), by_year$capex_sum / 1e9),
+  row(paste0("Free cash flow, ", sum_currency, " bn"), by_year$fcf_sum / 1e9),
+  row(paste0("Free cash flow of those paying dividends, ", sum_currency, " bn"),
+      by_year$fcf_payers / 1e9),
+  row(paste0("Dividends of the same companies, ", sum_currency, " bn"),
+      by_year$dividends_fcf / 1e9),
+  row("Dividends to free cash flow, same companies, %", by_year$dividends_to_fcf),
+  row("Payers whose free cash flow covers the dividend, %", by_year$fcf_covers, 0))
+temp <- as.data.frame(rows, stringsAsFactors = FALSE)
+names(temp) <- c("", year_cols)
+cat(typst_table(temp, widths = c("1fr", rep("1.6cm", length(year_cols))),
+                align = c("left", rep("right", length(year_cols)))))
+no_capex <- latest %>% filter(in_sum, is.na(fcf), !is.na(revenue)) %>%
+  slice_max(revenue, n = 5, with_ties = FALSE) %>% pull(issuer)
+cat(paste0("Free cash flow is the operating cash flow less investment in ",
+           "property, plant and equipment and, where tagged, intangible assets; ",
+           "lease repayments are not deducted. ",
+           fmt(sum(latest$in_sum & !is.na(latest$fcf))), " companies of ", latest_year,
+           " state both, and ",
+           fmt(sum(latest$in_sum & !is.na(latest$fcf) & !is.na(latest$dividends))),
+           " of them a dividend. ",
+           if (length(no_capex) > 0) paste0("The largest left out, since they tag ",
+             "their investment under a name of their own or not at all: ",
+             paste(no_capex, collapse = ", "), ".") else "", "\n"))
 ```
 
 ```{r spread-alt}
 spread_alt <- latest %>%
+  filter(is.na(twin)) %>%
   select(issuer, `Operating margin` = op_margin, `Net margin` = net_margin,
          `Return on equity` = roe, `Equity ratio` = equity_ratio) %>%
   pivot_longer(-issuer, names_to = "what", values_to = "value") %>%
@@ -979,6 +1316,7 @@ alt_spread <- if (nrow(spread_alt) == 0) {
 #| fig-height: 2.6
 #| fig-alt: !expr alt_spread
 temp <- latest %>%
+  filter(is.na(twin)) %>%
   select(issuer, `Operating margin` = op_margin, `Net margin` = net_margin,
          `Return on equity` = roe, `Equity ratio` = equity_ratio) %>%
   pivot_longer(-issuer, names_to = "what", values_to = "value") %>%
@@ -1026,7 +1364,8 @@ if (nrow(latest_fin) == 0) {
   cat(paste0("A company is counted as a bank where its interest revenue ",
              "under the effective interest method is at least ",
              fmt(bank_interest_share * 100), " % of its revenue, or where it ",
-             "tags no revenue at all, and as an insurer where it presents a ",
+             "tags no revenue but interest revenue, customer deposits or ",
+             "loans to banks, and as an insurer where it presents a ",
              "line of IFRS 17. ",
              "The result of those reporting both years ",
              change_word(fin_lfl), " like for like. ",
@@ -1044,7 +1383,7 @@ cov <- filings %>%
   summarise(listed = n(), read = sum(read), .groups = "drop") %>%
   left_join(firms %>% group_by(fy) %>%
               summarise(companies = sum(!financial), financial = sum(financial),
-                        other_ccy = sum(!in_sum, na.rm = TRUE),
+                        other_ccy = sum(currency != sum_currency, na.rm = TRUE),
                         .groups = "drop"), by = "fy") %>%
   left_join(corporates %>% group_by(fy) %>%
               summarise(revenue = sum(!is.na(revenue)),
@@ -1077,18 +1416,27 @@ notes <- c(
          "breakdown, for the twelve months or the balance-sheet date of the ",
          "report. Revenue is IFRS revenue, or IFRS 15 revenue where that is ",
          "all a report tags; the result is the total, or the parent's share ",
-         "where that is all; likewise equity. Ratios are of figures from the ",
+         "where that is all; likewise equity. Where a figure cannot be told ",
+         "it is left blank rather than estimated. Ratios are of figures from the ",
          "same report: operating and net margin on revenue, return on equity ",
          "and the equity ratio on year-end equity and assets. A ratio over a ",
          "denominator of zero or less is left out."),
   paste0("**What is left out.** Banks and insurers from every corporate ",
-         "figure. A group reported both by a listed holding and by its listed ",
-         "subsidiary is counted once in every sum and median", if (nrow(twins) > 0)
-         paste0(" (", paste(unique(paste(firms$issuer[!is.na(firms$twin)], "under",
-                                          firms$twin[!is.na(firms$twin)])),
-                            collapse = "; "), ")") else "",
-         "; one consolidated into another only in part is not found and is ",
-         "counted twice. ", if (nrow(identity) > 0) paste0(
+         "figure. ", if (nrow(twins) > 0) paste0("Reports whose figures are ",
+         "inside another report, from every sum and median: ",
+         paste(twins %>%
+                 left_join(firms %>% select(fy, lei, issuer), by = c("fy", "lei")) %>%
+                 group_by(issuer, twin) %>%
+                 summarise(text = paste0(issuer[1], " in ", twin[1], " (",
+                                         paste(sort(fy), collapse = ", "), ")"),
+                           .groups = "drop") %>% pull(text), collapse = "; "),
+         ". ") else "",
+         "A pair is found where a report names another issuer here as its ",
+         "parent and that parent's assets and revenue are at least as large, ",
+         "or where size and result of two reports agree. A subsidiary whose ",
+         "report does not name its listed parent is not found and is counted ",
+         "twice, unless FINCOMMONS_SAME_GROUP names it. ",
+         if (nrow(identity) > 0) paste0(
          fmt(n_distinct(identity$filing)), " report", if (n_distinct(identity$filing) == 1) "" else "s",
          " that name", if (n_distinct(identity$filing) == 1) "s" else "",
          " another entity than the one ",
@@ -1096,7 +1444,17 @@ notes <- c(
          " filed under (", paste(unique(substr(identity$stated, 1, 40)), collapse = "; "),
          "): a filing agent's test report or a report filed under the wrong ",
          "LEI, whose figures are either not real or counted already. ") else "",
-         " A company that does not tag a line from every sum and ",
+         if (length(off_scale) > 0) paste0(fmt(length(off_scale)),
+         if (length(off_scale) == 1) " report" else " reports",
+         " filed on a scale a thousand or a million times off (",
+         paste(unique(issuer_names$issuer[issuer_names$lei %in%
+           filings$lei[filings$filing %in% off_scale]]), collapse = "; "), "). ") else "",
+         if (nrow(odd_currency) > 0) paste0(
+         paste0(odd_currency$issuer, " tags its report for ", odd_currency$fy, " in ",
+                odd_currency$currency, " and others in ", odd_currency$usual,
+                collapse = "; "),
+         ", a change of currency or a slip; it is in no sum. ") else "",
+         "A company that does not tag a line from every sum and ",
          "median of that line -- the data quality factsheet of the same ",
          "country says which issuers tag little. Nothing is converted between ",
          "currencies."),

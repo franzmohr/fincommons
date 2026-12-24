@@ -70,7 +70,11 @@ config_path <- Sys.getenv("FINCOMMONS_CONFIG", "paths.yaml")
 # other filer whose annual report the edinet pipeline has collected can be
 # put here. The securities code is not it: Kojima is 7513 on the exchange and
 # E03270 in EDINET.
-filer_edinet_code <- "E03270"
+#
+# The environment variable FINCOMMONS_ISSUER sets it from outside; unset or
+# empty it leaves the default.
+filer_edinet_code <- Sys.getenv("FINCOMMONS_ISSUER")
+if (!nzchar(filer_edinet_code)) filer_edinet_code <- "E03270"
 
 # The number of financial years shown. The Japanese annual securities report
 # carries a five-year summary of the headline figures in its own front
@@ -356,16 +360,52 @@ statement_concepts <- list(
   # the reader wants would be a dash.
   receivable_notes = c("NotesReceivableTrade"),
   receivable_accounts = c("AccountsReceivableTrade"),
+  # A builder's receivables stand under names of their own, 完成工事未収入金,
+  # and its notes give the parts of that line under the ordinary names: read
+  # by those alone, Shimizu's 953,196 million come out as 523,270. The line of
+  # the balance sheet therefore goes before its parts.
   receivable_both = c("NotesAndAccountsReceivableTradeAndContractAssets",
-                      "NotesAndAccountsReceivableTrade",
-                      "TradeReceivables2CAIFRS"),
-  contract_assets = c("ContractAssets"),
+                      "AccountsReceivableTradeAndContractAssetsCA",
+                      "AccountsReceivableTradeAndContractAssets",
+                      "AccountsReceivableAndContractAssetsCA",
+                      "NotesReceivableAccountsReceivableFromCompletedConstructionContractsAndOtherCNS",
+                      "NotesReceivableAccountsReceivableFromCompletedConstructionContractsAndOtherContractAssetsCACNS",
+                      "ElectronicallyRecordedMonetaryClaimsOperatingAccountsReceivableFromCompletedConstructionContractsAndOtherCNS",
+                      "TradeReceivables2CAIFRS",
+                      "TradeAndOtherReceivablesCAIFRS"),
+  # The same line where its name leaves the contract assets out, which are
+  # then a line beside it.
+  receivable_trade = c("NotesAndAccountsReceivableTrade",
+                       "NotesReceivableAccountsReceivableFromCompletedOperationCA"),
+  receivable_construction = c("AccountsReceivableFromCompletedConstructionContractsCNS",
+                              "AccountsReceivableFromCompletedConstructionContracts",
+                              "ReceivablesFromContractsWithCustomersCA"),
+  # 電子記録債権, claims recorded electronically in place of a note, a line of
+  # their own beside the notes and the accounts.
+  receivable_electronic = c("ElectronicallyRecordedMonetaryClaimsOperatingCA"),
+  contract_assets = c("ContractAssets", "ContractAssetsCAIFRS"),
   inventory_merchandise = c("Merchandise", "MerchandiseAndFinishedGoods",
                             "FinishedGoods"),
   inventory_work_in_process = c("WorkInProcess"),
-  inventory_materials = c("RawMaterialsAndSupplies", "RawMaterials",
-                          "Supplies"),
+  inventory_materials = c("RawMaterialsAndSupplies", "RawMaterialsAndSuppliesCNS",
+                          "RawMaterials", "Supplies"),
   inventory_total = c("Inventories", "InventoriesCAIFRS"),
+  # What a builder and a developer hold in stock: the work under contract, the
+  # property for sale and the property being developed for it. A name that
+  # covers two of them comes first, and what it covers is not added again.
+  inventory_construction = c("CostsOnUncompletedConstructionContractsAndOtherCNS",
+                             "CostsOnUncompletedConstructionContractsCNS",
+                             "CostsOnUncompletedConstructionContractsCA"),
+  inventory_property = c("RealEstateForSaleAndDevelopmentProjectsInProgressCNS",
+                         "RealEstateForSaleCNS", "RealEstateForSale"),
+  inventory_development = c("RealEstateForSaleInProcess",
+                            "RealEstateForSaleInProcessCA",
+                            "CostsOnDevelopmentProjectsInProgressCA",
+                            "UncompletedRealEstateDevelopmentProjectsCA",
+                            "DevelopmentProjectsInProgress"),
+  inventory_projects = c("InventoriesForPFIAndOtherProjectsCA",
+                         "PFIProjectsAndOtherInventoriesCA"),
+  inventory_other = c("OtherInventories"),
   ppe = c("PropertyPlantAndEquipment", "PropertyPlantAndEquipmentIFRS"),
   intangibles = c("IntangibleAssets", "IntangibleAssetsIFRS"),
   goodwill = c("Goodwill", "GoodwillIFRS"),
@@ -376,18 +416,37 @@ statement_concepts <- list(
                              "TotalNonCurrentLiabilitiesIFRS"),
   payable_notes = c("NotesPayableTrade"),
   payable_accounts = c("AccountsPayableTrade"),
-  payable_both = c("NotesAndAccountsPayableTrade", "TradePayables2CLIFRS"),
+  payable_both = c("NotesAndAccountsPayableTrade",
+                   "NotesPayableAccountsPayableForConstructionContractsAndOtherCNS",
+                   "AccountsPayableForConstructionContractsAndOtherCL",
+                   "TradePayables2CLIFRS", "TradeAndOtherPayablesCLIFRS"),
+  payable_construction = c("AccountsPayableForConstructionContractsCNS",
+                           "AccountsPayableOperatingSpecific"),
+  payable_electronic = c("ElectronicallyRecordedObligationsOperatingCL"),
   short_term_loans = c("ShortTermLoansPayable",
-                       "ShortTermBorrowingsCurrentPortionOfLongTermDebtAndLeaseLiabilitiesIFRS"),
-  commercial_papers = c("CommercialPapers"),
+                       "ShortTermBorrowingsCurrentPortionOfLongTermDebtAndLeaseLiabilitiesIFRS",
+                       "BorrowingsCLIFRS"),
+  commercial_papers = c("CommercialPapersLiabilities", "CommercialPapers"),
   current_portion_long_term = c("CurrentPortionOfLongTermLoansPayable"),
   current_portion_bonds = c("CurrentPortionOfBonds"),
   long_term_loans = c("LongTermLoansPayable",
-                      "LongTermDebtAndLeaseObligationsNCLIFRS"),
+                      "LongTermDebtAndLeaseObligationsNCLIFRS",
+                      "BorrowingsNCLIFRS"),
   bonds = c("BondsPayable"),
-  lease_obligations = c("LeaseObligationsCL", "LeaseObligationsCLOther"),
+  convertible_bonds = c("ConvertibleBondTypeBondsWithSubscriptionRightsToShares"),
+  # Borrowings whose lender has recourse to a project only. They are debt of
+  # the group all the same and stand in its balance sheet.
+  nonrecourse_loans_current = c("ShortTermNonRecourseLoansPayableCL",
+                                "CurrentPortionOfNonRecourseBorrowingsCL",
+                                "CurrentPortionOfNonrecourseLoansCL"),
+  nonrecourse_loans = c("LongTermNonRecourseLoansPayableNCL",
+                        "NonRecourseBorrowingsNCL", "NonrecourseLoansNCL"),
+  nonrecourse_bonds = c("NonRecourseBondsPayableNCL"),
+  lease_obligations = c("LeaseObligationsCL", "LeaseObligationsCLOther",
+                        "LeaseLiabilitiesCLIFRS"),
   lease_obligations_noncurrent = c("LeaseObligationsNCL",
-                                   "LeaseObligationsNCLOther"),
+                                   "LeaseObligationsNCLOther",
+                                   "LeaseLiabilitiesNCLIFRS"),
   net_assets = c("NetAssets", "EquityIFRS"),
   shareholders_equity = c("ShareholdersEquity",
                           "EquityAttributableToOwnersOfParentIFRS"),
@@ -415,7 +474,11 @@ statement_concepts <- list(
                           "NetCashProvidedByUsedInFinancingActivitiesIFRS"),
   depreciation = c("DepreciationAndAmortizationOpeCF",
                    "DepreciationAndAmortizationOperatingExpensesIFRS"),
+  # The builders state one line for the property and the intangible assets
+  # together, which is wider than the property alone and is named as such
+  # under the table.
   capex_cash = c("PurchaseOfPropertyPlantAndEquipmentInvCF",
+                 "PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF",
                  "PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCFIFRS"),
   dividends_paid = c("CashDividendsPaidFinCF",
                      "DividendsPaidToOwnersOfParentFinCFIFRS"),
@@ -799,9 +862,13 @@ pick <- function(concepts, units, data = facts_all, periods = NULL,
     filter(!is.na(value)) %>%
     inner_join(lookup, by = "local", relationship = "many-to-many") %>%
     mutate(class = units[key],
-           ok_unit = mapply(function(u, cl) {
+           # A report without a single such fact leaves no row here, and
+           # mapply gives a list for none, which a filter does not take: two
+           # small filers that state neither a shareholder count nor a dividend
+           # stopped the document at this line.
+           ok_unit = as.logical(unlist(mapply(function(u, cl) {
              if (is.na(cl)) TRUE else identical(u, unit_classes[[cl]])
-           }, unit, class))
+           }, unit, class))))
 
   refused <<- bind_rows(refused, candidates %>% filter(!ok_unit) %>%
                           select("key", "concept", "unit", "class", "value"))
@@ -879,9 +946,15 @@ trim_label <- function(text, drop = NULL) {
 summary_facts <- pick(summary_concepts, summary_units)
 statement_facts <- pick(statement_concepts, statement_units)
 # The facts of the latest report that are not figures of the accounts, taken
-# on whatever dimension they carry.
+# on whatever dimension they carry. The capital expenditure is the exception:
+# some filers state it by segment only, and the 552 million of Taisei's
+# property development are not the capital expenditure of Taisei.
 stated <- pick(stated_concepts, stated_units,
-               data = facts_all %>% filter(filing == latest_filing),
+               data = facts_all %>%
+                 filter(filing == latest_filing,
+                        !(sub(".*:", "", concept) == stated_concepts$stated_capex &
+                            grepl("Member", gsub("NonConsolidatedMember", "",
+                                                 coalesce(dimensions, ""))))),
                member = "any", fallback = "any")
 
 count_of <- function(key) {
@@ -955,6 +1028,20 @@ wide <- wide %>%
   mutate(across(any_of(c("equity_ratio", "roe", "payout_ratio")),
                 ~ .x * 100))
 
+# A blank and "n.m." are two different things. A figure that needs a line the
+# report does not state is missing and is a dash. A ratio over a negative or a
+# zero figure can be computed and means nothing, and is held as NaN, which the
+# tables write as "n.m." and the charts leave out.
+over <- function(top, bottom, valid = TRUE) {
+  n <- max(length(top), length(bottom), length(valid))
+  top <- rep_len(top, n)
+  bottom <- rep_len(bottom, n)
+  valid <- rep_len(valid, n)
+  ifelse(is.na(top) | is.na(bottom) | is.na(valid), NA_real_,
+         ifelse(bottom > 0 & valid, top / ifelse(bottom == 0, NA, bottom), NaN))
+}
+growth_on <- function(now, before) 100 * (over(now, before) - 1)
+
 wide <- wide %>%
   mutate(
     # The result the five-year summary gives, whichever of the two lines the
@@ -971,17 +1058,21 @@ wide <- wide %>%
     # Each is marked in its table as a calculation and not as a statement.
     roa = 100 * profit_shown / ((assets + lag(assets)) / 2),
     asset_turnover = revenue / ((assets + lag(assets)) / 2),
-    free_cash_flow = operating_cash_flow + investing_cash_flow,
-    fcf_margin = 100 * (operating_cash_flow + investing_cash_flow) / revenue,
-    cash_to_profit = operating_cash_flow / profit_shown,
-    revenue_growth = 100 * (revenue / lag(revenue) - 1),
-    ordinary_growth = 100 * (ordinary_income / lag(ordinary_income) - 1),
-    profit_growth = 100 * (profit_shown / lag(profit_shown) - 1),
-    equity_growth = 100 * (equity / lag(equity) - 1),
+    # What is left after everything invested, time deposits and securities
+    # included. It is not the free cash flow: that takes the capital
+    # expenditure off alone, which only the statements have, and it is shown
+    # with them.
+    cash_after_investing = operating_cash_flow + investing_cash_flow,
+    cash_after_investing_share = 100 * cash_after_investing / revenue,
+    cash_to_profit = over(operating_cash_flow, profit_shown),
+    revenue_growth = growth_on(revenue, lag(revenue)),
+    ordinary_growth = growth_on(ordinary_income, lag(ordinary_income)),
+    profit_growth = growth_on(profit_shown, lag(profit_shown)),
+    equity_growth = growth_on(equity, lag(equity)),
     dividend_total_per_share = dividend_per_share,
     # The dividend cover, which is the payout the other way up and is shown
     # beside the filer's own payout ratio.
-    dividend_cover = eps_basic / dividend_per_share,
+    dividend_cover = over(eps_basic, dividend_per_share),
     # The issued share count as at each year end, and what it did. A Japanese
     # filer that splits its stock restates the per-share figures of its
     # five-year summary at its own discretion and not always for every year
@@ -996,8 +1087,75 @@ wide <- wide %>%
     share_ratio = shares_issued / lag(shares_issued)
   )
 
+# Which years of the summary rest on the shares of before a split. The result
+# over the earnings per share is the count the filer computed on; where that
+# count jumps by the ratio of a split and the issued shares jump by the same
+# ratio in some year of the window, the years before the jump are on the old
+# shares. A filer that restated all its years shows no jump in the first, and
+# one that merely issued stock shows no such ratio in both.
+split_sizes <- c(3 / 2, 2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 30, 50, 100)
+split_sizes <- c(split_sizes, 1 / split_sizes)
+is_split <- function(ratio) {
+  vapply(ratio, function(r) {
+    !is.na(r) && is.finite(r) && r > 0 && min(abs(r / split_sizes - 1)) <= 0.08
+  }, logical(1))
+}
+implied <- wide$profit_shown / wide$eps_basic
+jump <- implied / lag(implied)
+share_jumps <- wide$share_ratio[is_split(wide$share_ratio)]
+confirmed <- is_split(jump) & vapply(jump, function(j) {
+  any(abs(j / share_jumps - 1) <= 0.12)
+}, logical(1))
+last_jump <- if (any(confirmed)) max(which(confirmed)) else 0
+wide$old_shares <- seq_len(nrow(wide)) < last_jump
+# The series the first page shows leaves those years out; the filer's own
+# table further down gives them as it states them and says which they are.
+wide$eps_comparable <- ifelse(wide$old_shares & !is.na(wide$eps_basic), NaN,
+                              wide$eps_basic)
+
+# The lines of a balance sheet that name a borrowing and are in none of the
+# lists above. A filer may have one under a name of its own, and a sum of debt
+# that misses it is too small and says nothing of it: the debt of that year is
+# left blank instead and the line is named under the table.
+debt_keys <- c("short_term_loans", "commercial_papers",
+               "current_portion_long_term", "current_portion_bonds",
+               "long_term_loans", "bonds", "convertible_bonds",
+               "nonrecourse_loans_current", "nonrecourse_loans",
+               "nonrecourse_bonds", "lease_obligations",
+               "lease_obligations_noncurrent")
+unread_debt <- facts_all %>%
+  on_basis(member_chosen) %>%
+  filter(is.na(prd_start), !is.na(value), value > 0, unit == "JPY",
+         prd_end %in% statement_years_all,
+         grepl(paste0("(LoansPayable|Borrowings|Bonds|CommercialPapers|",
+                      "NonRecourse|Nonrecourse|LeaseObligations|LeaseLiabilities)"),
+               local),
+         !grepl(paste0("(Receivable|Issuance|Allowance|Provision|Reserve|Interest|",
+                       "Total|Collateral|Pledged|Securities|SubsidiariesAndAffiliates",
+                       "Investment|SummaryOf|GuaranteeObligation|Unamortized|Due[A-Z])"),
+                local),
+         !local %in% unlist(statement_concepts[debt_keys])) %>%
+  distinct(prd_end, local, value)
+# A filer whose balance sheet names no borrowing at all has none, the whole of
+# its statement being in the conversion.
+sum_or_na <- function(...) {
+  parts <- cbind(...)
+  ifelse(rowSums(!is.na(parts)) == 0, NA_real_, rowSums(parts, na.rm = TRUE))
+}
+
+# What a wider name already covers is taken out before the parts are added.
+covers <- function(local_name, periods) {
+  periods %in% statement_facts$prd_end[
+    sub(".*:", "", statement_facts$concept) == local_name]
+}
 stmt <- stmt %>%
   mutate(
+    inventory_development = if_else(
+      covers("RealEstateForSaleAndDevelopmentProjectsInProgressCNS", period_end),
+      NA_real_, inventory_development),
+    inventory_other = if_else(
+      covers("CostsOnUncompletedConstructionContractsAndOtherCNS", period_end),
+      NA_real_, inventory_other),
     # The cost of sales where the statement totals it, and what is left
     # between revenue and the gross result where it does not: a retailer
     # builds its cost of sales up from the opening stock, the purchases and
@@ -1009,20 +1167,27 @@ stmt <- stmt %>%
     # the components the statement states. `..._both` is the line a filer
     # that presents notes and accounts together states, and it is taken
     # instead of the two separate ones rather than beside them.
+    # The claims and the obligations recorded electronically stand beside
+    # either and are added to both.
     receivables = coalesce(receivable_both,
-                           coalesce(receivable_notes, 0) +
-                             coalesce(receivable_accounts, 0) +
-                             coalesce(contract_assets, 0)),
-    receivables = if_else(receivables == 0, NA_real_, receivables),
+                           sum_or_na(coalesce(receivable_trade,
+                                              sum_or_na(receivable_notes,
+                                                        receivable_accounts,
+                                                        receivable_construction)),
+                                     contract_assets)),
+    receivables = sum_or_na(receivables, receivable_electronic),
     inventories = coalesce(inventory_total,
-                           coalesce(inventory_merchandise, 0) +
-                             coalesce(inventory_work_in_process, 0) +
-                             coalesce(inventory_materials, 0)),
-    inventories = if_else(inventories == 0, NA_real_, inventories),
+                           sum_or_na(inventory_merchandise,
+                                     inventory_work_in_process,
+                                     inventory_materials,
+                                     inventory_construction,
+                                     inventory_property,
+                                     inventory_development,
+                                     inventory_projects, inventory_other)),
     payables = coalesce(payable_both,
-                        coalesce(payable_notes, 0) +
-                          coalesce(payable_accounts, 0)),
-    payables = if_else(payables == 0, NA_real_, payables),
+                        sum_or_na(payable_notes, payable_accounts,
+                                  payable_construction)),
+    payables = sum_or_na(payables, payable_electronic),
     net_nonoperating = coalesce(nonoperating_income, 0) -
       coalesce(nonoperating_expenses, 0),
     net_extraordinary = coalesce(extraordinary_income, 0) -
@@ -1032,15 +1197,16 @@ stmt <- stmt %>%
     # Japanese balance sheet has no total for it and a filer tags no such
     # concept, so this is a sum of the lines the table names and nothing
     # wider.
-    debt = coalesce(short_term_loans, 0) +
-      coalesce(commercial_papers, 0) +
-      coalesce(current_portion_long_term, 0) +
-      coalesce(current_portion_bonds, 0) +
-      coalesce(long_term_loans, 0) + coalesce(bonds, 0) +
-      coalesce(lease_obligations, 0) +
-      coalesce(lease_obligations_noncurrent, 0),
-    debt = if_else(debt == 0, NA_real_, debt),
-    net_debt = coalesce(debt, 0) - coalesce(cash_and_deposits, 0),
+    debt = sum_or_na(short_term_loans, commercial_papers,
+                     current_portion_long_term, current_portion_bonds,
+                     long_term_loans, bonds, convertible_bonds,
+                     nonrecourse_loans_current, nonrecourse_loans,
+                     nonrecourse_bonds, lease_obligations,
+                     lease_obligations_noncurrent),
+    debt = if_else(is.na(debt) & !is.na(liabilities), 0, debt),
+    debt = if_else(period_end %in% unread_debt$prd_end, NA_real_, debt),
+    net_debt = debt - cash_and_deposits,
+    nonrecourse_debt = sum_or_na(nonrecourse_loans, nonrecourse_bonds),
     # The equity of the holders of the parent's shares, which is the net
     # assets less what belongs to others. A filer that does not consolidate
     # has no non-controlling interest and the two are the same.
@@ -1070,6 +1236,10 @@ stmt <- stmt %>%
                                       liabilities - current_liabilities),
     noncurrent_assets = coalesce(noncurrent_assets,
                                  assets - current_assets),
+    # 無形固定資産 is a subtotal that holds the goodwill, which is shown on a
+    # line of its own and must not be taken off the total twice.
+    intangibles = if_else(covers("IntangibleAssets", period_end),
+                          intangibles - coalesce(goodwill, 0), intangibles),
     other_noncurrent_assets = noncurrent_assets - coalesce(ppe, 0) -
       coalesce(goodwill, 0) - coalesce(intangibles, 0) -
       coalesce(investments, 0) - coalesce(equity_method, 0),
@@ -1078,11 +1248,14 @@ stmt <- stmt %>%
       coalesce(commercial_papers, 0) -
       coalesce(current_portion_long_term, 0) -
       coalesce(current_portion_bonds, 0) -
+      coalesce(nonrecourse_loans_current, 0) -
       coalesce(lease_obligations, 0),
     other_noncurrent_liabilities = noncurrent_liabilities -
       coalesce(long_term_loans, 0) - coalesce(bonds, 0) -
+      coalesce(convertible_bonds, 0) - coalesce(nonrecourse_loans, 0) -
+      coalesce(nonrecourse_bonds, 0) -
       coalesce(lease_obligations_noncurrent, 0),
-    ebitda = operating_income + coalesce(depreciation, 0),
+    ebitda = operating_income + depreciation,
     margin_gross = 100 * gross_profit_shown / revenue,
     margin_operating = 100 * operating_income / revenue,
     margin_ordinary = 100 * ordinary_income / revenue,
@@ -1091,22 +1264,25 @@ stmt <- stmt %>%
     sgna_share = 100 * sgna / revenue,
     rnd_share = 100 * rnd / revenue,
     cost_share = 100 * cost_of_sales_shown / revenue,
-    effective_tax_rate = 100 * income_taxes / pretax,
+    effective_tax_rate = 100 * over(income_taxes, pretax),
     equity_ratio = 100 * equity_parent / assets,
-    gearing = 100 * net_debt / equity_parent,
-    net_debt_to_ebitda = net_debt / ebitda,
+    gearing = 100 * over(net_debt, equity_parent),
+    net_debt_to_ebitda = over(net_debt, ebitda),
     current_ratio = current_assets / current_liabilities,
     quick_ratio = (current_assets - coalesce(inventories, 0)) /
       current_liabilities,
     inventory_days = 365 * inventories / cost_of_sales_shown,
     receivable_days = 365 * receivables / revenue,
     payable_days = 365 * payables / cost_of_sales_shown,
-    free_cash_flow = operating_cash_flow + investing_cash_flow,
-    capex = -coalesce(capex_cash, 0),
-    capex_to_revenue = 100 * (-coalesce(capex_cash, 0)) / revenue,
-    capex_to_depreciation = (-coalesce(capex_cash, 0)) / depreciation,
-    cash_conversion = 100 * operating_cash_flow / ebitda,
-    roe = 100 * profit_shown / ((equity_parent + lag(equity_parent)) / 2),
+    # The purchases arrive as the outflow they are, and are missing rather than
+    # nil where the filer states no such line.
+    capex = -capex_cash,
+    free_cash_flow = operating_cash_flow - capex,
+    capex_to_revenue = 100 * capex / revenue,
+    capex_to_depreciation = over(capex, depreciation),
+    cash_conversion = 100 * over(operating_cash_flow, ebitda),
+    roe = 100 * over(profit_shown, (equity_parent + lag(equity_parent)) / 2,
+                     equity_parent > 0 & lag(equity_parent) > 0),
     roa = 100 * profit_shown / ((assets + lag(assets)) / 2)
   )
 
@@ -1137,18 +1313,20 @@ fmt <- function(x, digits = 0) {
   # signed nothing: an amount of minus four hundred thousand is 0 in a
   # column of millions, not -0.
   x <- ifelse(!is.na(x) & abs(x) < 0.5 / 10^digits, 0, x)
-  ifelse(is.na(x) | is.infinite(x), "–",
-         formatC(x, format = "f", digits = digits, big.mark = ",",
-                 decimal.mark = "."))
+  ifelse(is.nan(x), "n.m.",
+         ifelse(is.na(x) | is.infinite(x), "–",
+                formatC(x, format = "f", digits = digits, big.mark = ",",
+                        decimal.mark = ".")))
 }
 
 # A growth rate or a change carries its sign, so that a fall is visible
 # without reading the column beside it.
 fmt_signed <- function(x, digits = 1) {
-  ifelse(is.na(x) | is.infinite(x), "–",
-         paste0(ifelse(x > 0, "+", ""),
-                formatC(x, format = "f", digits = digits, big.mark = ",",
-                        decimal.mark = ".")))
+  ifelse(is.nan(x), "n.m.",
+         ifelse(is.na(x) | is.infinite(x), "–",
+                paste0(ifelse(x > 0, "+", ""),
+                       formatC(x, format = "f", digits = digits, big.mark = ",",
+                               decimal.mark = "."))))
 }
 
 # A caption wider than the figure is clipped rather than wrapped, so it is
@@ -1302,14 +1480,16 @@ render_lines <- function(spec, data = shown, unit_header = NULL,
       if (!nzchar(spec$key[j]) || !spec$unit[j] %in% countable) return("")
       if (!spec$key[j] %in% names(data)) return("–")
       v <- data[[spec$key[j]]]
-      if (length(v) < 2 || is.na(v[length(v)]) || is.na(v[length(v) - 1]) ||
+      if (length(v) < 2) return("–")
+      if (is.nan(v[length(v)]) || is.nan(v[length(v) - 1])) return("n.m.")
+      if (is.na(v[length(v)]) || is.na(v[length(v) - 1]) ||
           v[length(v) - 1] == 0) return("–")
       # A percentage change is left out where either end of it is negative.
       # An investing cash flow that went from -3,016 to -1,433 is a smaller
       # outflow, and the arithmetic calls that -52.5 per cent; a reader of a
       # column of percentages takes a minus sign for a fall. The two figures
       # are in the columns beside it and say it without the ambiguity.
-      if (v[length(v)] < 0 || v[length(v) - 1] < 0) return("·")
+      if (v[length(v)] < 0 || v[length(v) - 1] < 0) return("n.m.")
       fmt_signed((v[length(v)] / v[length(v) - 1] - 1) * 100, 1)
     }, character(1))
   }
@@ -1319,8 +1499,9 @@ render_lines <- function(spec, data = shown, unit_header = NULL,
       if (!nzchar(spec$key[j]) || !spec$unit[j] %in% countable) return("")
       if (!spec$key[j] %in% names(data) || n < 2) return("–")
       v <- data[[spec$key[j]]]
+      if (is.nan(v[1]) || is.nan(v[n])) return("n.m.")
       if (is.na(v[1]) || is.na(v[n])) return("–")
-      if (v[1] <= 0 || v[n] <= 0) return("·")
+      if (v[1] <= 0 || v[n] <= 0) return("n.m.")
       fmt_signed(((v[n] / v[1])^(1 / (n - 1)) - 1) * 100, 1)
     }, character(1))
   }
@@ -1769,10 +1950,11 @@ marks_note <- paste(
   "created for its own report rather than from the taxonomy, which is how an",
   "IFRS filer tags its operating profit. A mark belongs to a line read from",
   "a report; a line computed here from two others carries none, and the",
-  "definitions say what each of those rests on. A change or a growth rate",
-  "shown as · is one whose arithmetic would mislead, either end of it being",
-  "negative: a smaller outflow and a fall are not the same thing and a",
-  "column of percentages cannot tell them apart.")
+  "definitions say what each of those rests on. A dash is a line the report",
+  "does not state, and nothing is counted as zero in its place. **n.m.** (not",
+  "meaningful) is a figure whose arithmetic would mislead: a ratio over a",
+  "negative equity or result, a change with a negative figure at either end,",
+  "or a per-share figure on the shares of before a split.")
 
 # A year of the five-year summary whose own report is not in the lake is not
 # a restatement and is not marked as one. It is worth saying how many of the
@@ -1819,8 +2001,12 @@ if (nrow(stmt) == 1) {
 
 ## At a glance
 
-```{r glance}
-render_lines(
+```{r glance, results='asis'}
+# Five years, the change and the growth rate side by side: the amounts of a
+# filer in the trillions of yen touch at the size of the other tables.
+wide_amounts <- max(abs(shown$assets), abs(shown$revenue), na.rm = TRUE) / scale >= 1e6
+if (wide_amounts) cat("```{=typst}\n#[#set text(size: 7.5pt)\n#show table: set text(size: 7.5pt)\n```\n\n")
+print(render_lines(
   table = "summary", unit_header = amount_label, cagr = TRUE, change = TRUE,
   spec = line_spec(
     ~key,                  ~en,                                ~digits, ~unit,     ~style,
@@ -1837,12 +2023,15 @@ render_lines(
     "operating_cash_flow", "Operating cash flow",              0,       "amount",  "",
     "investing_cash_flow", "Investing cash flow",              0,       "amount",  "",
     "financing_cash_flow", "Financing cash flow",              0,       "amount",  "",
-    "free_cash_flow",      "Free cash flow",                   0,       "amount",  "total",
+    "cash_after_investing", "Operating and investing cash flow", 0,      "amount",  "total",
     "",                    "",                                 0,       "amount",  "",
     "employees",           "Employees",                        0,       "count",   "",
-    "eps_basic",           "Earnings per share, JPY",          2,       "raw",     ""
-  ))
+    "eps_comparable",      "Earnings per share, JPY",          2,       "raw",     ""
+  )))
+if (wide_amounts) cat("\n\n```{=typst}\n]\n```\n")
 ```
+
+– not stated · n.m. not meaningful, over a negative figure or across a split.
 
 ### Revenue
 
@@ -2021,14 +2210,17 @@ if (nrow(moves) > 0) {
                       "**, by a factor of ", fmt(ratio, 2)),
         if (ratio > 1) "— a split of the stock." else
           "— a consolidation of the stock.",
-        "The per-share figures above are the ones the filer states, and a",
-        "filer restates the earlier years of its own summary for a split at",
-        "its discretion: Fujitsu's report restates four of its five years",
-        "and leaves the fifth on the shares before the split. No factor has",
-        "been applied here, because dividing a year the filer already",
-        "restated would be wrong, so the per-share series above spans the",
-        "move and the years either side of it do not rest on the same",
-        "number of shares.\n\n")
+        if (any(shown$old_shares)) paste0(
+          "The per-share figures above are the ones the filer states, and ",
+          "those of ", paste(shown$year[shown$old_shares], collapse = ", "),
+          " rest on the shares of before it: they do not compare with the ",
+          "years after and are left out of the first page. No factor has been ",
+          "applied to them here.")
+        else paste0(
+          "The per-share figures above are the ones the filer states. The ",
+          "count they rest on, the net profit over the earnings per share, ",
+          "shows no jump of that size, so the earlier years look restated."),
+        "\n\n")
   }
 }
 ```
@@ -2043,7 +2235,7 @@ render_lines(
     "margin_operating", "Operating margin",                    1,       "pct",    "",
     "margin_ordinary",  "Ordinary margin",                     1,       "pct",    "",
     "margin_net",       "Net margin",                           1,       "pct",    "",
-    "fcf_margin",       "Free cash flow margin",                1,       "pct",    "",
+    "cash_after_investing_share", "Operating and investing cash flow to revenue", 1, "pct", "",
     "",                 "",                                    0,       "pct",    "",
     "roe",              "Return on equity, the filer's own",    1,       "pct",    "total",
     "roa",              "Return on assets, own calculation",    1,       "pct",    "",
@@ -2172,7 +2364,7 @@ render_lines(
     "current_assets",          "Current assets",               0,       "amount", "total",
     "ppe",                     "Property, plant and equipment", 0,      "amount", "",
     "goodwill",                "Goodwill",                     0,       "amount", "",
-    "intangibles",             "Intangible assets",            0,       "amount", "",
+    "intangibles",             "Other intangible assets",            0,       "amount", "",
     "investments",             "Investments and other assets", 0,       "amount", "",
     "equity_method",           "Investments in equity-method associates", 0, "amount", "",
     "other_noncurrent_assets", "Other non-current assets",     0,       "amount", "",
@@ -2190,6 +2382,10 @@ chart_stacked(asset_keys, asset_labels, data = shown_stmt, width = 160)
 ### Liabilities and net assets
 
 ```{r liabilities-table}
+# The rarer kinds of debt are listed only for a filer that has them.
+rare <- c("commercial_papers", "nonrecourse_loans_current", "convertible_bonds",
+          "nonrecourse_debt")
+rare <- rare[vapply(rare, function(k) all(is.na(shown_stmt[[k]])), logical(1))]
 render_lines(
   data = shown_stmt, table = "statements", unit_header = amount_label,
   change = (n_stmt > 1),
@@ -2200,16 +2396,19 @@ render_lines(
     "commercial_papers",            "Commercial paper",           0,       "amount", "",
     "current_portion_long_term",    "Current portion of long-term borrowings", 0, "amount", "",
     "current_portion_bonds",        "Current portion of bonds",   0,       "amount", "",
+    "nonrecourse_loans_current",    "Non-recourse debt, current", 0,       "amount", "",
     "lease_obligations",            "Lease obligations, current", 0,       "amount", "",
     "other_current_liabilities",    "Other current liabilities",  0,       "amount", "",
     "current_liabilities",          "Current liabilities",        0,       "amount", "total",
     "long_term_loans",              "Long-term borrowings",       0,       "amount", "",
     "bonds",                        "Bonds",                      0,       "amount", "",
+    "convertible_bonds",            "Convertible bonds",          0,       "amount", "",
+    "nonrecourse_debt",             "Non-recourse debt",          0,       "amount", "",
     "lease_obligations_noncurrent", "Lease obligations, non-current", 0,   "amount", "",
     "other_noncurrent_liabilities", "Other non-current liabilities", 0,    "amount", "",
     "noncurrent_liabilities",       "Non-current liabilities",    0,       "amount", "total",
     "liabilities",                  "Total liabilities",          0,       "amount", "total"
-  ))
+  ) %>% filter(!key %in% rare))
 ```
 
 ```{r equity-table}
@@ -2252,7 +2451,8 @@ render_lines(equity_spec, data = shown_stmt, table = "statements",
 
 Interest-bearing debt has no total of its own in a Japanese balance sheet and
 no filer tags one, so the figure below is the sum of the borrowings, the
-bonds and the lease obligations the statement states, and nothing wider.
+bonds, the commercial paper, the non-recourse debt and the lease obligations
+the statement states, and nothing wider.
 
 ```{r leverage-table}
 render_lines(
@@ -2269,6 +2469,15 @@ render_lines(
     "current_ratio",     "Current ratio, times",               2,       "raw",    "",
     "quick_ratio",       "Quick ratio, times",                 2,       "raw",    ""
   ))
+```
+
+```{r unread-debt, results='asis'}
+if (nrow(unread_debt) > 0) {
+  cat("The debt is blank for", paste(unique(year_name(unread_debt$prd_end)),
+                                     collapse = ", "),
+      "because the balance sheet names a borrowing this factsheet does not",
+      "read:", paste0("`", unique(unread_debt$local), "`", collapse = ", "), "\n")
+}
 ```
 
 ### Working capital
@@ -2310,7 +2519,7 @@ render_lines(
     "operating_cash_flow", "Operating activities",     0,       "amount", "total",
     "investing_cash_flow", "Investing activities",     0,       "amount", "",
     "financing_cash_flow", "Financing activities",     0,       "amount", "",
-    "free_cash_flow",      "Free cash flow",           0,       "amount", "total",
+    "cash_after_investing", "Operating and investing together", 0, "amount", "total",
     "cash",                "Cash and cash equivalents at the year end", 0, "amount", ""
   ))
 ```
@@ -2322,6 +2531,7 @@ render_lines(
     ~key,            ~en,                                  ~digits, ~unit,    ~style,
     "depreciation",  "Depreciation and amortisation",      0,       "amount", "",
     "capex_cash",    "Purchases of property, plant and equipment", 0, "amount", "",
+    "free_cash_flow", "Free cash flow",                    0,       "amount", "total",
     "dividends_paid", "Dividends paid",                    0,       "amount", "",
     "cash_end",      "Cash and equivalents at the year end", 0,      "amount", "",
     "",              "",                                   0,       "pct",    "",
@@ -2332,16 +2542,27 @@ render_lines(
   ))
 ```
 
+```{r capex-note, results='asis'}
+wide_capex <- statement_facts %>%
+  filter(key == "capex_cash", grepl("AndIntangibleAssets", concept),
+         prd_end %in% shown_stmt$period_end)
+if (nrow(wide_capex) > 0) {
+  cat("The purchases include those of intangible assets, the filer stating",
+      "one line for both.\n\n")
+}
+```
+
 ```{r stated-capex, results='asis'}
 # 設備投資額, which the filer states in its review of the year and which is
 # not the cash flow statement's purchase of property, plant and equipment.
 stated_capex <- count_of("stated_capex")
 if (!is.na(stated_capex)) {
-  cat("The filer states its capital expenditure for the year as **",
-      fmt(stated_capex / scale), " JPY million** in its review of the",
+  cat("The filer states its capital expenditure for the year as",
+      paste0("**", fmt(stated_capex / scale), " JPY million**"), "in its review of the",
       "business, 設備投資等の概要. That is not the purchase of property,",
       "plant and equipment of the cash flow statement above, which is",
-      fmt(tail(shown_stmt$capex, 1) / scale), "JPY million: the first is",
+      if (is.na(tail(shown_stmt$capex, 1))) "not stated: the first is" else
+        paste(fmt(tail(shown_stmt$capex, 1) / scale), "JPY million: the first is"),
       "what the filer committed over the year and the second what it paid,",
       "and a report states both without reconciling them.\n\n", sep = " ")
 }
@@ -2572,9 +2793,12 @@ report_missing <- function(concepts, chosen, periods, what) {
   cat("\n**", what, ".** ", length(gone), " of ", length(concepts),
       " keys were not found on the ", tolower(basis_label),
       " basis. Each is shown as a dash wherever it appears.\n\n", sep = "")
-  cat("| Key | Elements looked for |\n|:---|:---|\n")
+  # The names of a builder's lines are longer than the column. A zero-width
+  # space before each capital lets them break.
+  cat("| Key | Elements looked for |\n|:---|:-------|\n")
   for (key in gone) {
-    cat("| ", key, " | `", paste(concepts[[key]], collapse = "`, `"),
+    names_shown <- gsub("([a-z])([A-Z])", "\\1\u200b\\2", concepts[[key]])
+    cat("| ", key, " | `", paste(names_shown, collapse = "`, `"),
         "` |\n", sep = "")
   }
   cat("\n")
@@ -2857,19 +3081,22 @@ definitions <- c(
     "ordinance requires of a listed filer."),
   "Interest-bearing debt" = paste(
     "The sum of the short-term borrowings, the current portion of the",
-    "long-term borrowings, the long-term borrowings, the bonds and the lease",
+    "long-term borrowings, the long-term borrowings, the bonds, convertible",
+    "ones included, the commercial paper, the non-recourse debt and the lease",
     "obligations, as the balance sheet states them. A Japanese balance sheet",
     "has no total for it and no filer tags one, so this is a sum of lines",
-    "and a filer that presents a borrowing under a line this factsheet does",
-    "not read is short of it by that line."),
+    "and it is left blank where the balance sheet names a borrowing this",
+    "factsheet does not read."),
   "EBITDA" = paste(
     "The operating profit and the depreciation and amortisation of the cash",
     "flow statement. It is computed here and is not a measure of the filer."),
   "Free cash flow" = paste(
-    "The operating cash flow and the investing cash flow added together, the",
-    "investing flow being negative where it is an outflow. It is computed",
-    "here. The figure of the five-year summary table rests on the summary's",
-    "own two flows and the one beside the statements on the statement's."),
+    "The operating cash flow less the purchases of property, plant and",
+    "equipment, which is the definition the SEC factsheet uses. It needs a",
+    "line of the statement and is there for the statement years only. The",
+    "operating and the investing cash flow added together, which the five-year",
+    "summary affords for every year, also counts the time deposits and the",
+    "securities bought and sold and is shown under its own name."),
   "Employees" = paste(
     "The count at the year end as the five-year summary states it, for the",
     "group where the figures are the group's and for the company otherwise.",

@@ -337,6 +337,33 @@ for (table in c("filings", "facts")) {
   }
 }
 
+# The lines issuers tag in more than one way -- borrowings, depreciation,
+# investment, receivables, leases -- are read by the calculations the reports of
+# `combined` share, which know the tags in use and say which of them a figure
+# came from. A copy of the script beside this template wins over the package's,
+# and FINCOMMONS_PACKAGE names the package for a template taken out of it.
+shared_file <- "r-fundamentals.R"
+shared_path <- c(shared_file, file.path("..", "..", "..", "templates", shared_file),
+                 file.path(Sys.getenv("FINCOMMONS_PACKAGE"), "templates", shared_file))
+shared_path <- shared_path[file.exists(shared_path)]
+if (length(shared_path) == 0) {
+  stop("The script ", shared_file, " is neither beside this template nor in the ",
+       "templates directory of the package; set FINCOMMONS_PACKAGE.")
+}
+source(shared_path[1])
+shared_raw <- fundamentals_read(config_path, "esef")
+shared_figures <- fundamentals_derive(fundamentals_annual(shared_raw)) %>%
+  filter(!from_comparative)
+
+# A few reports are held twice, once with every amount a thousand times off.
+# The copy whose total assets disagree with the year's by that much is put last.
+filings_off_scale <- shared_raw$facts %>%
+  filter(sub(".*:", "", concept) == "Assets", is.na(prd_start) | prd_start == prd_end) %>%
+  inner_join(shared_figures %>% transmute(id, prd_end = period_end, right = assets),
+             by = c("id", "prd_end")) %>%
+  filter(value > 0, right > 0, abs(log10(value / right)) > 1) %>%
+  pull("filing") %>% unique()
+
 filings_all <- open_dataset(file.path(path_silver, "filings")) %>%
   filter(lei == issuer_lei) %>%
   collect()
@@ -372,6 +399,7 @@ choose_filings <- function(filings, with_facts) {
     arrange(lei,
             period_end,
             !has_facts,
+            filing %in% filings_off_scale,
             coalesce(lang, "") != report_lang,
             coalesce(errors, 0L),
             desc(processed)) %>%
@@ -404,7 +432,8 @@ facts <- open_dataset(file.path(path_silver, "facts")) %>%
 
 # The figures of a year are the totals the year's own filing reports for the
 # year: no dimensions, a period that ends on the period end of the filing,
-# and, for a flow, a period that begins a year before it. The comparative
+# and, for a flow, a period that begins a year before it, give or take the two
+# weeks by which a year of 52 or 53 weeks differs. The comparative
 # figures of the previous year that every filing carries as well are left
 # aside, so that a restated figure does not stand beside the one first
 # reported without saying so. The same fact may be tagged more than once in
@@ -418,12 +447,23 @@ facts <- open_dataset(file.path(path_silver, "facts")) %>%
 figures_of <- function(facts) {
   facts %>%
     filter(is.na(dimensions), !is.na(value), prd_end == period_end,
-           is.na(prd_start) | prd_start == period_end - 364 |
-             prd_start == period_end - 365) %>%
+           is.na(prd_start) |
+             as.numeric(period_end - prd_start) %in% 349:379) %>%
     distinct(lei, period_end, concept, unit, value) %>%
+    # The currency of a report is the one its total assets are in; an amount
+    # in another is a translation for the reader's convenience.
+    group_by(lei, period_end) %>%
+    mutate(own_unit = unit[match("ifrs-full:Assets", concept)]) %>%
+    filter(is.na(own_unit) | !grepl("^iso4217:[A-Z]+$", unit) | unit == own_unit) %>%
+    # A line stated in the statements and again, rounded, in the notes: the
+    # value with the most digits is the one of the statements.
     group_by(lei, period_end, concept) %>%
+    arrange(desc(nchar(sub("0+$", "", format(abs(value), scientific = FALSE,
+                                             trim = TRUE, digits = 15)))),
+            .by_group = TRUE) %>%
     slice(1) %>%
-    ungroup()
+    ungroup() %>%
+    select(-own_unit)
 }
 
 figures <- figures_of(facts)
@@ -489,26 +529,47 @@ is_extension <- function(key) key %in% extension_used$key
 # it calls EBIT. What is left between those lines and EBIT is shown as one
 # residual, so that the uses of revenue add up to revenue.
 #
-# Net debt is the financial liabilities less cash. voestalpine tags its
-# borrowings and lease liabilities as other financial liabilities, current
-# and non-current; another issuer may tag them as borrowings, and the
-# concepts above are then the ones to change. No issuer tags a net debt of
-# its own: the figure a report states in its management report is usually
-# defined more widely, netting other financial assets against the debt as
-# well, and is not comparable with the one here.
-#
-# EBITDA is not derived. Depreciation and amortisation are not a line of the
-# statements under a concept of the IFRS taxonomy, and voestalpine does not
-# tag them anywhere in its reports, so every indicator that would rest on
-# EBITDA -- the margin, net debt to EBITDA, cash conversion -- is shown
-# against EBIT or against the operating cash flow instead.
+# Issuers tag their debt, their depreciation, their investment and their trade
+# balances in many ways, so these come from the shared calculations: a
+# statement line this factsheet asks for by one tag alone is filled from there,
+# and what is found under no tag stays blank. It is never taken as nil: a net
+# debt of an issuer whose borrowings were not found would be its cash with a
+# minus sign. Net debt is borrowings and leases less cash and short-term
+# investments. A report's own figure may net further assets.
 #
 # The derivation runs within each issuer, in the order of its years, so that
 # the year before an issuer's year is its own and never another issuer's.
 derive <- function(wide) {
+  shared <- shared_figures %>%
+    transmute(lei = id, period_end, debt, debt_basis, liquidity, ebitda, da,
+              s_net_debt = net_debt, s_receivables = receivables,
+              s_payables = payables, s_goodwill = goodwill,
+              s_inventories = inventories, s_ebit = ebit,
+              s_finance_costs = finance_costs, s_capex = capex,
+              s_debt_noncurrent = debt_noncurrent, s_debt_current = debt_current,
+              share_change)
   wide <- wide %>%
+    left_join(shared, by = c("lei", "period_end")) %>%
+    mutate(
+      receivables = coalesce(receivables, s_receivables),
+      payables = coalesce(payables, s_payables),
+      goodwill = coalesce(goodwill, s_goodwill),
+      inventories = coalesce(inventories, s_inventories),
+      ebit = coalesce(ebit, s_ebit),
+      finance_costs = coalesce(finance_costs, s_finance_costs),
+      capex = coalesce(s_capex, capex),
+      financial_liabilities_noncurrent = coalesce(s_debt_noncurrent,
+                                                  financial_liabilities_noncurrent),
+      financial_liabilities_current = coalesce(s_debt_current,
+                                               financial_liabilities_current)) %>%
     group_by(lei) %>%
     arrange(period_end, .by_group = TRUE)
+
+  # A ratio over nothing or less than nothing says nothing: a loss over
+  # negative equity would read as a handsome return.
+  over <- function(a, b) ifelse(!is.na(b) & b > 0, a / b, NA_real_)
+  # Growth is told from the year before, and only from a figure above nil.
+  before <- function(x, days) ifelse(days %in% 340:390, lag(x), NA_real_)
 
   wide <- wide %>%
     mutate(
@@ -539,8 +600,7 @@ derive <- function(wide) {
       assets_other_current = assets_rest_current -
         coalesce(financial_assets_current, 0),
       liabilities = assets - equity,
-      financial_liabilities = coalesce(financial_liabilities_noncurrent, 0) +
-        coalesce(financial_liabilities_current, 0),
+      financial_liabilities = debt,
       liabilities_rest_noncurrent = noncurrent_liabilities -
         coalesce(financial_liabilities_noncurrent, 0),
       liabilities_other_noncurrent = liabilities_rest_noncurrent -
@@ -551,13 +611,11 @@ derive <- function(wide) {
       liabilities_other_current = liabilities_rest_current -
         coalesce(payables, 0) - coalesce(current_provisions, 0) -
         coalesce(current_tax_liabilities, 0),
-      net_debt = financial_liabilities - cash,
-      net_debt_wide = financial_liabilities - coalesce(cash, 0) -
-        coalesce(financial_assets_current, 0),
+      net_debt = s_net_debt,
+      net_debt_wide = net_debt - coalesce(financial_assets_current, 0),
       capital_employed = assets - current_liabilities,
       invested_capital = equity + net_debt,
-      working_capital = coalesce(inventories, 0) + coalesce(receivables, 0) -
-        coalesce(payables, 0),
+      working_capital = coalesce(inventories, 0) + receivables - payables,
       net_current_assets = current_assets - current_liabilities,
       goodwill_and_intangibles = coalesce(goodwill, 0) + coalesce(intangibles, 0),
 
@@ -567,30 +625,32 @@ derive <- function(wide) {
       cash_tax_paid = taxes_paid,
 
       # Tax
-      tax_rate = income_tax / profit_before_tax * 100,
-      cash_tax_rate = taxes_paid / profit_before_tax * 100)
+      tax_rate = over(income_tax, profit_before_tax) * 100,
+      cash_tax_rate = over(taxes_paid, profit_before_tax) * 100)
 
   # The indicators. Those that put a flow of a year against a balance use the
   # average of the balance at the start and at the end of the year, which the
   # first year of the window takes from the year read behind it; that year is
   # dropped afterwards. A ratio of two figures of which one is missing is
   # missing, which leaves a gap in the tables rather than a wrong number.
-  avg <- function(x) (x + lag(x)) / 2
+  avg <- function(x, ok) ifelse(ok, (x + lag(x)) / 2, NA_real_)
 
   wide <- wide %>%
     mutate(
+      avg_ok = days %in% 340:390,
       # Growth
-      revenue_growth = revenue / lag(revenue) * 100 - 100,
-      gross_profit_growth = gross_profit / lag(gross_profit) * 100 - 100,
-      ebit_growth = ebit / lag(ebit) * 100 - 100,
-      profit_growth = profit_owners / lag(profit_owners) * 100 - 100,
-      eps_growth = eps / lag(eps) * 100 - 100,
-      assets_growth = assets / lag(assets) * 100 - 100,
-      equity_growth = equity_owners / lag(equity_owners) * 100 - 100,
+      revenue_growth = over(revenue, before(revenue, days)) * 100 - 100,
+      gross_profit_growth = over(gross_profit, before(gross_profit, days)) * 100 - 100,
+      ebit_growth = over(ebit, before(ebit, days)) * 100 - 100,
+      profit_growth = over(profit_owners, before(profit_owners, days)) * 100 - 100,
+      eps_growth = over(eps, before(eps, days)) * 100 - 100,
+      assets_growth = over(assets, before(assets, days)) * 100 - 100,
+      equity_growth = over(equity_owners, before(equity_owners, days)) * 100 - 100,
 
       # Margins
       gross_margin = gross_profit / revenue * 100,
       ebit_margin = ebit / revenue * 100,
+      ebitda_margin = over(ebitda, revenue) * 100,
       pretax_margin = profit_before_tax / revenue * 100,
       net_margin = profit / revenue * 100,
       net_margin_owners = profit_owners / revenue * 100,
@@ -604,51 +664,54 @@ derive <- function(wide) {
 
       # Returns
       nopat = ebit * (1 - pmin(pmax(coalesce(tax_rate, NA) / 100, 0), 1)),
-      roe = profit_owners / avg(equity_owners) * 100,
-      roa = profit / avg(assets) * 100,
-      roce = ebit / avg(capital_employed) * 100,
-      roic = nopat / avg(invested_capital) * 100,
-      rogic = ebit / avg(goodwill_and_intangibles + ppe + working_capital) * 100,
+      roe = over(profit_owners, avg(equity_owners, avg_ok)) * 100,
+      roa = profit / avg(assets, avg_ok) * 100,
+      roce = over(ebit, avg(capital_employed, avg_ok)) * 100,
+      roic = over(nopat, avg(invested_capital, avg_ok)) * 100,
+      rogic = over(ebit, avg(goodwill_and_intangibles + ppe + working_capital, avg_ok)) * 100,
 
       # DuPont, on the result and the equity attributable to the owners
-      asset_turnover = revenue / avg(assets),
-      equity_multiplier = avg(assets) / avg(equity_owners),
+      asset_turnover = revenue / avg(assets, avg_ok),
+      equity_multiplier = over(avg(assets, avg_ok), avg(equity_owners, avg_ok)),
       owners_share = profit_owners / profit,
 
       # Capital structure
       equity_ratio = equity / assets * 100,
-      gearing = net_debt / equity * 100,
-      debt_to_capital = net_debt / (net_debt + equity) * 100,
-      liabilities_to_equity = liabilities / equity * 100,
-      goodwill_to_equity = goodwill_and_intangibles / equity * 100,
+      gearing = over(net_debt, equity) * 100,
+      debt_to_capital = over(net_debt, net_debt + equity) * 100,
+      liabilities_to_equity = over(liabilities, equity) * 100,
+      goodwill_to_equity = over(goodwill_and_intangibles, equity) * 100,
       noncurrent_funding = (equity + noncurrent_liabilities) /
         noncurrent_assets * 100,
 
       # Debt service and liquidity
-      interest_cover = ebit / finance_costs,
-      net_interest_cover = ebit / (finance_costs - coalesce(finance_income, 0)),
-      cash_interest_cover = operating_cash_flow / interest_paid,
-      net_debt_to_ocf = net_debt / operating_cash_flow,
-      net_debt_to_fcf = net_debt / free_cash_flow,
+      interest_cover = over(ebit, finance_costs),
+      net_interest_cover = over(ebit, finance_costs - coalesce(finance_income, 0)),
+      cash_interest_cover = over(operating_cash_flow, interest_paid),
+      net_debt_to_ebitda = ifelse(net_debt > 0, over(net_debt, ebitda), NA_real_),
+      net_debt_to_ocf = over(net_debt, operating_cash_flow),
+      net_debt_to_fcf = over(net_debt, free_cash_flow),
       current_ratio = current_assets / current_liabilities,
       quick_ratio = (current_assets - inventories) / current_liabilities,
       cash_ratio = cash / current_liabilities,
 
       # Working capital
-      days_inventory = avg(inventories) / cost_of_sales * 365,
-      days_receivables = avg(receivables) / revenue * 365,
-      days_payables = avg(payables) / cost_of_sales * 365,
+      days_inventory = avg(inventories, avg_ok) / cost_of_sales * 365,
+      days_receivables = avg(receivables, avg_ok) / revenue * 365,
+      days_payables = avg(payables, avg_ok) / cost_of_sales * 365,
       cash_conversion_cycle = days_inventory + days_receivables - days_payables,
       working_capital_ratio = working_capital / revenue * 100,
 
       # Cash flow quality and capital expenditure
-      ocf_to_ebit = operating_cash_flow / ebit * 100,
-      fcf_to_profit = free_cash_flow / profit * 100,
+      ocf_to_ebit = over(operating_cash_flow, ebit) * 100,
+      ocf_to_ebitda = over(operating_cash_flow, ebitda) * 100,
+      fcf_to_profit = over(free_cash_flow, profit) * 100,
       accruals = (profit - operating_cash_flow - investing_cash_flow) /
-        avg(assets) * 100,
+        avg(assets, avg_ok) * 100,
       capex_ratio = capex / revenue * 100,
+      capex_to_da = over(capex, da),
       capex_to_ppe = capex / lag(ppe) * 100,
-      capex_cover = operating_cash_flow / capex,
+      capex_cover = over(operating_cash_flow, capex),
 
       # Per share. No issuer tags the number of its shares under a concept of
       # the taxonomy, so it is the result attributable to the owners over the
@@ -657,12 +720,12 @@ derive <- function(wide) {
       book_value_per_share = equity_owners / shares,
       ocf_per_share = operating_cash_flow / shares,
       fcf_per_share = free_cash_flow / shares,
-      payout = dps / eps * 100,
-      payout_cash = dividends_paid / profit_owners * 100,
-      dividend_cover_fcf = free_cash_flow / dividends_paid,
+      payout = over(dps, eps) * 100,
+      payout_cash = over(dividends_paid, profit_owners) * 100,
+      dividend_cover_fcf = over(free_cash_flow, dividends_paid),
 
       # Comprehensive income
-      oci_to_profit = oci / profit * 100)
+      oci_to_profit = over(oci, profit) * 100)
 
   # Altman's Z''-score, the variant for an issuer whose shares are not valued
   # in the figures: it replaces the market value of the equity in the original
@@ -689,11 +752,12 @@ derive <- function(wide) {
       f_ocf = as.integer(operating_cash_flow > 0),
       f_roa_up = as.integer(roa > lag(roa)),
       f_accrual = as.integer(operating_cash_flow > profit),
-      f_leverage = as.integer(financial_liabilities_noncurrent / assets <
-                                lag(financial_liabilities_noncurrent / assets)),
+      f_leverage = as.integer(debt / assets <= lag(debt / assets)),
       f_liquidity = as.integer(current_ratio > lag(current_ratio)),
-      f_shares = as.integer(coalesce(issued_capital, 0) <=
-                              coalesce(lag(issued_capital), 0)),
+      # Up to a fifth of a per cent is the rounding of the earnings per share
+      # the number is worked out from.
+      f_shares = if_else(!is.na(share_change), as.integer(share_change <= 0.2),
+                         as.integer(issued_capital <= lag(issued_capital))),
       f_margin = as.integer(gross_margin > lag(gross_margin)),
       f_turnover = as.integer(asset_turnover > lag(asset_turnover)))
 
@@ -1401,17 +1465,35 @@ basis <- c(
             "(†), und die Seite zur Abdeckung der Auszeichnungen ",
             "nennt jede davon. Alles andere ist ein Konzept der ",
             "Taxonomie.")),
-  tr(paste("**No EBITDA.** Depreciation and amortisation are not a line of",
-           "the primary statements under a concept of the IFRS taxonomy,",
-           "and this issuer tags them nowhere else either. Every indicator",
-           "that would rest on EBITDA is therefore shown against the",
-           "operating result or against the operating cash flow, which are",
-           "tagged."),
-     paste("**Kein EBITDA.** Abschreibungen sind unter einem Konzept der",
-           "IFRS-Taxonomie keine Zeile der Abschlüsse, und dieser",
-           "Emittent zeichnet sie auch sonst nicht aus. Jede Kennzahl, die",
-           "auf EBITDA ruhen würde, steht daher am Betriebsergebnis",
-           "oder am operativen Cashflow, die ausgezeichnet sind.")),
+  if (any(!is.na(wide$ebitda))) {
+    tr(paste("**EBITDA** is the operating result plus the depreciation and",
+             "amortisation the issuer tags in its notes or its cash flow",
+             "statement. Where it tags them together with impairment, EBITDA",
+             "is before impairment as well."),
+       paste("**EBITDA** ist das Betriebsergebnis zuzüglich der im Anhang oder",
+             "in der Kapitalflussrechnung ausgezeichneten Abschreibungen. Sind",
+             "sie nur zusammen mit Wertminderungen ausgezeichnet, steht auch",
+             "das EBITDA vor Wertminderungen."))
+  } else {
+    tr(paste("**No EBITDA.** This issuer tags no depreciation, so EBITDA and",
+             "what rests on it are left blank."),
+       paste("**Kein EBITDA.** Der Emittent zeichnet keine Abschreibungen aus;",
+             "EBITDA und darauf beruhende Kennzahlen bleiben leer."))
+  },
+  switch(cur$debt_basis,
+    "borrowings" = tr("**Debt** is the borrowings and leases the issuer tags.",
+      "**Finanzverbindlichkeiten** sind die ausgezeichneten Kredite, Anleihen und Leasingverbindlichkeiten."),
+    "other financial liabilities" = tr(paste("**Debt** is read from the other",
+      "financial liabilities, since the issuer tags no borrowings; it may hold",
+      "more than debt."), paste("**Finanzverbindlichkeiten** sind mangels",
+      "ausgezeichneter Kredite die sonstigen finanziellen Verbindlichkeiten und",
+      "können mehr als Schulden enthalten.")),
+    "no borrowings" = tr("**Debt.** The issuer tags no borrowings and next to no finance costs, and is taken to have none.",
+      "**Finanzverbindlichkeiten.** Weder Kredite noch nennenswerte Finanzaufwendungen sind ausgezeichnet; es werden keine angenommen."),
+    "not found" = tr("**Debt was not found** under a tag of the taxonomy. Net debt and what rests on it are left blank rather than shown as nil.",
+      "**Finanzverbindlichkeiten wurden nicht gefunden.** Die Nettoverschuldung und darauf beruhende Kennzahlen bleiben leer."),
+    tr("**Debt is incomplete.** Only the current or only the non-current borrowings are tagged, so the debt is at least the figure shown.",
+      "**Die Finanzverbindlichkeiten sind unvollständig.** Nur der kurz- oder der langfristige Teil ist ausgezeichnet; der Betrag ist eine Untergrenze.")),
   tr(paste("**What is not here.** Nothing that a report does not tag: no",
            "share price and so no valuation multiple, no number of",
            "employees, no order book, and no breakdown by segment or by",
@@ -1442,6 +1524,7 @@ panel <- tribble(
   ~key,                  ~en,                        ~de,                            ~unit,    ~digits,
   "revenue",             "Revenue",                  "Umsatzerlöse",            "amount", 0,
   "gross_profit",        "Gross profit",             "Bruttoergebnis",               "amount", 0,
+  "ebitda",              "EBITDA",                   "EBITDA",                       "amount", 0,
   "ebit",                "Operating result (EBIT)",  "Betriebsergebnis (EBIT)",      "amount", 0,
   "profit",              "Profit for the year",      "Jahresergebnis",               "amount", 0,
   "profit_owners",       "Profit, owners of parent", "Ergebnis, Eigentümer",     "amount", 0,
@@ -1451,6 +1534,7 @@ panel <- tribble(
   "assets",              "Total assets",             "Bilanzsumme",                  "amount", 0,
   "equity",              "Equity",                   "Eigenkapital",                 "amount", 0,
   "net_debt",            "Net debt",                 "Nettofinanzverschuldung",      "amount", 0,
+  "ebitda_margin",       "EBITDA margin",            "EBITDA-Marge",                 "pct",    1,
   "ebit_margin",         "EBIT margin",              "EBIT-Marge",                   "pct",    1,
   "roce",                "Return on capital employed", "Rendite eingesetztes Kapital", "pct", 1,
   "roe",                 "Return on equity",         "Eigenkapitalrendite",          "pct",    1,
@@ -1838,10 +1922,10 @@ chart_margins
 # is the issuer's own definition, because no issuer tags one.
 render_lines(line_spec(
   ~key,                               ~en,                                ~de,                                      ~unit,    ~digits, ~sign, ~style,
-  "financial_liabilities_noncurrent", "Non-current financial liabilities", "Langfristige Finanzverbindlichkeiten",   "amount", 0,        1,    "",
-  "financial_liabilities_current",    "Current financial liabilities",    "Kurzfristige Finanzverbindlichkeiten",   "amount", 0,        1,    "",
-  "financial_liabilities",            "Gross financial debt",             "Brutto-Finanzverbindlichkeiten",         "amount", 0,        1,    "total",
-  "cash",                             "Cash and cash equivalents",        "Zahlungsmittel",                         "amount", 0,       -1,    "",
+  "financial_liabilities_noncurrent", "Non-current borrowings",           "Langfristige Finanzverbindlichkeiten",   "amount", 0,        1,    "",
+  "financial_liabilities_current",    "Current borrowings",               "Kurzfristige Finanzverbindlichkeiten",   "amount", 0,        1,    "",
+  "financial_liabilities",            "Borrowings and leases",            "Finanzverbindlichkeiten und Leasing",    "amount", 0,        1,    "total",
+  "liquidity",                        "Cash and short-term investments",  "Zahlungsmittel und kurzfristige Anlagen", "amount", 0,      -1,    "",
   "net_debt",                         "Net debt",                         "Nettofinanzverschuldung",                "amount", 0,        1,    "total",
   "financial_assets_current",         "Other current financial assets",   "Sonstige kurzfristige Finanzaktiva",     "amount", 0,       -1,    "",
   "net_debt_wide",                    "Net debt, financial assets netted", "Nettoverschuldung inkl. Finanzaktiva",  "amount", 0,        1,    "total",
@@ -1883,8 +1967,8 @@ chart_leverage
 ```{r liquidity-table}
 # What a creditor looks at. The cover ratios put the operating result and
 # the operating cash flow against the cost of the debt; the leverage ratio
-# puts the net debt against the cash the business threw off, because
-# depreciation is not tagged and an EBITDA cannot be derived.
+# puts the net debt against EBITDA, where depreciation is tagged, and against
+# the cash the business threw off.
 render_lines(line_spec(
   ~key,                 ~en,                                      ~de,                                           ~unit, ~digits,
   "current_ratio",      "Current assets to current liabilities",  "Kurzfristige Aktiva zu kurzfristigen Schulden", "raw", 2,
@@ -1893,6 +1977,7 @@ render_lines(line_spec(
   "interest_cover",     "EBIT to finance costs",                  "EBIT zu Finanzaufwendungen",                  "raw", 1,
   "net_interest_cover", "EBIT to net finance costs",              "EBIT zum Finanzergebnis",                     "raw", 1,
   "cash_interest_cover", "Operating cash flow to interest paid",  "Operativer Cashflow zu gezahlten Zinsen",     "raw", 1,
+  "net_debt_to_ebitda", "Net debt to EBITDA",                     "Nettoverschuldung zu EBITDA",                 "raw", 2,
   "net_debt_to_ocf",    "Net debt to operating cash flow",        "Nettoverschuldung zu operativem Cashflow",    "raw", 2,
   "net_debt_to_fcf",    "Net debt to free cash flow",             "Nettoverschuldung zu Free Cashflow",          "raw", 2
 ), unit_header = tr("Times", "Faktor"))
@@ -2310,9 +2395,9 @@ score_rows <- tribble(
   "f_ocf",       "Operating cash flow above nil",                   "Operativer Cashflow über null",
   "f_roa_up",    "Return on total assets higher than last year",    "Gesamtkapitalrendite höher als im Vorjahr",
   "f_accrual",   "Operating cash flow above the profit",            "Operativer Cashflow über dem Jahresergebnis",
-  "f_leverage",  "Non-current financial liabilities to assets lower", "Langfristige Finanzverbindlichkeiten zur Bilanzsumme niedriger",
+  "f_leverage",  "Debt to assets not higher", "Finanzverbindlichkeiten zur Bilanzsumme nicht höher",
   "f_liquidity", "Current ratio higher than last year",             "Liquidität 3. Grades höher als im Vorjahr",
-  "f_shares",    "Issued capital not increased",                    "Grundkapital nicht erhöht",
+  "f_shares",    "Number of shares not increased",                  "Aktienanzahl nicht erhöht",
   "f_margin",    "Gross margin higher than last year",              "Bruttomarge höher als im Vorjahr",
   "f_turnover",  "Asset turnover higher than last year",            "Kapitalumschlag höher als im Vorjahr"
 )
@@ -2391,12 +2476,13 @@ issuer_ifrs <- derive(wide_of(tag_figures(figures, lookup_ifrs))) %>%
 # alike: a year ending on 31 March 2026 is not the year ending on 31
 # December 2026, which closes nine months later. So the panel takes, from
 # every issuer, its financial year ending in the twelve months up to the
-# issuer's own period end -- and reads the year before that one as well,
-# which the averages, the growth rates and the F-score need, exactly as the
-# issuer's own figures read a year behind the window.
+# issuer's own period end -- and reads the two years before that one as well.
+# The averages and the growth rates need the first of them, and the F-score,
+# which compares a return on average assets with that of the year before, the
+# second.
 peer_end <- max_date
 peer_start <- seq(peer_end, length.out = 2, by = "-1 year")[2]
-peer_read_from <- seq(peer_end, length.out = 3, by = "-1 year")[3]
+peer_read_from <- seq(peer_end, length.out = 4, by = "-1 year")[4]
 
 peer_countries <- if (nzchar(peer_countries)) {
   toupper(trimws(strsplit(peer_countries, ",")[[1]]))
@@ -2443,10 +2529,14 @@ peer_facts <- open_dataset(file.path(path_silver, "facts")) %>%
 peer_chosen <- choose_filings(peer_filings_all, unique(peer_facts$filing))
 peer_facts <- peer_facts %>% filter(filing %in% peer_chosen$filing)
 
-financial_by_statement <- unique(
-  peer_facts$lei[peer_facts$concept %in% financial_concepts])
+# A tag alone does not make a bank: industrial groups with a captive bank use
+# some of the same. The shared calculations weigh the lines of the statements
+# against one another.
+financial_kind <- shared_figures %>% filter(kind %in% c("bank", "insurer")) %>%
+  pull("id") %>% unique()
+financial_by_statement <- intersect(unique(peer_facts$lei), financial_kind)
 issuer_financial <- issuer_lei %in% financial_leis ||
-  any(facts$concept %in% financial_concepts & facts$filing == latest$filing)
+  issuer_lei %in% financial_kind
 
 # One row per issuer of the panel: its year in the window, derived by the
 # steps the issuer's own figures took.
@@ -2476,11 +2566,12 @@ peer_countries_empty <- setdiff(peer_countries, peer_by_country$country)
 
 # The indicators compared. They are the ones the pages before define, and
 # every one is a ratio, a growth rate or a score, so that the comparison
-# holds across the currencies of a panel of several countries. Three kinds
+# holds across the currencies of a panel of several countries. Two kinds
 # are left out, for the reasons the page gives: the per-share amounts
-# themselves, the gross margin and anything resting on EBITDA.
+# themselves and the gross margin.
 peer_spec <- tribble(
   ~key,            ~en,                                          ~de,                                              ~digits,
+  "ebitda_margin", "EBITDA margin, %",                           "EBITDA-Marge, %",                                1,
   "ebit_margin",   "EBIT margin, %",                             "EBIT-Marge, %",                                  1,
   "pretax_margin", "Pre-tax margin, %",                          "Vorsteuermarge, %",                              1,
   "net_margin",    "Net margin, %",                              "Nettomarge, %",                                  1,
@@ -2491,6 +2582,7 @@ peer_spec <- tribble(
   "roce",          "Return on capital employed, %",              "Rendite auf das eingesetzte Kapital, %",         1,
   "roic",          "Return on invested capital, after notional tax, %", "Rendite auf das investierte Kapital, nach Steuern, %", 1,
   "equity_ratio",  "Equity to total assets, %",                  "Eigenkapitalquote, %",                           1,
+  "net_debt_to_ebitda", "Net debt to EBITDA",                    "Nettoverschuldung zu EBITDA",                    1,
   "ocf_to_ebit",   "Operating cash flow to EBIT, %",             "Operativer Cashflow zu EBIT, %",                 1,
   "fcf_to_profit", "Free cash flow to profit, %",                "Free Cashflow zum Jahresergebnis, %",            1,
   "eps_growth",    "Growth of earnings per share, %",            "Wachstum des Ergebnisses je Aktie, %",           1,
@@ -2645,10 +2737,10 @@ cat(tr(
          "Nor is the gross margin: many issuers present their costs by ",
          "nature and have none, and a median over the others would set the ",
          "issuer beside that part of the market only. The F-score needs all ",
-         "nine of its tests, the gross margin and the non-current financial ",
-         "liabilities among them, and is compared only where enough issuers ",
-         "of the panel tag everything it rests on. No EBITDA either, ",
-         "depreciation and amortisation being tagged too rarely.\n\n",
+         "nine of its tests, the gross margin and the debt ",
+         "among them, and is compared only where enough issuers ",
+         "of the panel tag everything it rests on. EBITDA is ",
+         "compared among those that tag their depreciation.\n\n",
          "A quartile is a position, not a grade: the fourth holds the highest ",
          "quarter of the panel, which is the strongest for a return and need ",
          "not be for every other indicator. And the panel changes from year ",
@@ -2700,8 +2792,8 @@ cat(tr(
          "Der F-Score braucht alle neun Tests, darunter die Bruttomarge und ",
          "die langfristigen Finanzverbindlichkeiten, und wird nur verglichen, ",
          "wo genug Emittenten des Panels alles auszeichnen, worauf er ruht. ",
-         "Auch kein EBITDA, da Abschreibungen zu selten ausgezeichnet ",
-         "werden.\n\n",
+         "Das EBITDA wird unter jenen verglichen, die Abschreibungen ",
+         "auszeichnen.\n\n",
          "Ein Quartil ist eine Lage, keine Note: das vierte umfasst das oberste ",
          "Viertel des Panels, was für eine Rendite das stärkste ist und nicht ",
          "für jede andere Kennzahl sein muss. Und das Panel ändert sich von ",
@@ -2981,12 +3073,12 @@ knitr::kable(temp, col.names = col_names, align = "lllcrrrl")
 # defined more widely than the statements alone allow.
 definitions <- tribble(
   ~en,                                                                                                                           ~de,
-  "**Net debt** -- the current and non-current financial liabilities the issuer tags, less its cash and cash equivalents.",       "**Nettofinanzverschuldung** -- die kurz- und langfristigen Finanzverbindlichkeiten des Emittenten abzüglich der Zahlungsmittel.",
+  "**Net debt** -- the borrowings and lease liabilities the issuer tags, less its cash, cash equivalents and short-term investments; blank where no borrowings are found. **EBITDA** -- the operating result plus depreciation and amortisation.",       "**Nettofinanzverschuldung** -- die ausgezeichneten Kredite, Anleihen und Leasingverbindlichkeiten abzüglich Zahlungsmitteln und kurzfristiger Anlagen; leer, wo keine gefunden wurden. **EBITDA** -- Betriebsergebnis zuzüglich Abschreibungen.",
   "**Capital employed** -- total assets less current liabilities. **Invested capital** -- total equity plus net debt.",           "**Eingesetztes Kapital** -- Bilanzsumme abzüglich kurzfristiger Schulden. **Investiertes Kapital** -- Eigenkapital plus Nettofinanzverschuldung.",
   "**Return on equity** -- the profit attributable to the owners of the parent over the average of the equity attributable to them at the start and at the end of the year.", "**Eigenkapitalrendite** -- Ergebnis der Eigentümer über dem Durchschnitt ihres Eigenkapitals zu Jahresbeginn und Jahresende.",
   "**Return on capital employed** -- the operating result over the average capital employed. **Return on invested capital** -- the operating result less notional tax at the effective rate of the year, over the average invested capital.", "**Rendite auf das eingesetzte Kapital** -- Betriebsergebnis über dem durchschnittlich eingesetzten Kapital. **Rendite auf das investierte Kapital** -- Betriebsergebnis nach kalkulatorischer Steuer über dem durchschnittlich investierten Kapital.",
   "**Working capital** -- inventories plus trade and other receivables less trade and other payables. The days of each put the average balance over the flow of the year, the inventory and the payable days over the cost of sales.", "**Working Capital** -- Vorräte plus Forderungen abzüglich Verbindlichkeiten. Die Tage setzen den durchschnittlichen Bestand zum Fluss des Jahres, Vorrats- und Verbindlichkeitendauer zu den Umsatzkosten.",
-  "**Free cash flow** -- the cash flow from operating activities plus the cash flow from investing activities, which is how this issuer defines it: the investing flow carries the financial investments as well as the capital expenditure.", "**Free Cashflow** -- Cashflow aus der Betriebstätigkeit plus Cashflow aus der Investitionstätigkeit, wie dieser Emittent ihn definiert: der Investitionscashflow umfasst auch Finanzinvestitionen.",
+  "**Free cash flow** -- the cash flow from operating activities plus the cash flow from investing activities, a wide measure: the investing flow carries the financial investments as well as the capital expenditure.", "**Free Cashflow** -- Cashflow aus der Betriebstätigkeit plus Cashflow aus der Investitionstätigkeit, weit gefasst: der Investitionscashflow umfasst auch Finanzinvestitionen.",
   "**Accruals** -- the profit for the year less the operating and the investing cash flow, over the average total assets. The measure follows Sloan (1996): a result that runs ahead of the cash tends to reverse.", "**Periodenabgrenzungen** -- Jahresergebnis abzüglich operativem und Investitions-Cashflow, über der durchschnittlichen Bilanzsumme, nach Sloan (1996).",
   "**Weighted average number of shares** -- the profit attributable to the owners over the earnings per share the issuer states, since no issuer tags the number itself. **Book value per share** -- the equity attributable to the owners over that number.", "**Gewichtete Anzahl der Aktien** -- Ergebnis der Eigentümer über dem ausgewiesenen Ergebnis je Aktie, da kein Emittent die Anzahl selbst auszeichnet. **Buchwert je Aktie** -- Eigenkapital der Eigentümer über dieser Anzahl.",
   "**F-score** -- Piotroski (2000): nine tests of the statements of a year against the year before, each worth one point.",        "**F-Score** -- Piotroski (2000): neun Tests des Abschlusses gegen das Vorjahr, je ein Punkt.",

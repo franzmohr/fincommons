@@ -139,7 +139,9 @@ over:
 - **Reports:** Quarto templates in each module's `templates/` folder -- an
   analyst factsheet on one issuer, and for some modules a data quality,
   country, coverage or comparison report -- rendered to tagged PDF; each
-  README says which it has and how to render them.
+  README says which it has and how to render them. For an investor or a
+  researcher, start with the [investor and the screening
+  report](combined/README.md#reports-for-investors-and-researchers).
 
 ## Why a namespace
 

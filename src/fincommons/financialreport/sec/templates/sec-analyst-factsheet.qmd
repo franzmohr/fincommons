@@ -67,7 +67,12 @@ config_path <- Sys.getenv("FINCOMMONS_CONFIG", "paths.yaml")
 # The registrant, by its central index key, padded to ten digits as the
 # company files and the Silver layer spell it. This is NVIDIA Corporation;
 # any other registrant the sec pipeline has collected can be put here.
-issuer_cik <- "0001045810"
+#
+# The environment variable FINCOMMONS_ISSUER sets it from outside; unset or
+# empty it leaves the default, and a key given short is padded.
+issuer_cik <- Sys.getenv("FINCOMMONS_ISSUER")
+if (!nzchar(issuer_cik)) issuer_cik <- "0001045810"
+issuer_cik <- paste0(strrep("0", max(0, 10 - nchar(issuer_cik))), issuer_cik)
 
 # The number of financial years shown, counted back from the latest annual
 # report. One further year is read behind them, because a return puts a flow
@@ -150,6 +155,7 @@ concepts <- c(
   # Statement of operations
   revenue = "us-gaap:Revenues",
   revenue = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+  revenue = "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax",
   cost_of_revenue = "us-gaap:CostOfRevenue",
   cost_of_revenue = "us-gaap:CostOfGoodsAndServicesSold",
   gross_profit = "us-gaap:GrossProfit",
@@ -191,11 +197,13 @@ concepts <- c(
   # Balance sheet: assets
   assets = "us-gaap:Assets",
   current_assets = "us-gaap:AssetsCurrent",
-  cash = "us-gaap:CashAndCashEquivalentsAtCarryingValue",
-  marketable_current = "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent",
-  marketable_current = "us-gaap:MarketableSecuritiesCurrent",
-  marketable_current = "us-gaap:AvailableForSaleSecuritiesDebtMaturitiesWithinOneYearFairValue",
+  # Cash, the marketable securities, the debt and the depreciation are not in
+  # this list: each is tagged in several ways that have to be put together,
+  # and stands in `part_concepts` below.
   receivables = "us-gaap:AccountsReceivableNetCurrent",
+  receivables = "us-gaap:ReceivablesNetCurrent",
+  receivables = "us-gaap:AccountsNotesAndLoansReceivableNetCurrent",
+  receivables = "us-gaap:AccountsAndOtherReceivablesNetCurrent",
   inventories = "us-gaap:InventoryNet",
   ppe = "us-gaap:PropertyPlantAndEquipmentNet",
   goodwill = "us-gaap:Goodwill",
@@ -206,12 +214,11 @@ concepts <- c(
   # Balance sheet: liabilities and equity
   liabilities = "us-gaap:Liabilities",
   current_liabilities = "us-gaap:LiabilitiesCurrent",
+  # A line that adds the accrued liabilities to the payables is not taken as
+  # payables: the days payable computed on it would mean nothing.
   payables = "us-gaap:AccountsPayableCurrent",
+  payables = "us-gaap:AccountsPayableTradeCurrent",
   accrued_liabilities = "us-gaap:AccruedLiabilitiesCurrent",
-  debt_current = "us-gaap:LongTermDebtCurrent",
-  debt_current = "us-gaap:DebtCurrent",
-  debt_noncurrent = "us-gaap:LongTermDebtNoncurrent",
-  debt_total = "us-gaap:LongTermDebt",
   lease_current = "us-gaap:OperatingLeaseLiabilityCurrent",
   lease_noncurrent = "us-gaap:OperatingLeaseLiabilityNoncurrent",
   equity = "us-gaap:StockholdersEquity",
@@ -236,16 +243,71 @@ concepts <- c(
   # "latest": the later reports tag the same years under the standard
   # concept. It is the clearest example in this factsheet of what the
   # company files leave out.
-  capex = "us-gaap:PaymentsToAcquireProductiveAssets",
+  # The property concept comes first: Martin Marietta tags both, 807 million
+  # of property and 150 million of other productive assets.
   capex = "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
-  dep_amort = "us-gaap:DepreciationDepletionAndAmortization",
-  dep_amort = "us-gaap:DepreciationAndAmortization",
+  capex = "us-gaap:PaymentsToAcquireProductiveAssets",
   share_based_comp = "us-gaap:ShareBasedCompensation",
   share_based_comp = "us-gaap:AllocatedShareBasedCompensationExpense",
   buybacks = "us-gaap:PaymentsForRepurchaseOfCommonStock",
   dividends_paid = "us-gaap:PaymentsOfDividends",
-  dividends_paid = "us-gaap:PaymentsOfDividendsCommonStock"
+  dividends_paid = "us-gaap:PaymentsOfDividendsCommonStock",
+  dividends_paid = "us-gaap:PaymentsOfOrdinaryDividends",
+  dividends_paid = "us-gaap:DividendsCommonStockCash",
+  dividends_paid = "us-gaap:DividendsCommonStock"
 )
+
+# The parts of the lines that no single concept gives. Registrants tag their
+# debt in a dozen ways, and a template that reads one of them and takes the
+# others for zero shows Oracle with 7 billion of debt instead of 130. The
+# parts are read here and put together in assemble() below, which leaves a
+# line blank where the parts do not add up to the whole of it.
+part_concepts <- c(
+  cash_line = "us-gaap:CashAndCashEquivalentsAtCarryingValue",
+  cash_restricted = "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+  cash_and_securities = "us-gaap:CashCashEquivalentsAndShortTermInvestments",
+  securities_line = "us-gaap:MarketableSecuritiesCurrent",
+  securities_line = "us-gaap:ShortTermInvestments",
+  securities_line = "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+  securities_line = "us-gaap:OtherShortTermInvestments",
+  # Of the notes and not of the balance sheet: they say that there are
+  # securities, not how much of them is a current asset.
+  securities_note = "us-gaap:AvailableForSaleSecuritiesDebtSecurities",
+  securities_note = "us-gaap:AvailableForSaleSecuritiesDebtMaturitiesWithinOneYearFairValue",
+  debt_current_all = "us-gaap:DebtCurrent",
+  debt_current_part = "us-gaap:LongTermDebtCurrent",
+  debt_current_part = "us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent",
+  debt_short = "us-gaap:ShortTermBorrowings",
+  debt_short = "us-gaap:CommercialPaper",
+  debt_short = "us-gaap:OtherShortTermBorrowings",
+  debt_short = "us-gaap:NotesPayableCurrent",
+  debt_long = "us-gaap:LongTermDebtNoncurrent",
+  debt_long = "us-gaap:LongTermDebtAndCapitalLeaseObligations",
+  debt_long = "us-gaap:LongTermNotesPayable",
+  debt_long = "us-gaap:UnsecuredLongTermDebt",
+  debt_long = "us-gaap:ConvertibleDebtNoncurrent",
+  debt_long = "us-gaap:ConvertibleLongTermNotesPayable",
+  debt_long_total = "us-gaap:LongTermDebt",
+  due_1 = "us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths",
+  da_depletion = "us-gaap:DepreciationDepletionAndAmortization",
+  da_plain = "us-gaap:DepreciationAndAmortization",
+  da_accretion = "us-gaap:DepreciationAmortizationAndAccretionNet",
+  da_depreciation = "us-gaap:Depreciation",
+  da_intangibles = "us-gaap:AmortizationOfIntangibleAssets",
+  minority = "us-gaap:MinorityInterest",
+  buybacks_other = "us-gaap:StockRepurchasedDuringPeriodValue",
+  buybacks_other = "us-gaap:StockRepurchasedAndRetiredDuringPeriodValue",
+  buybacks_other = "us-gaap:TreasuryStockValueAcquiredCostMethod"
+)
+
+# The line each part belongs to, for the marks and the coverage page.
+part_of <- c(cash_line = "cash", cash_restricted = "cash",
+             securities_line = "marketable_current",
+             debt_current_all = "debt_current", debt_current_part = "debt_current",
+             debt_short = "debt_current", debt_long = "debt_noncurrent",
+             debt_long_total = "debt_noncurrent", da_depletion = "dep_amort",
+             da_plain = "dep_amort", da_accretion = "dep_amort",
+             da_depreciation = "dep_amort", da_intangibles = "dep_amort")
 
 # The cover-page facts, which are not figures of the statements. A registrant
 # states the market value of the shares held by non-affiliates on the cover
@@ -331,32 +393,86 @@ if (nrow(annual_all) == 0) {
        "reads ", paste(annual_forms, collapse = ", "), " only.")
 }
 
+facts <- open_dataset(file.path(path_silver, "facts")) %>%
+  filter(cik == issuer_cik) %>%
+  collect()
+
+# The day a financial year ended is read from the flows of the report and not
+# from the period end of the table of filings, which is the latest date any
+# fact carries: a subsequent event or a pro-forma figure puts it past the
+# year. Tesla's report for 2021 stands there at 31 March 2022, and a template
+# that believed it would lose the year and call the growth of the two years to
+# 2022 the growth of one. A filing that states no flow of a year, an amendment
+# of the cover page say, is no report of a year and is left out here.
+year_flows <- c("us-gaap:NetCashProvidedByUsedInOperatingActivities",
+                "us-gaap:NetIncomeLoss", "us-gaap:ProfitLoss")
+stated_ends <- facts %>%
+  filter(filing %in% annual_all$filing, concept %in% year_flows,
+         !is.na(value), !is.na(prd_start),
+         as.numeric(prd_end - prd_start) >= min_days,
+         as.numeric(prd_end - prd_start) <= max_days) %>%
+  group_by(filing) %>%
+  summarise(year_end = max(prd_end), .groups = "drop")
+annual_all <- annual_all %>%
+  left_join(stated_ends, by = "filing") %>%
+  mutate(has_year = !is.na(year_end),
+         period_end = coalesce(year_end, period_end)) %>%
+  select(-"year_end") %>%
+  arrange(period_end, filed)
+
+investor_report <- paste("financialreport-investor-report.qmd in the templates",
+                         "of fincommons.financialreport.combined")
+latest_framework <- tail(annual_all$framework[!is.na(annual_all$framework)], 1)
+if (length(latest_framework) == 1 && latest_framework != "US-GAAP") {
+  stop(annual_all$name[nrow(annual_all)], " reports under ", latest_framework,
+       ", and this factsheet reads US GAAP concepts only: it would be empty, or ",
+       "would show the years before the change of framework as the latest. Use ",
+       investor_report, ".")
+}
+
 annual <- annual_all %>%
+  filter(has_year) %>%
   group_by(period_end) %>%
   slice(1) %>%
   ungroup() %>%
-  arrange(period_end) %>%
-  slice_tail(n = n_years + 1) %>%
-  # The year is named as the registrant names it on its own cover page: the
-  # Commission carries the fiscal year of a filing, so a financial year that
-  # ends in January is FY2026 here as it is in the registrant's own
-  # reporting, and not 2025/26. Where the cover states none, the calendar
-  # year of the period end stands in.
-  mutate(year = paste0("fy", coalesce(fy, as.integer(format(period_end, "%Y")))))
+  arrange(period_end)
+if (nrow(annual) == 0) {
+  stop("No annual report of the registrant states a cash flow or a result for ",
+       "a full year, so there is no year to show.")
+}
+
+# The year is named as the registrant names it, so a year that ends in January
+# is FY2026 for NVIDIA and FY2025 for The Home Depot. The fiscal year on the
+# cover page is wrong now and then -- Salesforce's reports of 2025 and 2026
+# both say 2025 -- so what is taken from it is the convention, which is the
+# distance between its year and the calendar year most reports state, and the
+# year itself comes from the period end. A week is taken off first, because a
+# 52/53-week year may end in the first days of January.
+calendar_year <- function(d) as.integer(format(d - 7, "%Y"))
+offsets <- table(annual$fy - calendar_year(annual$period_end))
+year_offset <- if (length(offsets) == 0) 0L else
+  as.integer(names(offsets)[which.max(offsets)])
+year_label <- function(d) paste0("fy", calendar_year(d) + year_offset)
+annual <- annual %>%
+  mutate(year = year_label(period_end)) %>%
+  slice_tail(n = n_years + 1)
 
 registrant_name <- annual %>% slice_tail(n = 1) %>% pull("name")
 framework <- annual %>% slice_tail(n = 1) %>% pull("framework")
 
-if (!is.na(framework) && framework != "US-GAAP") {
-  warning("The registrant reports under ", framework, ". The concepts above ",
-          "are those of the US GAAP taxonomy and most lines will be a dash; ",
-          "point the factsheet at an IFRS concept map, or read the issuer ",
-          "through the esef module where it also files in the Union.")
+# A bank has no current assets, no cost of sales and a revenue it tags as
+# interest and as fees, so that this page would show a part of its revenue as
+# the whole and its trading book as net debt. It is told by what its latest
+# report tags: deposits or an operating interest income, and no subtotal of
+# current assets.
+latest_tags <- facts$concept[facts$filing == tail(annual$filing, 1)]
+bank_tags <- paste0("us-gaap:", c("Deposits", "InterestExpenseDeposits",
+                                  "InterestAndDividendIncomeOperating"))
+if (any(bank_tags %in% latest_tags) && !"us-gaap:AssetsCurrent" %in% latest_tags) {
+  stop(registrant_name, " is a bank or a similar financial company, and this ",
+       "factsheet is laid out for an industrial one: its revenue, margins and ",
+       "net debt would be wrong. Use ", investor_report, ".")
 }
-
-facts <- open_dataset(file.path(path_silver, "facts")) %>%
-  filter(cik == issuer_cik) %>%
-  collect()
 
 # --------------------------------------------------------------------------
 # The figures, one row per financial year
@@ -404,6 +520,37 @@ figures <- pool %>%
   ungroup() %>%
   select("period_end", "concept", "unit", "value", "filing")
 
+# The year before as each year's own report restates it. A registrant that
+# sells or spins off a business restates the comparative and not the report it
+# has already filed: GE's 2024 report sets 38.7 billion of revenue against 35.3
+# for 2023, where the report of 2023 had said 68.0. A change is therefore
+# measured against the comparative of the same report, which is on the same
+# perimeter, and not against the column beside it.
+year_before <- setNames(c(as.Date(NA), head(annual$period_end, -1)), annual$filing)
+comparatives <- facts %>%
+  filter(!is.na(value), filing %in% annual$filing) %>%
+  mutate(before = year_before[filing],
+         own_end = annual$period_end[match(filing, annual$filing)]) %>%
+  filter(prd_end == before, as.numeric(own_end - before) <= 400,
+         is.na(prd_start) |
+           (as.numeric(prd_end - prd_start) >= min_days &
+              as.numeric(prd_end - prd_start) <= max_days)) %>%
+  arrange(filing, concept) %>%
+  group_by(own_end, concept) %>%
+  slice(1) %>%
+  ungroup() %>%
+  select("period_end" = "own_end", "concept", "unit", "value", "filing")
+# A line the report states for its own year and not for the one before, as
+# NVIDIA does its current leases, is compared with what the report of the year
+# before said under the same concept.
+own_before <- figures %>%
+  mutate(period_end = annual$period_end[match(period_end, annual$period_end) + 1],
+         filing = annual$filing[match(period_end, annual$period_end)]) %>%
+  filter(!is.na(period_end), period_end %in% comparatives$period_end) %>%
+  semi_join(figures, by = c("period_end", "concept")) %>%
+  anti_join(comparatives, by = c("period_end", "concept"))
+comparatives <- bind_rows(comparatives, own_before)
+
 # The currency the statements are kept in. The company files spell a unit as
 # the Commission spells it -- USD, not iso4217:USD -- and a per-share amount
 # carries USD/shares, which is why the unit of the total assets is what is
@@ -432,27 +579,67 @@ if (length(currency) == 0) currency <- ""
 # back from the latest year. A ratio within one per cent of one is the
 # rounding of a count stated in millions and is taken as one, so that the
 # rounding of an ordinary year does not accumulate down the chain.
+#
+# A registrant with several classes of shares may tag no count for the company
+# as a whole; Alphabet did not until 2024. The restated earnings per share say
+# the same thing the other way up and stand in for the count, but only where
+# their ratio is that of a split, two for one or three for two and so on,
+# since an earnings figure of a few cents is too coarse for more than that.
+#
+# A split after the latest annual report is in the quarterly reports only. The
+# quarter of the year before that a later 10-Q restates is set against the
+# average count of the financial year it belongs to, and again only the ratio
+# of a split is taken for one.
 shares_concept <- concepts[["shares_diluted"]]
+eps_concept <- concepts[["eps_diluted"]]
 
-shares_of <- function(filing, period_end) {
-  value <- facts$value[facts$filing == filing &
-                         facts$concept == shares_concept &
-                         facts$prd_end == period_end &
-                         !is.na(facts$prd_start) &
-                         as.numeric(facts$prd_end - facts$prd_start) >= min_days]
+fact_of <- function(filing, concept, period_end, from = min_days, to = max_days) {
+  value <- facts$value[facts$filing == filing & facts$concept == concept &
+                         facts$prd_end == period_end & !is.na(facts$prd_start) &
+                         !is.na(facts$value) &
+                         as.numeric(facts$prd_end - facts$prd_start) >= from &
+                         as.numeric(facts$prd_end - facts$prd_start) <= to]
   if (length(value) == 0) NA_real_ else value[1]
 }
 
+split_sizes <- c(3 / 2, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 100)
+split_sizes <- c(split_sizes, 1 / split_sizes)
+as_split <- function(ratio, tolerance) {
+  if (is.na(ratio) || !is.finite(ratio) || ratio <= 0) return(1)
+  nearest <- split_sizes[which.min(abs(log(ratio / split_sizes)))]
+  if (abs(ratio / nearest - 1) <= tolerance) nearest else 1
+}
+
 split_ratio <- function(period_end, own_filing, next_filing) {
-  before <- shares_of(own_filing, period_end)
-  after <- shares_of(next_filing, period_end)
-  if (is.na(before) || is.na(after) || before == 0) return(1)
+  before <- fact_of(own_filing, shares_concept, period_end)
+  after <- fact_of(next_filing, shares_concept, period_end)
+  if (is.na(before) || is.na(after) || before == 0) {
+    return(as_split(fact_of(own_filing, eps_concept, period_end) /
+                      fact_of(next_filing, eps_concept, period_end), 0.06))
+  }
   ratio <- after / before
   if (abs(ratio - 1) < 0.01) 1 else ratio
 }
 
+later_split <- 1
+later_reports <- filings_all %>%
+  filter(form == "10-Q", filed > tail(annual$filed, 1)) %>%
+  arrange(filed)
+if (nrow(later_reports) > 0) {
+  # The quarters of the latest financial year that the newest such report
+  # restates; the median, so that one odd figure decides nothing.
+  restated <- facts %>%
+    filter(filing %in% tail(later_reports$filing, 1), concept == shares_concept,
+           !is.na(value), !is.na(prd_start), prd_end <= max(annual$period_end),
+           as.numeric(prd_end - prd_start) >= 80)
+  count <- fact_of(tail(annual$filing, 1), shares_concept, max(annual$period_end))
+  if (nrow(restated) > 0) {
+    later_split <- as_split(median(restated$value) / count, 0.08)
+  }
+}
+
 split_factor <- rep(1, nrow(annual))
-accumulated <- 1
+accumulated <- later_split
 for (i in rev(seq_len(nrow(annual)))) {
   if (i < nrow(annual)) {
     accumulated <- accumulated *
@@ -476,18 +663,24 @@ filing_splits <- tibble(filing = annual$filing, filing_factor = split_factor)
 # of a key's concepts the year's report tags. A concept the registrant did
 # not tag at all stays a column of missing values, so that the figures below
 # show a gap rather than fail.
-keys_all <- unique(names(concepts))
+keys_all <- c(unique(names(concepts)), "cash", "marketable_current",
+              "debt_current", "debt_noncurrent", "dep_amort")
 lookup <- tibble(key = names(concepts), concept = unname(concepts),
                  preference = seq_along(concepts))
+part_lookup <- tibble(key = names(part_concepts), concept = unname(part_concepts),
+                      preference = length(concepts) + seq_along(part_concepts))
 
-tagged <- figures %>%
-  inner_join(lookup, by = "concept") %>%
-  group_by(period_end, key) %>%
-  slice_min(preference, n = 1, with_ties = FALSE) %>%
-  ungroup()
+select_keys <- function(data) {
+  data %>%
+    inner_join(bind_rows(lookup, part_lookup), by = "concept") %>%
+    group_by(period_end, key) %>%
+    slice_min(preference, n = 1, with_ties = FALSE) %>%
+    ungroup()
+}
+tagged <- select_keys(figures)
 
 # The per-share figures and the share counts, brought onto the basis of the
-# latest year. Everything else is an amount and a split does not touch it.
+# latest report. Everything else is an amount and a split does not touch it.
 per_share_down <- c("eps_basic", "eps_diluted", "dividends_per_share")
 per_share_up <- c("shares_basic", "shares_diluted", "shares_outstanding")
 
@@ -501,17 +694,115 @@ if (split_adjust) {
                              TRUE ~ value))
 }
 
-wide <- tagged %>%
-  select("period_end", "key", "value") %>%
-  pivot_wider(names_from = "key", values_from = "value") %>%
-  arrange(period_end)
-for (key in setdiff(keys_all, names(wide))) {
-  wide[[key]] <- NA_real_
+# The columns, and the lines that are put together from several concepts. The
+# same function reads the figures of a year and its comparatives, so that a
+# change compares like with like.
+assemble <- function(selected) {
+  out <- selected %>%
+    select("period_end", "key", "value") %>%
+    pivot_wider(names_from = "key", values_from = "value") %>%
+    arrange(period_end)
+  for (key in setdiff(c(names(concepts), names(part_concepts)), names(out))) {
+    out[[key]] <- NA_real_
+  }
+  same <- function(a, b) !is.na(a) & !is.na(b) & abs(a - b) <= 0.005 * abs(b)
+  out %>%
+    mutate(
+      # The cash of the balance sheet, or the total of the cash flow statement
+      # that includes the restricted cash where the balance sheet has no tag.
+      cash_from_total = is.na(cash_line) & !is.na(cash_restricted),
+      cash = coalesce(cash_line, cash_restricted),
+      # The securities held as current assets: the subtotal of cash and
+      # securities less the cash where it is tagged, or else the line itself.
+      # Where neither is and the notes show securities of some size, the
+      # amount is not known, which is not the same as nothing.
+      marketable_current = coalesce(cash_and_securities - cash_line, securities_line),
+      securities_unknown = is.na(marketable_current) & !is.na(securities_note) &
+        securities_note > 0.01 * assets & securities_note > 0.1 * coalesce(cash, 0),
+
+      # The debt. What falls due within a year is one line, or the current
+      # part of the long-term debt and the short-term borrowings beside it,
+      # which some registrants tag with the same figure twice. The rest is the
+      # non-current line, or the total of the long-term debt less its current
+      # part. Without either there is no total: a current part alone is not
+      # the debt of a company, and is not shown as if it were.
+      short = if_else(same(debt_short, debt_current_part) |
+                        same(debt_short, debt_long_total - debt_long),
+                      0, coalesce(debt_short, 0)),
+      # Where the current part is not tagged, what remains of the total is, and
+      # failing that the principal due within twelve months in the notes.
+      part_from_notes = is.na(debt_current_all) & is.na(debt_current_part) &
+        is.na(debt_long_total) & !is.na(debt_long) & !is.na(due_1) & due_1 > 0 &
+        !same(debt_short, due_1),
+      # What remains has to fit into the current liabilities: Netflix tags a
+      # total for 2020 that is six billion wider than its balance sheet.
+      remainder = pmax(debt_long_total - debt_long, 0),
+      remainder = if_else(
+        !is.na(current_liabilities) & !is.na(remainder) &
+          remainder + short + coalesce(payables, 0) +
+            coalesce(accrued_liabilities, 0) > 1.01 * current_liabilities,
+        NA_real_, remainder),
+      current_part = coalesce(debt_current_part, remainder,
+                              if_else(part_from_notes, due_1, NA_real_)),
+      # Chevron tags under DebtCurrent the sum of its note, before the part
+      # it has the credit lines to roll over is moved to the long-term debt:
+      # 10.9 billion against 1.0 in the balance sheet, and that part would be
+      # counted twice. A total wider than its two parts is therefore not used.
+      before_transfer = !is.na(debt_current_all) & !is.na(debt_short) &
+        !is.na(debt_current_part) &
+        debt_current_all > 1.02 * (debt_short + debt_current_part),
+      debt_current_all = if_else(before_transfer, debt_short, debt_current_all),
+      debt_current = coalesce(debt_current_all,
+                              if_else(is.na(current_part) & is.na(debt_short), NA_real_,
+                                      coalesce(current_part, 0) + short)),
+      debt_noncurrent = coalesce(debt_long,
+                                 debt_long_total -
+                                   coalesce(debt_current_part, debt_current_all, 0)),
+      debt_noncurrent = if_else(debt_noncurrent < 0, NA_real_, debt_noncurrent),
+      debt = debt_noncurrent + coalesce(debt_current, 0),
+
+      # The depreciation and amortisation: the widest of the concepts tagged,
+      # Salesforce stating 1.2 billion under one and 3.6 under another, or the
+      # two parts. A figure below the amortisation of the intangible assets
+      # alone cannot hold it and is not taken for the whole.
+      dep_amort = pmax(da_depletion, da_plain, da_accretion, na.rm = TRUE),
+      dep_amort = coalesce(dep_amort, da_depreciation + coalesce(da_intangibles, 0)),
+      dep_amort = if_else(!is.na(da_intangibles) & dep_amort < da_intangibles,
+                          NA_real_, dep_amort),
+
+      # The equity of the parent's holders, where only the total is tagged.
+      equity = coalesce(equity, equity_including_nci - coalesce(minority, 0)),
+
+      # The accrued liabilities of a note hold the current leases now and then;
+      # they are taken out of it where the lines would exceed their total by them.
+      accrued_liabilities = if_else(
+        coalesce(current_liabilities - payables - accrued_liabilities -
+                   coalesce(debt_current, 0) - lease_current < 0 &
+                   current_liabilities - payables - accrued_liabilities -
+                     coalesce(debt_current, 0) >= -0.001 * current_liabilities, FALSE),
+        accrued_liabilities - lease_current, accrued_liabilities))
 }
+wide <- assemble(tagged)
 wide <- wide %>%
   left_join(annual %>% select("period_end", "year", "filing", "form", "filed"),
             by = "period_end") %>%
   left_join(splits, by = "period_end")
+
+# The same lines of the year before, as the year's own report restates them:
+# `b_revenue` is the revenue a change of this year's is measured against. Under
+# "latest" every year is read from the latest report that states it and the
+# column beside it serves.
+base <- if (basis == "as-reported" && nrow(comparatives) > 0) {
+  assemble(select_keys(comparatives))
+} else {
+  wide %>% mutate(period_end = lead(period_end)) %>% filter(!is.na(period_end))
+}
+base <- base %>%
+  mutate(ebitda = operating_income + dep_amort,
+         free_cash_flow = operating_cash_flow - capex) %>%
+  select("period_end", where(is.numeric)) %>%
+  rename_with(function(n) paste0("b_", n), -"period_end")
+wide <- wide %>% left_join(base, by = "period_end")
 
 # The adjustment above is made at selection, while the report each figure
 # came from is still known, and so before anything is derived from a share
@@ -525,9 +816,11 @@ if (!split_adjust) wide$split_factor <- 1
 # construction; under "latest" these are the restatements and the lines the
 # year's own report did not tag under a concept of the taxonomy.
 restated_used <- tagged %>%
+  mutate(key = coalesce(unname(part_of[key]), key)) %>%
   left_join(tibble(period_end = annual$period_end, own = annual$filing),
             by = "period_end") %>%
   filter(filing != own) %>%
+  distinct(period_end, key) %>%
   count(key, name = "years")
 is_restated <- function(key) key %in% restated_used$key
 
@@ -551,9 +844,40 @@ is_restated <- function(key) key %in% restated_used$key
 # EBITDA is derived here, which the esef factsheet cannot do: depreciation
 # and amortisation are a line of the US GAAP cash flow statement under a
 # concept of the taxonomy, and registrants tag them.
+#
+# A blank and "n.m." are two different things. A figure that needs a line the
+# report does not tag is missing and is shown as a dash; nothing is counted as
+# zero for want of a tag. A ratio whose denominator is zero or negative can be
+# computed and means nothing -- Boeing's loss of 2020 over its negative equity
+# is a return of plus 88 per cent -- and is held as NaN, which the tables write
+# as "n.m." and the charts leave out.
+over <- function(top, bottom, valid = TRUE) {
+  n <- max(length(top), length(bottom), length(valid))
+  top <- rep_len(top, n)
+  bottom <- rep_len(bottom, n)
+  valid <- rep_len(valid, n)
+  ifelse(is.na(top) | is.na(bottom) | is.na(valid), NA_real_,
+         ifelse(bottom > 0 & valid, top / ifelse(bottom == 0, NA, bottom), NaN))
+}
+growth_on <- function(now, before) 100 * (over(now, before) - 1)
+# The value of the year before, and nothing where a year is missing between.
+year_gap <- as.numeric(wide$period_end - lag(wide$period_end))
+prev <- function(x) ifelse(!is.na(year_gap) & year_gap <= 400, lag(x), NA)
+average <- function(x) (x + prev(x)) / 2
+# Whether both ends of an average are positive, which its sum does not say.
+both_positive <- function(x) x > 0 & prev(x) > 0
+
+# A line no report of the registrant ever tags is one it does not have; one
+# that is tagged in some years is missing in the others.
+never <- function(x) all(is.na(x))
+# Boeing states inventories of its own making, which the company file does not
+# carry, and is told from a company without any by the change in them that its
+# cash flow statement tags. Only the latter has none.
+no_inventories <- never(wide$inventories) &&
+  !any(grepl("Inventor", facts$concept[facts$filing %in% annual$filing]))
+
 wide <- wide %>%
   mutate(
-    days = as.numeric(period_end - lag(period_end)),
 
     # Statement of operations
     profit_group_shown = coalesce(profit_group, profit),
@@ -563,9 +887,9 @@ wide <- wide %>%
     # taken off it, so that the uses of revenue add up to revenue.
     opex_total = coalesce(operating_expenses, gross_profit - operating_income),
     other_opex = opex_total - coalesce(rnd, 0) - coalesce(sgna, 0),
-    net_nonoperating = coalesce(nonoperating,
-                                coalesce(interest_income, 0) -
-                                  coalesce(interest_expense, 0)),
+    # What lies between the operating income and the result before tax, where
+    # no line is tagged for it.
+    net_nonoperating = coalesce(nonoperating, pretax - operating_income),
     ebit = operating_income,
     ebitda = operating_income + dep_amort,
 
@@ -588,28 +912,28 @@ wide <- wide %>%
       coalesce(debt_noncurrent, 0) - coalesce(lease_noncurrent, 0),
 
     # Debt and liquidity
-    debt = coalesce(debt_current, 0) + coalesce(debt_noncurrent, 0),
-    debt = ifelse(debt == 0, debt_total, debt),
-    liquid_funds = coalesce(cash, 0) + coalesce(marketable_current, 0),
+    liquid_funds = if_else(securities_unknown, NA_real_,
+                           cash + coalesce(marketable_current, 0)),
+    debt_less_cash = debt - cash,
     net_debt = debt - liquid_funds,
-    working_capital = coalesce(inventories, 0) + coalesce(receivables, 0) -
-      coalesce(payables, 0),
+    working_capital = (if (no_inventories) 0 else inventories) + receivables -
+      payables,
     net_current_assets = current_assets - current_liabilities,
 
     # Cash flow
     free_cash_flow = operating_cash_flow - capex,
-    cash_conversion = 100 * operating_cash_flow / ebitda,
+    cash_conversion = 100 * over(operating_cash_flow, ebitda),
     accruals = 100 * (profit - operating_cash_flow - investing_cash_flow) /
-      ((assets + lag(assets)) / 2),
+      average(assets),
 
     # Tax
-    effective_tax_rate = 100 * income_tax / pretax,
+    effective_tax_rate = 100 * over(income_tax, pretax),
 
-    # Growth
-    revenue_growth = 100 * (revenue / lag(revenue) - 1),
-    gross_profit_growth = 100 * (gross_profit / lag(gross_profit) - 1),
-    ebit_growth = 100 * (operating_income / lag(operating_income) - 1),
-    profit_growth = 100 * (profit / lag(profit) - 1),
+    # Growth, on the comparative of the same report
+    revenue_growth = growth_on(revenue, b_revenue),
+    gross_profit_growth = growth_on(gross_profit, b_gross_profit),
+    ebit_growth = growth_on(operating_income, b_operating_income),
+    profit_growth = growth_on(profit, b_profit),
 
     # Margins
     gross_margin = 100 * gross_profit / revenue,
@@ -627,40 +951,44 @@ wide <- wide %>%
     # Returns
     capital_employed = assets - current_liabilities,
     invested_capital = equity_total + net_debt,
-    roa = 100 * profit / ((assets + lag(assets)) / 2),
-    roe = 100 * profit / ((equity + lag(equity)) / 2),
-    roce = 100 * operating_income /
-      ((capital_employed + lag(capital_employed)) / 2),
-    roic = 100 * operating_income * (1 - income_tax / pretax) /
-      ((invested_capital + lag(invested_capital)) / 2),
+    roa = 100 * profit / average(assets),
+    roe = 100 * over(profit, average(equity), both_positive(equity)),
+    roce = 100 * over(operating_income, average(capital_employed)),
+    # The notional tax needs a rate that is one.
+    roic = 100 * over(operating_income * (1 - income_tax / pretax),
+                      average(invested_capital),
+                      both_positive(invested_capital) & pretax > 0 &
+                        income_tax / pretax >= 0 & income_tax / pretax < 1),
 
     # DuPont, on the result attributable to the parent and the equity of its
     # holders
     dupont_margin = 100 * profit / revenue,
-    dupont_turnover = revenue / ((assets + lag(assets)) / 2),
-    dupont_leverage = ((assets + lag(assets)) / 2) /
-      ((equity + lag(equity)) / 2),
+    dupont_turnover = revenue / average(assets),
+    dupont_leverage = over(average(assets), average(equity),
+                           both_positive(equity)),
 
     # Capital structure
     equity_ratio = 100 * equity_total / assets,
-    gearing = 100 * net_debt / equity_total,
+    gearing = 100 * over(net_debt, equity_total),
     debt_to_assets = 100 * debt / assets,
-    net_debt_to_ebitda = net_debt / ebitda,
+    net_debt_to_ebitda = over(net_debt, ebitda),
 
     # Debt service and liquidity
-    interest_cover = operating_income / interest_expense,
-    interest_cover_cash = operating_cash_flow / interest_expense,
+    interest_cover = over(operating_income, interest_expense, operating_income > 0),
+    interest_cover_cash = over(operating_cash_flow, interest_expense,
+                               operating_cash_flow > 0),
     current_ratio = current_assets / current_liabilities,
-    quick_ratio = (current_assets - coalesce(inventories, 0)) /
+    quick_ratio = (current_assets - (if (no_inventories) 0 else inventories)) /
       current_liabilities,
     cash_ratio = liquid_funds / current_liabilities,
 
     # Working capital, in days
-    inventory_days = 365 * ((inventories + lag(inventories)) / 2) /
+    inventory_days = 365 * average(inventories) /
       cost_of_revenue,
-    receivable_days = 365 * ((receivables + lag(receivables)) / 2) / revenue,
-    payable_days = 365 * ((payables + lag(payables)) / 2) / cost_of_revenue,
-    cash_conversion_cycle = inventory_days + receivable_days - payable_days,
+    receivable_days = 365 * average(receivables) / revenue,
+    payable_days = 365 * average(payables) / cost_of_revenue,
+    cash_conversion_cycle = (if (no_inventories) 0 else inventory_days) +
+      receivable_days - payable_days,
     working_capital_share = 100 * working_capital / revenue,
 
     # Capital expenditure
@@ -669,11 +997,23 @@ wide <- wide %>%
     sbc_to_revenue = 100 * share_based_comp / revenue,
 
     # Per share and distributions
+    # Some registrants tag the shares issued as the shares outstanding, the
+    # treasury included: Boeing 1,012 million against 762 million the earnings
+    # per share rest on. Such a count gives no book value per share.
+    shares_outstanding = if_else(
+      !is.na(shares_diluted) & abs(shares_outstanding / shares_diluted - 1) > 0.25,
+      NA_real_, shares_outstanding),
     book_value_per_share = equity / shares_outstanding,
-    distributions = coalesce(buybacks, 0) + coalesce(dividends_paid, 0),
-    distributions_to_fcf = 100 * distributions / free_cash_flow,
-    payout_ratio = 100 * coalesce(dividends_paid, 0) / profit,
-    buyback_yield_on_equity = 100 * coalesce(buybacks, 0) / equity
+    # A registrant that declares a dividend per share or repurchases stock and
+    # tags no payment has paid one that is not known, and not none.
+    dividends_known = coalesce(dividends_paid,
+                               if_else(coalesce(dividends_per_share, 0) > 0,
+                                       NA_real_, 0)),
+    buybacks_known = coalesce(buybacks,
+                              if_else(coalesce(buybacks_other, 0) > 0, NA_real_, 0)),
+    distributions = buybacks_known + dividends_known,
+    distributions_to_fcf = 100 * over(distributions, free_cash_flow),
+    payout_ratio = 100 * over(dividends_known, profit)
   )
 
 # The years actually shown, the extra year behind them having served the
@@ -684,6 +1024,17 @@ years <- shown$year
 max_date <- max(shown$period_end)
 cur <- shown %>% slice_tail(n = 1) %>% as.list()
 prv <- shown %>% slice(max(1, n_shown - 1)) %>% as.list()
+
+# The lines whose year before was restated by more than one per cent in the
+# report of the year, which a change over them has to say. The latest year for
+# the change, any year of the window for a growth rate over all of them.
+restated_base <- function(key, all_years = FALSE) {
+  against <- shown[[paste0("b_", key)]]
+  if (is.null(against) || n_shown < 2) return(FALSE)
+  rows <- if (all_years) 2:n_shown else n_shown
+  before <- shown[[key]][rows - 1]
+  any(abs(against[rows] - before) > 0.01 * abs(before), na.rm = TRUE)
+}
 
 # --------------------------------------------------------------------------
 # The cover-page facts
@@ -729,18 +1080,35 @@ fmt <- function(x, digits = 0) {
   # signed nothing: an amount of minus four hundred thousand is 0 in a
   # column of millions, not -0.
   x <- ifelse(!is.na(x) & abs(x) < 0.5 / 10^digits, 0, x)
-  ifelse(is.na(x) | is.infinite(x), "–",
-         formatC(x, format = "f", digits = digits, big.mark = ",",
-                 decimal.mark = "."))
+  ifelse(is.nan(x), "n.m.",
+         ifelse(is.na(x) | is.infinite(x), "–",
+                formatC(x, format = "f", digits = digits, big.mark = ",",
+                        decimal.mark = ".")))
 }
 
 # A growth rate or a change carries its sign, so that a fall is visible
 # without reading the column beside it.
 fmt_signed <- function(x, digits = 1) {
-  ifelse(is.na(x) | is.infinite(x), "–",
-         paste0(ifelse(x > 0, "+", ""),
-                formatC(x, format = "f", digits = digits, big.mark = ",",
-                        decimal.mark = ".")))
+  ifelse(is.nan(x), "n.m.",
+         ifelse(is.na(x) | is.infinite(x), "–",
+                paste0(ifelse(x > 0, "+", ""),
+                       formatC(x, format = "f", digits = digits, big.mark = ",",
+                               decimal.mark = "."))))
+}
+
+# The change on the year before: against the comparative of the same report for
+# an amount, marked where that is not the figure of the column beside it, and
+# against the column beside it for a per-share figure, which the split factor
+# has put on one basis.
+change_against <- function(key, unit, data) {
+  n <- nrow(data)
+  if (n < 2) return("–")
+  now <- data[[key]][n]
+  amount <- unit == "amount" && !is.null(data[[paste0("b_", key)]])
+  before <- if (amount) data[[paste0("b_", key)]][n] else data[[key]][n - 1]
+  marked <- amount && restated_base(key)
+  text <- fmt_signed(growth_on(now, before), 1)
+  paste0(text, if (marked && !text %in% c("–", "n.m.")) "‡" else "")
 }
 
 # A caption wider than the figure is clipped rather than wrapped, so it is
@@ -840,10 +1208,7 @@ render_lines <- function(spec, data = shown, unit_header = NULL,
   if (change) {
     out[["Change, %"]] <- vapply(seq_len(nrow(spec)), function(j) {
       if (!nzchar(spec$key[j]) || !spec$unit[j] %in% c("amount", "raw", "shares")) return("")
-      v <- data[[spec$key[j]]]
-      if (length(v) < 2 || is.na(v[length(v)]) || is.na(v[length(v) - 1]) ||
-          v[length(v) - 1] == 0) return("–")
-      fmt_signed((v[length(v)] / v[length(v) - 1] - 1) * 100, 1)
+      change_against(spec$key[j], spec$unit[j], data)
     }, character(1))
   }
   if (cagr) {
@@ -851,8 +1216,13 @@ render_lines <- function(spec, data = shown, unit_header = NULL,
     out[["CAGR, %"]] <- vapply(seq_len(nrow(spec)), function(j) {
       if (!nzchar(spec$key[j]) || !spec$unit[j] %in% c("amount", "raw", "shares")) return("")
       v <- data[[spec$key[j]]]
-      if (is.na(v[1]) || is.na(v[n]) || v[1] <= 0 || v[n] <= 0) return("–")
-      fmt_signed(((v[n] / v[1])^(1 / (n - 1)) - 1) * 100, 1)
+      if (n < 2 || is.na(v[1]) || is.na(v[n])) return("–")
+      if (v[1] <= 0 || v[n] <= 0) return("n.m.")
+      # Over the time between the two period ends, a year missing between them
+      # or not.
+      span <- as.numeric(data$period_end[n] - data$period_end[1]) / 365.25
+      paste0(fmt_signed(((v[n] / v[1])^(1 / span) - 1) * 100, 1),
+             if (spec$unit[j] == "amount" && restated_base(spec$key[j], TRUE)) "‡" else "")
     }, character(1))
   }
 
@@ -981,10 +1351,19 @@ chart_bars <- function(keys, labels, subtitle = amount_label,
 
 chart_lines <- function(keys, labels, subtitle = "%", scale_by = 1,
                         digits = 0, zero = TRUE, ncol = 3, data = shown) {
-  g <- ggplot(chart_data(keys, labels, scale_by, data) %>% filter(!is.na(value)),
+  # A series without a single value is left out of the legend, and a line stops
+  # at a year without one rather than running across it.
+  empty <- vapply(keys, function(k) !any(is.finite(data[[k]])), logical(1))
+  if (any(!empty)) {
+    keys <- keys[!empty]
+    labels <- labels[!empty]
+  }
+  drawn <- chart_data(keys, labels, scale_by, data)
+  drawn$value[!is.finite(drawn$value)] <- NA
+  g <- ggplot(drawn,
               aes(x = period_end, y = value, colour = var, linetype = var)) +
-    geom_line(linewidth = linewidth_corporate_design) +
-    geom_point(size = 1.4) +
+    geom_line(linewidth = linewidth_corporate_design, na.rm = TRUE) +
+    geom_point(size = 1.4, na.rm = TRUE) +
     scale_x_years() +
     scale_y_continuous(labels = function(x) fmt(x, digits)) +
     scale_colour_accessible(name = NULL, drop = FALSE) +
@@ -1216,13 +1595,26 @@ basis_notes <- c(
           "the filings themselves: the report of the following year states",
           "the share count of this year over again, and the ratio of the two",
           "is what happened to the shares in between. The factor applied to",
-          "each year is shown with the per-share figures.")
+          "each year is shown with the per-share figures.",
+          if (later_split != 1)
+            paste0("A split after the latest annual report, found in the ",
+                   "quarterly reports since, is included: the per-share figures ",
+                   "of every year here differ from its own report by it."))
   else
     paste("**Share splits.** The per-share figures are shown as each year's",
           "own report states them and are not brought onto a common share",
           "basis, so a column is comparable with another only where no split",
           "fell between them. Set `split_adjust <- TRUE` for an adjusted",
           "series."),
+  paste("**Blanks, n.m. and ‡.** A dash means that a line the figure needs is",
+        "not tagged, and nothing is counted as zero in its place. **n.m.** (not",
+        "meaningful) means that the figure can be computed and says nothing: a",
+        "ratio over a negative equity, result or cash flow, or a growth rate",
+        "from a negative figure. **‡** marks a change over a year before that",
+        "the registrant has since restated by more than one per cent, for a",
+        "business sold or spun off as a rule: the change is measured against",
+        "the restated figure and not against the column beside it, and a",
+        "growth rate over several years so marked spans both perimeters."),
   paste("**Signs.** The taxonomy tags an expense as a positive amount. The",
         "statements here show it as the deduction it is, so that the lines",
         "add up down the column; a figure in a chart keeps the sign the",
@@ -1275,10 +1667,13 @@ panel <- tribble(
 change_of <- function(key, unit) {
   now <- cur[[key]]
   before <- prv[[key]]
-  if (is.na(now) || is.na(before)) return("–")
-  if (unit == "pct") return(paste0(fmt_signed(now - before, 1), " pp"))
-  if (before == 0) return("–")
-  paste0(fmt_signed((now / before - 1) * 100, 1), " %")
+  if (unit == "pct") {
+    if (is.nan(now) || is.nan(before)) return("n.m.")
+    if (is.na(now) || is.na(before)) return("–")
+    return(paste0(fmt_signed(now - before, 1), " pp"))
+  }
+  text <- change_against(key, unit, shown)
+  if (text %in% c("–", "n.m.")) text else sub("(‡?)$", " %\\1", text)
 }
 
 temp <- panel %>%
@@ -1299,6 +1694,11 @@ knitr::kable(temp,
              col.names = c("", "Unit", years[max(1, n_shown - 1)],
                            years[n_shown], "Change"),
              align = "llrrr")
+```
+
+```{r glance-note, results='asis'}
+cat("– not tagged · n.m. not meaningful, over a negative or zero base ·",
+    "‡ change against the year before as this report restates it.\n")
 ```
 
 ### Revenue, result and cash
@@ -1427,6 +1827,187 @@ chart_income_growth
 
 {{< pagebreak >}}
 
+## The latest quarters and twelve months
+
+```{r quarters}
+# The annual report is up to a year old when the next one is due; the
+# quarterly reports are not. A 10-Q states the result of its quarter, but its
+# cash flows only from the start of the financial year, and there is no report
+# of a fourth quarter at all. So a quarter is
+#
+#   the figure of the quarter where the report states one,
+#   the year to date less the year to date of the report before it, and
+#   for the fourth, the year less the nine months.
+#
+# The twelve months to the latest report are the financial year, plus the year
+# to date, less the year to date a year earlier as the same report restates it.
+# Earnings per share are not added up or taken apart this way, each quarter
+# resting on a share count of its own.
+quarter_keys <- c("revenue", "gross_profit", "operating_income", "profit",
+                  "operating_cash_flow", "capex", "eps_diluted", "shares_diluted")
+flows <- facts %>%
+  filter(!is.na(value), !is.na(prd_start), form %in% c("10-Q", "10-K")) %>%
+  inner_join(lookup %>% filter(key %in% quarter_keys), by = "concept") %>%
+  mutate(days = as.numeric(prd_end - prd_start)) %>%
+  # Amazon's quarterly reports state the cash flows of twelve months as well,
+  # which are neither a quarter nor the year to date.
+  filter(days >= 80, days <= if_else(form == "10-Q", 290, max_days))
+
+# Every report with the period it is about: the latest end of a cash flow or
+# a result in it, and the start of the financial year it counts from.
+periodic <- flows %>%
+  filter(key %in% c("operating_cash_flow", "profit")) %>%
+  group_by(filing) %>%
+  filter(prd_end == max(prd_end)) %>%
+  summarise(end = max(prd_end), start = min(prd_start), form = first(form),
+            filed = first(filed), .groups = "drop") %>%
+  mutate(days = as.numeric(end - start)) %>%
+  filter(form == "10-Q" | days >= min_days) %>%
+  arrange(end, filed) %>%
+  group_by(end) %>%
+  slice(1) %>%
+  ungroup()
+
+# One figure of one report: the key's first concept the report tags for the
+# period, whose length is that of a quarter or that of the year to date. A
+# 52/53-week calendar moves an end by some days from year to year.
+stated <- function(id, name, end, days, slack = 10) {
+  found <- flows[flows$filing == id & flows$key == name &
+                   abs(as.numeric(flows$prd_end - end)) <= slack &
+                   abs(flows$days - days) <= slack, ]
+  if (nrow(found) == 0) return(NA_real_)
+  found$value[order(found$preference)][1]
+}
+
+quarter_value <- function(i, name) {
+  r <- periodic[i, ]
+  direct <- if (r$form == "10-Q") stated(r$filing, name, r$end, 91) else NA_real_
+  if (!is.na(direct) || name %in% c("eps_diluted", "shares_diluted") || i == 1) {
+    return(direct)
+  }
+  last <- periodic[i - 1, ]
+  if (abs(as.numeric(last$start - r$start)) > 7 ||
+      !as.numeric(r$end - last$end) %in% 80:120) return(NA_real_)
+  # A business sold between the two reports is in the nine months and not in
+  # the year, and the difference is then no quarter.
+  if (r$form == "10-K" && moved(r$filing)) return(NA_real_)
+  stated(r$filing, name, r$end, r$days) - stated(last$filing, name, last$end, last$days)
+}
+
+# Whether an annual report restates the year before it by more than one per
+# cent, and by how much: the sign of a change of the perimeter in the year.
+restatement <- function(id) {
+  row <- wide[wide$filing == id, ]
+  k <- match(id, wide$filing)
+  if (nrow(row) == 0 || k == 1) return(1)
+  coalesce(row$b_revenue / wide$revenue[k - 1], 1)
+}
+moved <- function(id) abs(restatement(id) - 1) > 0.01
+
+latest_i <- nrow(periodic)
+has_quarters <- latest_i > 1 && any(tail(periodic$form, 5) == "10-Q")
+```
+
+```{r quarters-table, results='asis'}
+if (!has_quarters) {
+  cat("The registrant files no quarterly report on form 10-Q, so there is no",
+      "quarter to show and the financial year is the latest account.\n")
+} else {
+  recent <- tail(seq_len(latest_i), 5)
+  quarters <- as_tibble(lapply(setNames(quarter_keys, quarter_keys), function(k) {
+    vapply(recent, quarter_value, numeric(1), name = k)
+  }))
+  now <- periodic[latest_i, ]
+  year_row <- tail(which(periodic$form == "10-K"), 1)
+  year_filing <- if (length(year_row) == 0) "" else periodic$filing[year_row]
+  a_year <- function(d) seq(d, by = "-1 year", length.out = 2)[2]
+
+  # The perimeter of the three pieces of the twelve months has to be one. The
+  # newest report restates the year to date of a year ago; where that differs
+  # from what was first reported by more than the annual report already
+  # accounts for, the annual report is on an older perimeter and there is no
+  # sum to be made.
+  same_perimeter <- TRUE
+  if (now$form == "10-Q") {
+    first <- periodic %>% filter(abs(as.numeric(end - a_year(now$end))) <= 10)
+    if (nrow(first) == 1) {
+      ratio <- stated(now$filing, "revenue", first$end, now$days) /
+        stated(first$filing, "revenue", first$end, first$days)
+      same_perimeter <- is.na(ratio) || abs(ratio - 1) <= 0.01 ||
+        abs(ratio / restatement(year_filing) - 1) <= 0.01
+    }
+  }
+  twelve <- vapply(quarter_keys, function(k) {
+    if (k %in% c("eps_diluted", "shares_diluted") || !nzchar(year_filing)) return(NA_real_)
+    year <- stated(year_filing, k, periodic$end[year_row], periodic$days[year_row])
+    if (now$form == "10-K") return(year)
+    # The annual report has to be the one the year to date follows on.
+    if (!same_perimeter ||
+        abs(as.numeric(now$start - periodic$end[year_row])) > 7) return(NA_real_)
+    year + stated(now$filing, k, now$end, now$days) -
+      stated(now$filing, k, a_year(now$end), now$days)
+  }, numeric(1))
+
+  # The growth of a quarter is on the same quarter of the year before, as the
+  # report of the quarter restates it; the fourth has no report and is set
+  # against the fourth before it, where neither year moved its perimeter.
+  growth <- vapply(recent, function(i) {
+    r <- periodic[i, ]
+    before <- if (r$form == "10-Q") {
+      stated(r$filing, "revenue", a_year(r$end), 91)
+    } else {
+      j <- which(abs(as.numeric(periodic$end - a_year(r$end))) <= 10)
+      if (length(j) == 1) quarter_value(j, "revenue") else NA_real_
+    }
+    growth_on(quarter_value(i, "revenue"), before)
+  }, numeric(1))
+
+  quarters <- bind_rows(quarters, as_tibble(as.list(twelve))) %>%
+    mutate(free_cash_flow = operating_cash_flow - capex,
+           ebit_margin = 100 * over(operating_income, revenue),
+           growth = c(growth, NA))
+  # A quarter reported before a split is put on the shares of the latest one.
+  counts <- quarters$shares_diluted
+  newest <- tail(counts[!is.na(counts)], 1)
+  if (length(newest) == 1 && split_adjust) {
+    quarters$eps_diluted <- quarters$eps_diluted /
+      vapply(newest / counts, as_split, numeric(1), tolerance = 0.08)
+  }
+
+  # The quarter by its number in the financial year, which is the length of
+  # the year to date in quarters.
+  number <- round(periodic$days[recent] / 91)
+  number[periodic$form[recent] == "10-K"] <- 4
+  heads <- c(paste0("Q", number, " ", year_label(periodic$start[recent] + 364)),
+             "12 months")
+  rows <- line_spec(
+    ~key,                  ~en,                              ~unit,    ~digits, ~sign, ~style,
+    "revenue",             "Revenue",                        "amount", 0,       1,     "total",
+    "growth",              "on the same quarter before, %",  "signed", 1,       1,     "sub",
+    "gross_profit",        "Gross profit",                   "amount", 0,       1,     "",
+    "operating_income",    "Operating income",               "amount", 0,       1,     "",
+    "ebit_margin",         "Operating margin, %",            "pct",    1,       1,     "sub",
+    "profit",              "Net income",                     "amount", 0,       1,     "total",
+    "eps_diluted",         "Diluted earnings per share",     "raw",    2,       1,     "",
+    "operating_cash_flow", "Operating cash flow",            "amount", 0,       1,     "",
+    "capex",               "Capital expenditure",            "amount", 0,      -1,     "",
+    "free_cash_flow",      "Free cash flow",                 "amount", 0,       1,     "total")
+  print(render_lines(rows, data = quarters %>% mutate(year = heads),
+                     unit_header = amount_label))
+  cat("\n\nThe latest report is the ", now$form, " to ",
+      format(now$end, "%d %B %Y"), ", and the twelve months end with it. ",
+      "A fourth quarter is the year less the nine months and has no earnings ",
+      "per share of its own.",
+      if (!same_perimeter) paste0(
+        " There are no twelve months to add up: the registrant has since ",
+        "restated the year before for a business sold or spun off, and the ",
+        "annual report is on the older perimeter."),
+      "\n", sep = "")
+}
+```
+
+{{< pagebreak >}}
+
 ## Margins and cost structure
 
 ```{r margins-table}
@@ -1486,6 +2067,14 @@ render_lines(line_spec(
   "noncurrent_assets",       "Non-current assets",           "amount", 0,       1,     "total",
   "assets",                  "Total assets",                 "amount", 0,       1,     "total"
 ), unit_header = amount_label, change = TRUE)
+```
+
+```{r assets-note, results='asis'}
+if (any(shown$securities_unknown, na.rm = TRUE)) {
+  cat("No balance sheet line for the marketable securities is tagged for",
+      paste0(paste(shown$year[which(shown$securities_unknown)], collapse = ", "), ","),
+      "and what is held of them is in the other current or non-current assets.\n")
+}
 ```
 
 ```{r assets-chart-build}
@@ -1554,9 +2143,30 @@ render_lines(line_spec(
   "debt_noncurrent", "Long-term debt",                "amount", 0,       1,     "",
   "debt",            "Total debt",                    "amount", 0,       1,     "total",
   "cash",            "Cash and cash equivalents",     "amount", 0,      -1,     "",
+  "debt_less_cash",  "Debt less cash",                "amount", 0,       1,     "",
   "marketable_current", "Marketable securities",      "amount", 0,      -1,     "",
   "net_debt",        "Net debt",                      "amount", 0,       1,     "total"
 ), unit_header = amount_label)
+```
+
+```{r net-debt-note, results='asis'}
+# What stood in for a line, or kept one blank, named with its years.
+named <- function(rows) paste(shown$year[which(rows)], collapse = ", ")
+notes <- c(
+  if (any(shown$securities_unknown, na.rm = TRUE))
+    paste0("Net debt is blank for ", named(shown$securities_unknown), ": the notes ",
+           "show securities (", fmt(tail(shown$securities_note[which(shown$securities_unknown)], 1) / scale),
+           " million) but no balance sheet line for them is tagged."),
+  if (any(shown$cash_from_total))
+    paste0("The cash of ", named(shown$cash_from_total), " includes restricted ",
+           "cash, the only total tagged."),
+  if (any(shown$part_from_notes, na.rm = TRUE))
+    paste0("The current part of the long-term debt is not tagged for ",
+           named(shown$part_from_notes), "; the principal due within twelve ",
+           "months stands in for it."),
+  if (all(is.na(shown$debt)))
+    "No debt is tagged, or not enough of it for a total; a dash is not a nil.")
+cat(paste(notes, collapse = " "))
 ```
 
 ```{r leverage-table}
@@ -1581,6 +2191,41 @@ alt_leverage <- chart_alt(chart_leverage, "lines", digits = 0)
 ```{r leverage-chart}
 #| fig-alt: !expr alt_leverage
 chart_leverage
+```
+
+### When the debt falls due
+
+```{r maturities, results='asis'}
+# The principal of the long-term debt by the year it falls due, which the
+# notes of the annual report state: five years one by one and the rest in one
+# sum. It is principal, so it does not add up to the carrying amount above,
+# and it leaves out the short-term borrowings.
+due_concepts <- paste0("us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipal",
+                       c("InNextTwelveMonths", "InYearTwo", "InYearThree",
+                         "InYearFour", "InYearFive", "AfterYearFive"))
+due <- figures %>% filter(period_end == max_date)
+due <- due$value[match(due_concepts, due$concept)]
+if (sum(!is.na(due)) < 2) {
+  cat("The latest annual report tags no maturities of its long-term debt.\n")
+} else {
+  next_years <- vapply(1:5, function(k) year_label(max_date + round(365.25 * k)),
+                       character(1))
+  whole <- !anyNA(due)
+  temp <- tibble(
+    item = c(next_years, paste("after", next_years[5]), "**Total**"),
+    amount = c(fmt(due / scale), if (whole) paste0("**", fmt(sum(due) / scale), "**") else "–"),
+    share = c(if (whole) fmt(100 * over(due, sum(due)), 1) else rep("–", 6),
+              if (whole) "**100.0**" else "–"))
+  print(knitr::kable(temp, col.names = c("Falls due in", amount_label, "Share, %"),
+                     align = "lrr"))
+  covered <- over(cur$liquid_funds, due[1])
+  cat("\n\nPrincipal as the notes of the ", years[n_shown], " report state it.",
+      if (!is.na(covered)) paste0(" Cash and marketable securities are ",
+                                  fmt(covered, 1), " times what falls due in ",
+                                  next_years[1], "."),
+      if (!whole) paste0(" A part of the schedule is not tagged, so there is ",
+                         "no total."), "\n", sep = "")
+}
 ```
 
 ### Liquidity
@@ -1772,18 +2417,21 @@ chart_distributions
 # Piotroski (2000): nine tests of the statements of a year against the year
 # before, each worth one point. They are computed on `wide` and not on
 # `shown`, since the first year shown needs the year behind it.
+# The year before is the one the report of the year itself restates, so that a
+# business sold does not pass for a change of its margins or its leverage.
 f <- wide %>%
   mutate(
     f_roa = as.integer(profit / assets > 0),
     f_cfo = as.integer(operating_cash_flow > 0),
-    f_droa = as.integer(profit / assets > lag(profit / assets)),
+    f_droa = as.integer(profit / assets > b_profit / b_assets),
     f_accrual = as.integer(operating_cash_flow > profit),
     f_leverage = as.integer(debt_noncurrent / assets <
-                              lag(debt_noncurrent / assets)),
-    f_liquidity = as.integer(current_ratio > lag(current_ratio)),
-    f_shares = as.integer(shares_diluted <= lag(shares_diluted)),
-    f_margin = as.integer(gross_margin > lag(gross_margin)),
-    f_turnover = as.integer(revenue / assets > lag(revenue / assets)))
+                              b_debt_noncurrent / b_assets),
+    f_liquidity = as.integer(current_ratio >
+                               b_current_assets / b_current_liabilities),
+    f_shares = as.integer(shares_diluted <= prev(shares_diluted)),
+    f_margin = as.integer(gross_margin > 100 * b_gross_profit / b_revenue),
+    f_turnover = as.integer(revenue / assets > b_revenue / b_assets))
 
 f_keys <- c("f_roa", "f_cfo", "f_droa", "f_accrual", "f_leverage",
             "f_liquidity", "f_shares", "f_margin", "f_turnover")
@@ -1912,27 +2560,36 @@ missing <- keys_all[vapply(keys_all, function(k) all(is.na(shown[[k]])),
 # What any annual report of the registrant tags for the years shown, whatever
 # the basis, so that a line missing under "as-reported" can be reported as
 # recoverable under "latest".
+line_lookup <- bind_rows(
+  lookup,
+  part_lookup %>% mutate(key = unname(part_of[key])) %>% filter(!is.na(key)))
 anywhere <- facts %>%
   filter(filing %in% annual_all$filing, prd_end %in% shown$period_end,
          !is.na(value)) %>%
-  inner_join(lookup, by = "concept") %>%
+  inner_join(line_lookup, by = "concept") %>%
   distinct(key)
 
 if (length(missing) == 0) {
   cat("Every line the factsheet looks for was found in at least one of the",
       "years shown.")
 } else {
-  temp <- lookup %>%
+  temp <- line_lookup %>%
     filter(key %in% missing) %>%
     group_by(key) %>%
-    summarise(concepts = paste(sub("^[a-z-]*:", "", concept), collapse = ", "),
+    # A zero-width space before each capital lets a long name break.
+    summarise(concepts = paste(gsub("([a-z])([A-Z])", "\\1\u200b\\2",
+                                    sub("^[a-z-]*:", "", concept)),
+                               collapse = ", "),
               .groups = "drop") %>%
     mutate(where = ifelse(key %in% anywhere$key,
                           "a later report tags it",
-                          "not tagged in any report read")) %>%
+                          "in no report read")) %>%
     arrange(key)
-  knitr::kable(temp, col.names = c("Line", "Concepts looked for", "Found"),
-               align = "lll")
+  # Written out rather than through kable, for the widths of the columns, which
+  # the dashes of the second row set.
+  cat("| Line | Concepts looked for | Found |\n|:------|:----------------|:-------|\n")
+  cat(paste0("| ", gsub("_", " ", temp$key), " | ", temp$concepts, " | ",
+             temp$where, " |\n"), sep = "")
   cat("\n\nA line is not tagged in any report read for one of three ",
       "reasons: the registrant presents no such line, which is the case ",
       "for the lines of a non-controlling interest where it has none; it ",
@@ -2052,7 +2709,7 @@ knitr::kable(temp,
 # discussion, usually more widely than the statements alone allow, and none
 # of the figures here is a non-GAAP measure of the registrant.
 definitions <- c(
-  "**Net debt** -- the current and long-term debt the registrant tags, less its cash and cash equivalents and the marketable securities it holds as current assets.",
+  "**Net debt** -- the current and long-term debt the registrant tags, less its cash and cash equivalents and the marketable securities it holds as current assets. The debt is put together from the ways it is tagged, short-term borrowings included and finance leases where the registrant tags them within it; a year for which only a part is tagged has no total.",
   "**EBITDA** -- operating income plus the depreciation and amortisation of the cash flow statement. Unlike the IFRS taxonomy, US GAAP has a concept for that line and registrants tag it, so the figure is read and not estimated.",
   "**Capital employed** -- total assets less current liabilities. **Invested capital** -- total equity plus net debt.",
   "**Return on equity** -- net income over the average of the stockholders' equity at the start and at the end of the year. **Return on assets** -- net income over average total assets.",

@@ -392,7 +392,7 @@ Anyone publishing a cross-regime comparison should print `caveats()` beside it.
 
 ### Reports
 
-**Two report templates in `templates/` read the two tables as Parquet and render with Quarto to PDF.** Both need the corporate design script of the package's `templates` directory and the catalogue of measures in its `data` directory, which they find from where they stand in the package, or beside them where they are copied out. Render with a UTF-8 locale.
+**Four report templates in `templates/` render with Quarto to PDF.** The coverage and the comparison report read the two tables of this module as Parquet. The [investor and the screening report](#reports-for-investors-and-researchers) read the Silver tables of `esef` and `sec` themselves, so they need no run of this module. All need the scripts of the package's `templates` directory and the catalogues in its `data` directory, which they find from where they stand in the package, or beside them where they are copied out. Render with a UTF-8 locale.
 
 ```bash
 FINCOMMONS_CONFIG=/path/to/paths.yaml quarto render financialreport-coverage-report.qmd
@@ -403,13 +403,49 @@ FINCOMMONS_CONFIG=/path/to/paths.yaml FINCOMMONS_YEAR=2024 quarto render financi
 
 **`financialreport-comparison-report.qmd`** compares companies across the regimes on three ratios of figures of the same report -- net margin, equity ratio and return on equity -- so that no currency is converted. It takes one annual report per company and year, the result as the total where it is stated and the parent's share where it is not, and prints the catalogue's caveats on the measures it uses. The year is the latest one in which at least two regimes hold ten companies, or `FINCOMMONS_YEAR`.
 
-Both apply three rules the tables do not apply themselves, and each was found on a lake rather than assumed:
+The coverage and the comparison report apply three rules the tables do not apply themselves, and each was found on a lake rather than assumed:
 
 * **Investment funds are not companies.** A Japanese fund files its annual report under document type 120, as a company does, and in a lake that read a few weeks of the agency's indexes most annual reports are funds' -- 456 of 605 in the one the reports were written against. A fund's report tags the fund taxonomies `jpsps*` or the elements of the financial statements taxonomy whose names end in `FND`; the coverage report counts these apart, and neither report puts them in a statistic of the measures.
 * **A Japanese filer without subsidiaries states its accounts under `NonConsolidatedMember`**, and is read from them, as `measure_values` reads it. Of 78 Japanese annual reports of companies, 14 state their measures only so.
 * **A measure counts under the framework of the filing.** A Japanese group reporting under IFRS states its parent company's own accounts under Japan GAAP in the same report, and those are not the report's figures.
 
 The comparison report also leaves out banks and insurers, found from the lines their own reports present: the IFRS and US-GAAP lines of the esef factsheets, and for a Japanese filer the industry elements whose names end in `BNK`, `INS` and `SEC`.
+
+### Reports for investors and researchers
+
+Both read annual reports alone. No market price, estimate or forecast enters them, so neither says whether a share is cheap.
+
+```bash
+# One company, by its LEI (esef) or its central index key (sec)
+FINCOMMONS_CONFIG=/path/to/paths.yaml FINCOMMONS_ISSUER=1045810 quarto render financialreport-investor-report.qmd
+
+# Every company of the lake, with the panel behind the report as CSV
+FINCOMMONS_CONFIG=/path/to/paths.yaml FINCOMMONS_EXPORT=/path/to/export quarto render financialreport-screening-report.qmd
+```
+
+**`financialreport-investor-report.qmd`** judges one company in five to nine pages: what stands out, in sentences chosen by rules; growth, margins and, for an SEC registrant, the latest quarters and twelve months; the return on the capital invested and on the capital added; whether profit arrives as cash and where the cash went; the debt, when it falls due, and what it would take to strain it; fifteen warning signs; what later reports restated; and its place among other companies. The last page names the tag behind every figure. Banks and insurers get indicators of their own.
+
+**`financialreport-screening-report.qmd`** sets all companies side by side: how each indicator is spread, how the medians moved, a ranking by six sides of the accounts, a screen on four questions, the companies with most warning signs, the banks, and two results for researchers -- how long an advantage in margins or returns lasts, and whether profit that came as cash lasts longer than profit that did not.
+
+| Setting | Report | What it does |
+| --- | --- | --- |
+| `FINCOMMONS_ISSUER` | investor | the company, by LEI or central index key |
+| `FINCOMMONS_PEERS` | investor | the companies to compare with, separated by commas; empty takes every company of the same kind and source |
+| `FINCOMMONS_YEARS` | investor | the most years shown, 8 by default |
+| `FINCOMMONS_SOURCES` | screening | `esef`, `sec` or both, which is the default |
+| `FINCOMMONS_COUNTRY` | screening | countries by two-letter code |
+| `FINCOMMONS_EXPORT` | screening | a directory for `financialreport-panel.csv`, one row per company and year, and a dictionary of its columns |
+| `FINCOMMONS_PACKAGE` | both | the directory of the installed package, for a template copied out of it |
+
+Before relying on them, know that:
+
+* **A figure not tagged is blank, never nil.** A company whose borrowings are not found has no net debt here, and the report says so. A warning sign that could not be tested is marked "not tested" and not "clear".
+* **Neither source states an industry.** The comparison is with a market unless `FINCOMMONS_PEERS` names competitors.
+* **The lake is no sample.** The SEC registrants are the large companies of today, so their history looks better than that of the companies that were large then.
+* **A company that files in Europe and with the SEC counts once**, by its European report. A parent and a subsidiary that both report count twice.
+* **EBITDA differs between frameworks:** the cost of operating leases lowers it under US GAAP and not under IFRS.
+
+**The calculations stand in one place**, `src/fincommons/templates/r-fundamentals.R`, which the European analyst factsheet reads as well, and the tags they accept in `src/fincommons/data/financialreport_fundamentals.csv`, by line and in order of preference. To have a line read from a further tag, add a row there. `tests/r/fundamentals.R` holds the calculations to figures worked out by hand.
 
 ## Reference
 

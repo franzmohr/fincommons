@@ -4,6 +4,48 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `financialreport.combined`: an investor report on one company
+  (`financialreport-investor-report.qmd`, by LEI or central index key) and a
+  screening report on every company of the lake
+  (`financialreport-screening-report.qmd`), which writes the panel behind it as
+  CSV where `FINCOMMONS_EXPORT` names a directory. Both rest on annual reports
+  alone.
+- The SEC and EDINET factsheets take the company from `FINCOMMONS_ISSUER`.
+- `templates/r-fundamentals.R` and `data/financialreport_fundamentals.csv`: the
+  indicators of the reports and the tags each line of the statements is read
+  from, in one place.
+- The bank factsheet decomposes the return on equity; the country factsheet
+  names the company behind each change and sets free cash flow against
+  dividends; the SEC factsheet shows the latest quarters and the maturities of
+  the debt.
+
+### Changed
+
+- The SEC factsheet stops for a bank and for a registrant reporting under IFRS
+  and names the investor report, where it printed figures that do not fit them.
+
+### Fixed
+
+- The report templates took a line not found for nil. Net debt, capital
+  expenditure, working capital, dividends and the cost of risk are now blank
+  where they cannot be read, and are read under far more of the tags in use.
+- The SEC factsheet reads the debt of a registrant under every tag in use:
+  Oracle's stood at 7,199 million dollars and is 129,541, Boeing's at 8,461 and
+  is 54,098. Its table of the lines not found had never been printed.
+- The EDINET factsheet reads capital expenditure, receivables and debt under
+  more elements, no longer deducts goodwill twice, and takes free cash flow as
+  the operating cash flow less capital expenditure. Two filers it stopped on
+  now render.
+- Ratios over a negative denominator and growth from a loss are left blank.
+- Years of 52 or 53 weeks are read by the European analyst factsheet, and its
+  market panel reads the third year the F-score needs.
+- Companies are no longer taken for banks because of one interest line, and a
+  group and its subsidiary are counted once in the country factsheet.
+
 ## 0.14.0
 
 ### Added
