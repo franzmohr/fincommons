@@ -3,7 +3,7 @@
 The calculations are in R, beside the templates that source them. What can be
 held without R is held here on the catalogue of concepts; the rest is the
 script `tests/r/fundamentals.R`, which runs where R and the packages it needs
-are installed.
+are installed, and in a job of its own in the continuous integration.
 """
 
 from __future__ import annotations

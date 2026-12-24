@@ -54,6 +54,28 @@ jobs:
       - name: Test
         run: python -m pytest -m "not spark"
 
+  # The calculations behind the reports on annual reports are written in R,
+  # beside the templates that source them. Their script is run by itself here
+  # rather than through pytest, which skips the test that runs it where R or a
+  # package is missing: here a missing package fails the job. The packages come
+  # as binaries from the Posit Package Manager, so nothing is compiled.
+  r:
+    name: Calculations of the reports in R
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install dplyr and tidyr
+        run: Rscript -e 'install.packages(c("dplyr", "tidyr"))'
+
+      - name: Test
+        run: Rscript tests/r/fundamentals.R src/fincommons/templates
+
   # The Spark tier, one module per job. The session the tests share is
   # session-scoped, so a single process shares one JVM and one heap across
   # every module it runs; a job each gives every module a fresh one and lets
