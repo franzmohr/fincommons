@@ -4,6 +4,14 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Changed
+
+- Requirements: pyarrow 15, where 11 was enough. Older versions start their S3
+  library on import, whether or not it is used, and its threads could crash
+  Python with a segmentation fault as it exits.
+
 ## 0.14.1
 
 ### Added

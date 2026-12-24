@@ -54,7 +54,9 @@ dependencies = [
     # the ECB and EIOPA registers are published as Excel workbooks
     "openpyxl>=3.0.7",
     "pandas>=2.0",
-    "pyarrow>=11",
+    # before 15 pyarrow starts its S3 library on import, whose threads can crash
+    # Python as it exits, after everything has run
+    "pyarrow>=15",
     "polars>=1.0",
     # ESMA publishes its lists of CCPs as pdf files only; before 6.18.1 pypdf
     # places a piece of text that follows another on its line at (0, 0), and
