@@ -4,6 +4,32 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## 0.15.0
+
+### Changed
+
+- entitymasterdata: the table `compact` is keyed by `entity_key`, as `main` is:
+  the LEI, or `internal:` and the `internal_id_1` of an entity without one. It
+  replaces `id`, a running number that every update assigned afresh and that
+  no reference could rely on. Join on `entity_key` or `lei` instead.
+- entitymasterdata: an insurance undertaking or pension fund whose registration
+  has ended on EIOPA's register no longer has the sector `INUN` or `ORPI`.
+
+### Fixed
+
+- entitymasterdata: an export of an EIOPA register that lacks more than 5 per
+  cent of the entities held, or a whole home country, is refused. EIOPA served
+  such exports in December 2026, and insurers lost their sector to them.
+- marketpricedata: exchange rates enter on the days they were quoted. Those
+  carried over weekends and holidays counted as days without a movement, which
+  made the volatility of a currency too low by up to a quarter; the next
+  update removes them from the table.
+- firds: a file that is cut short or holds a record that cannot be parsed is
+  quarantined, where the records lost went unnoticed, and an archive that fails
+  to unpack leaves no partial file behind.
+- firds: a run with an earlier `end_date` keeps the outstanding days after it,
+  where the history could be built past a day that was missing.
+
 ## 0.14.2
 
 ### Changed
