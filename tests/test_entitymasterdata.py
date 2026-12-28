@@ -2523,7 +2523,7 @@ def test_an_entity_with_an_lei_is_known_by_it(spark, built):
     em.update_silver_entitymasterdata(spark, built)
     frame = main(spark, built)
 
-    assert sorted(frame.entity_key) == ["LEI1", "LEI2"]
+    assert sorted(frame.id) == ["LEI1", "LEI2"]
 
 
 def test_an_entity_keeps_its_key_when_others_come_and_go(spark, built):
@@ -2532,7 +2532,7 @@ def test_an_entity_keeps_its_key_when_others_come_and_go(spark, built):
     def keys(rows):
         write_internal(built, pandas.DataFrame(rows, columns=["lei", "internal_id_1", "name"]))
         em.update_silver_entitymasterdata(spark, built)
-        return dict(main(spark, built)[["name", "entity_key"]].values)
+        return dict(main(spark, built)[["name", "id"]].values)
 
     before = keys([(None, "B1", "Beta"), (None, "C1", "Gamma")])
     after = keys([(None, "A1", "Alpha"), (None, "C1", "Gamma, renamed"), (None, "B1", "Beta")])
@@ -3509,8 +3509,32 @@ def test_compact_is_the_versions_in_force(spark, built):
 
     assert compact.columns == em.COLUMNS
     assert sorted(r.lei for r in compact.collect()) == sorted(r.lei for r in current.collect())
-    assert sorted(r.entity_key for r in compact.collect()) == \
-        sorted(r.entity_key for r in current.collect())
+    assert sorted(r.id for r in compact.collect()) == \
+        sorted(r.id for r in current.collect())
+
+
+def test_a_history_keyed_by_entity_key_is_carried_on_under_id(spark, built):
+    """fincommons before 0.15 called the key of main entity_key. The table
+    is read under the new name, and the next update writes it so, every
+    version and its dates as they were."""
+    write_internal(built, pandas.DataFrame(
+        {"lei": [None], "internal_id_1": ["A1"], "name": ["Ours"]}))
+    first, second = datetime.date.today(), datetime.date.today() + datetime.timedelta(days=1)
+    em.update_silver_entitymasterdata(spark, built, day=first)
+    path = em.common.ref_silver_main(built).path
+    tag = em.silver.commit_tag("main", first)
+    stored = spark.read.format("delta").load(path)
+    versions = sorted(map(tuple, stored.collect()), key=str)
+    stored.withColumnRenamed("id", "entity_key").write.format("delta").mode("overwrite") \
+        .option("overwriteSchema", "true").option("userMetadata", tag).save(path)
+
+    assert em.entities_on(spark, built, first).where("id = 'internal:A1'").count() == 1
+    em.update_silver_entitymasterdata(spark, built, day=second)
+
+    after = spark.read.format("delta").load(path)
+    assert after.columns == em.MAIN_HISTORY_COLUMNS
+    assert sorted(map(tuple, after.collect()), key=str) == versions
+    assert em.connect_to_entitymasterdata(spark, built).columns == em.COLUMNS
 
 
 def test_the_main_history_cannot_begin_before_the_public_one(spark, built):

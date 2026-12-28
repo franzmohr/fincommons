@@ -8,10 +8,13 @@ release may change the public API, which `tests/test_public_api.py` lists.
 
 ### Changed
 
-- entitymasterdata: the table `compact` is keyed by `entity_key`, as `main` is:
-  the LEI, or `internal:` and the `internal_id_1` of an entity without one. It
-  replaces `id`, a running number that every update assigned afresh and that
-  no reference could rely on. Join on `entity_key` or `lei` instead.
+- entitymasterdata: `id` in the table `compact` is the key of the entity, the
+  LEI, or `internal:` and the `internal_id_1` of an entity without one, and so
+  a text that is the same in every build. It was a running number that every
+  update assigned afresh and that no reference could rely on.
+- entitymasterdata: the key of the history `main` is called `id` as well, where
+  it was `entity_key`. The next update renames the column and keeps every
+  version.
 - entitymasterdata: an insurance undertaking or pension fund whose registration
   has ended on EIOPA's register no longer has the sector `INUN` or `ORPI`.
 

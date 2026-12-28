@@ -75,7 +75,12 @@ BOOKKEEPING = (RECORD_HASH, VALID_FROM, VALID_TO, LATEST_RECORD)
 #: The key of the main table: the LEI, or for an entity the proprietary list
 #: holds without one, its first internal identifier, prefixed so that the two
 #: can never meet.
-ENTITY_KEY = "entity_key"
+ENTITY_KEY = "id"
+
+#: What :data:`ENTITY_KEY` was called in the tables fincommons wrote before
+#: 0.15. A history that has it still is read under the new name, and written
+#: with it by the next update.
+FORMER_ENTITY_KEY = "entity_key"
 
 #: The prefix of an :data:`ENTITY_KEY` taken from ``internal_id_1``.
 INTERNAL_KEY_PREFIX = "internal:"
@@ -90,6 +95,13 @@ KEYS = {
 #: of them alone begins no version. The reference date of the GLEIF data moves
 #: with every copy GLEIF publishes, whether or not the entity changed.
 NOT_HASHED = ("ref_date",)
+
+
+def with_entity_key(frame: DataFrame) -> DataFrame:
+    """A history with its key called :data:`ENTITY_KEY`, whatever it was written with."""
+    if FORMER_ENTITY_KEY in frame.columns and ENTITY_KEY not in frame.columns:
+        return frame.withColumnRenamed(FORMER_ENTITY_KEY, ENTITY_KEY)
+    return frame
 
 
 def entity_key(lei: str = "lei", internal_id: str = "internal_id_1") -> F.Column:
@@ -236,6 +248,7 @@ def as_date(day) -> datetime.date:
 __all__ = [
     "BOOKKEEPING",
     "ENTITY_KEY",
+    "FORMER_ENTITY_KEY",
     "INTERNAL_KEY_PREFIX",
     "KEYS",
     "LATEST_RECORD",
@@ -248,6 +261,7 @@ __all__ = [
     "content_columns",
     "current_records",
     "entity_key",
+    "with_entity_key",
     "initialise_history",
     "latest_records",
     "prepare_incoming",

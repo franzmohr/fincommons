@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 #: The columns of the entity master data set as it stands -- the table
 #: ``compact`` -- in the order they are stored in.
-COLUMNS = ["entity_key", "lei",
+COLUMNS = ["id", "lei",
            "internal_id_1", "internal_id_2", "internal_id_3", "internal_id_4",
            "mic", "bic", "permid", "name", "country", "sector", "subsector", "ultimate_parent_lei", "amc",
            "if_policy", "if_type", "if_ucits_compl"]
@@ -93,7 +93,7 @@ INTERNAL_ID_COLUMNS = ["internal_id_1", "internal_id_2", "internal_id_3",
 INTERNAL_ID_SILVER = INTERNAL_ID_COLUMNS
 
 #: The columns a proprietary list may carry, in the snake_case names of the
-#: Silver table: those of the entity master data set except ``entity_key``, which the
+#: Silver table: those of the entity master data set except ``id``, which the
 #: update assigns, and ``ref_date``. ``lei`` is the one it must. The list
 #: follows the naming convention of the package like every table it writes, so
 #: the upper-case header of the registers (``LEI``, ``INTERNALID_1``,
@@ -1924,7 +1924,8 @@ def apply_day(spark, ref, table, build, day, begin = False):
     if last is None:
         result = history.initialise_history(incoming)
     else:
-        current = with_columns_of(read_delta(spark, ref), incoming)
+        current = with_columns_of(
+            history.with_entity_key(read_delta(spark, ref)), incoming)
         if day == last:
             current = history.undo_day(current, keys, day)
         result = history.apply_build(current, incoming, keys, day)
@@ -1948,7 +1949,7 @@ def history_frame(spark, config_path, table):
     """The history ``"public"`` or ``"main"`` of the Silver layer, refusing a table that is none."""
     ref = common.TABLES[table](config_path)
     check_history_table(spark, ref, table)
-    return common.read_silver(spark, ref)
+    return history.with_entity_key(common.read_silver(spark, ref))
 
 
 def entities_on(spark, config_path, day, table = "main"):
@@ -2191,7 +2192,7 @@ def _update_silver_entitymasterdata(spark, config_path, file_format, day, outcom
 def write_compact(spark, config_path, file_format = None):
     """Write the versions in force of the history ``main`` as ``compact``.
 
-    One row per entity, in :data:`COLUMNS`, known by the same ``entity_key`` as
+    One row per entity, in :data:`COLUMNS`, known by the same ``id`` as
     in the history: its LEI, or ``internal:`` and its ``internal_id_1``. The
     key follows from the entity alone, so it is the same in every build.
     An entity that has ended -- an LEI the registers no longer list, an entity

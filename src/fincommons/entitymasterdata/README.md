@@ -93,7 +93,7 @@ One row per entity in force: one per LEI, plus every entity of the proprietary l
 
 | Column | Content |
 | --- | --- |
-| `entity_key` | The key of the entity: its LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one. It is the same in every build and in `main`, so it can be stored elsewhere as a reference. It changes only when the entity itself is known by something else: an internal entity that receives an LEI is known by the LEI from then on. |
+| `id` | The key of the entity: its LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one. It is the same in every build and in `main`, so it can be stored elsewhere as a reference. It changes only when the entity itself is known by something else: an internal entity that receives an LEI is known by the LEI from then on. |
 | `lei` | The lei of the entity, where it has one. |
 | `internal_id_1` to `internal_id_4` | The identifiers of the proprietary list, empty where there is none. |
 | `mic` | The market identifier codes (MIC, ISO 10383) of the markets the entity operates, a sorted list, from GLEIF's MIC-to-LEI mapping; empty where there is none. |
@@ -124,7 +124,7 @@ Two catch-all entities that no register carries are always in it:
 | `valid_to` | The last day it held, both days inclusive; empty while it is in force. |
 | `latest_record` | Whether it is the newest version of its entity, one that has ended included. |
 
-- **`main`** is keyed by `entity_key`: the LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one.
+- **`main`** is keyed by `id`: the LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one.
 - **`public`** is keyed by `lei`. It has no `internal_id_*` columns, which the entity master data set itself adds, and it has `ref_date`: the reference date of the GLEIF data the build that began the version was made from -- the day of the latest publication the history of [`fincommons.gleif`](../gleif/README.md) had applied. The reference date is kept with a version but is not part of what it states, so a newer publication of GLEIF that changed nothing about an entity begins no version of it. The columns stand in the order of `PUBLIC_HISTORY_COLUMNS`.
 
 How a build is set against a history, and what that makes of an entity that changed, ended or came back, is under [The histories](#the-histories).
@@ -157,7 +157,7 @@ What the columns of the three tables hold, and what a reader may rely on, is sta
 - **Both histories** are keyed by their key and `valid_from`, and their contracts hold them to one version per key and day, at most one version in force and exactly one latest version per key, and versions of a key that neither end before they begin nor overlap.
 - **The public history** is held besides to a `sector` and a `subsector` from the vocabulary under [Sectors](#sectors), and a subsector only for a CCP, a fund or a bank of the PRA's or the FDIC's list.
 - **The main history** is held to the two catch-all entities being in force. Its sectors are not checked, because a proprietary list may describe an entity in a vocabulary of its own.
-- **`compact`** is keyed by `entity_key`, and its contract holds it to one row per key, one row per LEI where there is one, and the two catch-all entities. `lei` is no key of it, since an entity of the proprietary list may have none.
+- **`compact`** is keyed by `id`, and its contract holds it to one row per key, one row per LEI where there is one, and the two catch-all entities. `lei` is no key of it, since an entity of the proprietary list may have none.
 - **Measured:** built on 27 November 2026 from the registers then in the Bronze layer and the GLEIF history, the public table held 3,508,564 entities and the main one 3,508,566, and every rule held. That was the table of one row per entity that `compact` now is; the histories have not been measured on the full registers yet.
 - **The fund columns** keep what the ECB register says where the module does not abbreviate it: `if_ucits_compl` holds `Non-UCITS compliant, other than AIF` for 317 funds, and `if_policy` the register's own words (`Bonds`, `Equities`, `Mixed`, `Real estate`, ...).
 

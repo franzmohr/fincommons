@@ -33,7 +33,7 @@ outputPorts:
       The history of the entity master data set, the proprietary list in front
       of the public data, one row per version of an entity.
     contractId: fincommons.entitymasterdata.silver.main
-    version: 2.2.0
+    version: 3.0.0
   - name: silver_compact
     type: table
     description: >-

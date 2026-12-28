@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.main
 name: main
-version: 2.2.0
+version: 3.0.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -59,35 +59,35 @@ schema:
     holds without an LEI, and the two catch-all entities Other and Unknown. A version
     holds from valid_from to valid_to, both inclusive.
   dataGranularityDescription: >-
-    One version of an entity: one row per entity_key -- the LEI, or the internal
+    One version of an entity: one row per id -- the LEI, or the internal
     identifier of an entity of the proprietary list without one -- and first day
     of validity.
   quality:
-  - name: one_version_per_entity_key_and_day
+  - name: one_version_per_id_and_day
     description: No entity has two versions that begin on the same day.
     type: library
     metric: duplicateValues
     arguments:
       properties:
-      - entity_key
+      - id
       - valid_from
     mustBe: 0
     dimension: uniqueness
     severity: error
-  - name: one_version_in_force_per_entity_key
+  - name: one_version_in_force_per_id
     description: No entity has more than one version without an end.
     type: sql
     query: >-
-      SELECT COUNT(*) FROM (SELECT entity_key FROM ${table} WHERE valid_to IS NULL GROUP
-      BY entity_key HAVING COUNT(*) > 1)
+      SELECT COUNT(*) FROM (SELECT id FROM ${table} WHERE valid_to IS NULL GROUP
+      BY id HAVING COUNT(*) > 1)
     mustBe: 0
     dimension: uniqueness
     severity: error
-  - name: one_latest_version_per_entity_key
+  - name: one_latest_version_per_id
     description: Every entity has exactly one version marked as its latest record.
     type: sql
     query: >-
-      SELECT COUNT(*) FROM (SELECT entity_key FROM ${table} GROUP BY entity_key HAVING SUM(CASE
+      SELECT COUNT(*) FROM (SELECT id FROM ${table} GROUP BY id HAVING SUM(CASE
       WHEN latest_record THEN 1 ELSE 0 END) <> 1)
     mustBe: 0
     dimension: consistency
@@ -106,7 +106,7 @@ schema:
     type: sql
     query: >-
       SELECT COUNT(*) FROM (SELECT valid_to, LEAD(valid_from) OVER (PARTITION BY
-      entity_key ORDER BY valid_from) AS next_from FROM ${table}) WHERE next_from IS NOT
+      id ORDER BY valid_from) AS next_from FROM ${table}) WHERE next_from IS NOT
       NULL AND (valid_to IS NULL OR valid_to >= next_from)
     mustBe: 0
     dimension: consistency
@@ -123,8 +123,8 @@ schema:
     dimension: completeness
     severity: error
   properties:
-  - name: entity_key
-    businessName: Entity key
+  - name: id
+    businessName: Entity identifier
     logicalType: string
     physicalType: string
     required: true

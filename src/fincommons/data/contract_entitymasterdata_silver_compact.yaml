@@ -35,7 +35,7 @@ description:
     in full, and its columns hold what the organisation states rather than what
     the registers do: the codes of sector and subsector are then not checked. An
     entity of the list that receives an LEI is known by it from then on, so its
-    entity_key changes. The table is rebuilt in full from the main table on every
+    id changes. The table is rebuilt in full from the main table on every
     build, and an entity that has ended -- an LEI the registers no longer list,
     an entity taken off the proprietary list -- is not in it; what an entity was
     before, and what held on an earlier day, is in the main table.
@@ -60,23 +60,23 @@ schema:
     One row per entity: one per LEI, and one per entity of the proprietary list
     without an LEI. An internal identifier names one entity and stands in one row.
   quality:
-  - name: one_row_per_entity_key
+  - name: one_row_per_id
     description: No entity has two rows.
     type: library
     metric: duplicateValues
     arguments:
       properties:
-      - entity_key
+      - id
     mustBe: 0
     dimension: uniqueness
     severity: error
-  - name: the_entity_key_is_the_lei_where_there_is_one
+  - name: the_id_is_the_lei_where_there_is_one
     description: >-
-      The entity_key is the LEI of the entity, or internal: and its internal_id_1
+      The id is the LEI of the entity, or internal: and its internal_id_1
       where it has none.
     type: sql
     query: >-
-      SELECT COUNT(*) FROM ${table} WHERE NOT entity_key <=> COALESCE(lei, CONCAT('internal:', internal_id_1))
+      SELECT COUNT(*) FROM ${table} WHERE NOT id <=> COALESCE(lei, CONCAT('internal:', internal_id_1))
     mustBe: 0
     dimension: consistency
     severity: error
@@ -91,8 +91,8 @@ schema:
     dimension: completeness
     severity: error
   properties:
-  - name: entity_key
-    businessName: Entity key
+  - name: id
+    businessName: Entity identifier
     logicalType: string
     physicalType: string
     required: true
