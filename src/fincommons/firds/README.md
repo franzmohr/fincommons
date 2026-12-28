@@ -480,7 +480,9 @@ window, so a later run without an end date continues from there.
 writes them as Parquet, one directory per message definition and one
 partition per publication day.** A file that was read is moved to `finished`,
 which is the record of what the Bronze layer has been built from; one that was
-not, or that was imported before, is moved to `error` with a warning.
+not, or that was imported before, is moved to `error` with a warning. So is a file
+that is cut short or of whose records some cannot be read, as a whole: the
+records read are counted against those the file states.
 
 ```python
 firds.update_from_landing_to_bronze(spark, config_path)

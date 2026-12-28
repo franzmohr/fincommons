@@ -1129,3 +1129,19 @@ def test_a_start_date_before_the_first_full_file_is_searched_from_once(monkeypat
     landing.update_landing_import(config, "2023-12-01")
 
     assert [w for w in windows if w[0] == "2023-12-01"] == []
+
+
+def test_a_window_that_ends_earlier_keeps_the_days_outstanding_beyond_it(monkeypatch, config):
+    """Forgotten, a day that failed to download read as one ESMA published
+    nothing on, and the history was built past it."""
+    finished(config, "FULINS_E_20240101_01of01.zip", "DLTINS_20240102_01of01.zip",
+             "DLTINS_20240103_01of01.zip", "DLTINS_20240105_01of01.zip")
+    landing.write_landing_watermark(config, "2024-01-03",
+                                    published=["2024-01-04", "2024-01-05"])
+    record_downloads(monkeypatch, docs(("DLTINS", "2024-01-02", "DLTINS_20240102_01of01.zip")))
+
+    landing.update_landing_import(config, "2024-01-01", end_date="2024-01-02")
+
+    state = landing.read_landing_state(config)
+    assert state["complete_through"] == "2024-01-03"
+    assert state["published"] == ["2024-01-04", "2024-01-05"]

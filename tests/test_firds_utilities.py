@@ -268,3 +268,35 @@ def test_two_files_that_are_not_an_archive_and_its_xml_are_kept(config):
     utilities.remove_duplicates_from_landing_import_folder(config)
 
     assert len(os.listdir(folder)) == 2
+
+
+@pytest.mark.parametrize("size", [10, 1000, 1 << 24])
+def test_the_elements_of_a_file_are_counted_across_blocks(tmp_path, monkeypatch, size):
+    """A tag cut in two by the end of a block is counted once."""
+    import builtins
+    path = tmp_path / "file.xml"
+    path.write_text("<?xml version='1.0'?><Doc>"
+                    + "<FinInstrm><FinInstrmGnlAttrbts/></FinInstrm>" * 200 + "</Doc>\n")
+
+    class Small:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self.handle.close()
+
+        def read(self, _):
+            return self.handle.read(size)
+
+    monkeypatch.setattr(utilities, "open", lambda *a: Small(builtins.open(*a)), raising=False)
+    assert utilities.count_elements(str(path), "FinInstrm") == 200
+
+
+def test_a_file_without_its_closing_tag_is_refused(tmp_path):
+    path = tmp_path / "file.xml"
+    path.write_text("<Doc><FinInstrm></FinInstrm>")
+    with pytest.raises(ValueError, match="part of it is missing"):
+        utilities.count_elements(str(path), "FinInstrm")

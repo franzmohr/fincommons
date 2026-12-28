@@ -765,6 +765,12 @@ def _update_landing_import(config_path, start_date, end_date=None):
     published = sorted(
         {day for day in docs_dltins["publication_date"].to_list()
          if through is None or day > through}
+        # The answer covers the days up to ``until``. The days an earlier run
+        # saw listed beyond it are as outstanding as they were, and without
+        # them the Silver layer would take one that is missing for a day ESMA
+        # published nothing on.
+        | {day for day in state["published"]
+           if day > until and (through is None or day > through)}
     )
 
     # All kinds are fetched in one call, so that the record saying nothing was

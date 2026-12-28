@@ -759,3 +759,69 @@ def test_the_full_file_is_imported_first_then_the_deltas_by_date_then_the_cancel
         "FULINS_C_20181229_01of01.zip", "FULINS_S_20181229_01of05.zip",
         "DLTINS_20181230_01of01.zip", "DLTINS_20230929_02of02.xml",
         "DLTINS_20261129_01of01.zip", "FULCAN_20261128_01of02.zip", "notes.zip"]
+
+
+# A file that is damaged
+# --------------------------------------------------------------------------
+
+
+def delta_file(number):
+    """A delta file of ``number`` new records, and where its records end."""
+    head, rest = DRAFT_DLTINS.replace("DRAFT6auth.036.001.01", "auth.036.001.03") \
+        .split("<FinInstrm>")
+    record, tail = rest.split("</FinInstrm>")
+    record = "<FinInstrm>" + record + "</FinInstrm>"
+    return head, [record.replace("CH0456025623", f"CH{i:010d}") for i in range(number)], tail
+
+
+@pytest.mark.parametrize("damage", ["inside a record", "between records", "malformed"])
+def test_a_damaged_file_is_quarantined_rather_than_read_in_part(spark, config, damage, caplog):
+    """Spark reads such a file as far as it can and raises nothing, so the
+    records behind the damage were missing from the history unnoticed."""
+    head, records, tail = delta_file(6)
+    text = {
+        "inside a record": head + "".join(records)[:-200],
+        "between records": head + "".join(records[:3]),
+        "malformed": head + "".join(records).replace("<Id>CH0000000003", "<Id>A & B", 1) + tail,
+    }[damage]
+    name = "DLTINS_20240102_01of01.xml"
+    with open(os.path.join(common.path_landing_import(config), name), "w") as handle:
+        handle.write(text)
+
+    with caplog.at_level(logging.ERROR, logger="fincommons"):
+        bronze.update_from_landing_to_bronze(spark, config)
+
+    imports, finished, errors = landing_folders(config)
+    assert (imports, finished, errors) == ([], [], [name])
+    assert os.listdir(common.path_bronze_auth_036_001_03(config)) == []
+    assert any("quarantined" in record.message for record in caplog.records)
+
+
+def test_a_sound_file_is_read_whole(spark, config):
+    head, records, tail = delta_file(6)
+    name = "DLTINS_20240102_01of01.xml"
+    with open(os.path.join(common.path_landing_import(config), name), "w") as handle:
+        handle.write(head + "".join(records) + tail)
+
+    bronze.update_from_landing_to_bronze(spark, config)
+
+    assert landing_folders(config) == ([], [name], [])
+    assert spark.read.parquet(common.path_bronze_auth_036_001_03(config)).count() == 6
+
+
+def test_an_archive_that_fails_to_unpack_leaves_nothing_behind(spark, config, readers):
+    """The part unpacked before the failure used to stay in the import folder,
+    where the next run took it for the whole file."""
+    import random
+    name = "DLTINS_20240102_01of01.zip"
+    path = os.path.join(common.path_landing_import(config), name)
+    noise = random.Random(1).randbytes(300_000).hex()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("DLTINS_20240102_01of01.xml", document("auth.036.001.03") + noise)
+    with open(path, "r+b") as handle:
+        handle.seek(250_000)
+        handle.write(b"\xff" * 2_000)
+
+    bronze.update_from_landing_to_bronze(spark, config)
+
+    assert landing_folders(config) == ([], [], [name])

@@ -221,11 +221,61 @@ def unzip_and_get_names(config_path, zip_file):
     # extracted from it.
     folder = common.path_landing_import(config_path)
     with zipfile.ZipFile(os.path.join(folder, zip_file), 'r') as zip_ref:
-        zip_ref.extractall(folder)
         names = [name for name in zip_ref.namelist() if not name.endswith("/")]
+        try:
+            zip_ref.extractall(folder)
+        except Exception:
+            # What was unpacked before the failure is part of a file, and left
+            # in the folder it would be imported as the whole of it.
+            for name in names:
+                if os.path.isfile(os.path.join(folder, name)):
+                    os.remove(os.path.join(folder, name))
+            raise
     if not names:
         raise zipfile.BadZipFile(f"{zip_file} holds no file")
     return names[0]
+
+def count_elements(path, tag):
+    """How often an XML file opens an element, refusing a file cut short.
+
+    Spark reads a file that ends in the middle up to that point and says
+    nothing, so what the file states is counted here to hold what was read
+    against.
+
+    Parameters
+    ----------
+    path: str
+        Path to the xml file.
+    tag: str
+        Name of the element, without a prefix.
+
+    Raises
+    ------
+    ValueError
+        If the file does not end with the closing tag of its first element.
+    """
+    opening = re.compile(rb"<(?:[\w.-]+:)?" + tag.encode() + rb"(?=[\s/>])")
+    # What a tag cut in two by the end of a block may measure.
+    overlap = 200
+    root, count, rest = None, 0, b""
+    with open(path, "rb") as handle:
+        while block := handle.read(1 << 24):
+            block = rest + block
+            if root is None:
+                root = re.search(rb"<([A-Za-z_][\w.:-]*)", block)
+            # An opening within the overlap is left to the next round.
+            last = max(len(block) - overlap, 0)
+            count += sum(1 for found in opening.finditer(block) if found.start() < last)
+            rest = block[last:]
+    count += len(opening.findall(rest))
+    if root is None or re.search(rb"</" + re.escape(root[1]) + rb"\s*>\s*(?:<!--.*?-->\s*)*\Z",
+                                 rest, re.DOTALL) is None:
+        raise ValueError(
+            f"{ntpath.basename(path)} does not end with the closing tag of its "
+            "document, so part of it is missing."
+        )
+    return count
+
 
 def read_first_n_chars(filename, n):
     """Read first N characters of a text file.
@@ -279,6 +329,7 @@ def extract_between_keywords(text, node):
 __all__ = [
     "FILE_NAME",
     "PARTITION_PREFIX",
+    "count_elements",
     "extract_between_keywords",
     "get_candidates_for_import",
     "get_dltins_data_date",

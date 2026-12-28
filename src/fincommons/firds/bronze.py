@@ -275,6 +275,17 @@ SCHEMAS = {
 }
 
 
+#: The element each reader takes for one record.
+ROW_TAGS = {
+    "read_xml_017_001_02": "RefData",
+    "read_xml_draft13_017_001_01": "RefData",
+    "read_xml_036_001_03": "FinInstrm",
+    "read_xml_036_001_02": "FinInstrm",
+    "read_xml_draft6_036_001_01": "FinInstrm",
+    "read_xml_102_001_01": "CxlData",
+}
+
+
 def _base_name(name):
     """The name of a file without any of its extensions."""
     return ntpath.basename(name).split(".")[0]
@@ -326,12 +337,23 @@ def _write_one_file(spark, config_path, name, reader, path_of, file, datadt):
     import of a file becomes atomic, so a write that fails leaves the folder
     as it was rather than a partition half filled.
 
+    The records written are counted against those the file states before they
+    are moved. Spark reads a file that is cut short or malformed as far as it
+    can and turns a record it cannot parse into an empty row, without an
+    error, so the count is what tells.
+
     Returns
     -------
     int
         How many files were moved into the partition, which is zero where the
         file carried no records.
+
+    Raises
+    ------
+    ValueError
+        If the file is cut short, or fewer records were read than it states.
     """
+    stated = count_elements(file, ROW_TAGS[reader])
     folder = path_of(config_path)
     staging = os.path.join(folder, STAGING_PREFIX + _base_name(name))
     shutil.rmtree(staging, ignore_errors=True)
@@ -341,6 +363,15 @@ def _write_one_file(spark, config_path, name, reader, path_of, file, datadt):
             .write.partitionBy("DATADT").mode("overwrite").parquet(staging)
 
         written = os.path.join(staging, PARTITION_PREFIX + datadt)
+        read = 0
+        if os.path.isdir(written):
+            records = spark.read.parquet(written)
+            read = records.dropna(how="all").count()
+        if read < stated:
+            raise ValueError(
+                f"{_base_name(name)} states {stated} records and {read} of them "
+                "could be read."
+            )
         parts = []
         if os.path.isdir(written):
             parts = [part for part in sorted(os.listdir(written))
