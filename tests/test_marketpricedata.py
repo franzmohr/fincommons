@@ -1296,9 +1296,9 @@ def test_an_exchange_rate_becomes_a_currency_pair(monkeypatch, spark, data_lake)
     """A rate is not an instrument and has no ISIN, so the pair it converts
     between is what identifies it in the table."""
     rates = spark.createDataFrame(
-        [(date(2024, 1, 2), "EUR", "USD", 1.10, "ref", "ECB")],
+        [(date(2024, 1, 2), "EUR", "USD", 1.10, "ref", "ECB", False)],
         "ref_date date, base string, quote string, value double, type string, "
-        "source string",
+        "source string, imputed boolean",
     )
     monkeypatch.setattr(
         "fincommons.marketpricedata.silver_exchangerate.ex.connect_to_exchangerate",
@@ -1309,6 +1309,32 @@ def test_an_exchange_rate_becomes_a_currency_pair(monkeypatch, spark, data_lake)
 
     frame = silver(spark, data_lake)
     assert value_of(frame, "EUR/USD", "2024-01-02") == pytest.approx(1.10)
+
+
+def test_a_rate_carried_over_a_weekend_is_no_price(monkeypatch, spark, data_lake):
+    """Taken as prices, the carried days stood as days without a movement and
+    made every volatility of a currency too low. Those merged by an earlier
+    version are removed, and a price of another source on such a day stays."""
+    schema = "ref_date date, instr_id string, value double"
+    friday, saturday, sunday, monday = (date(2024, 1, day) for day in (5, 6, 7, 8))
+    mp.standard_upsert(spark, data_lake, spark.createDataFrame(
+        [(friday, "EUR/USD", 1.10), (saturday, "EUR/USD", 1.10), (sunday, "EUR/USD", 1.11),
+         (saturday, "OWN-1", 1.10)], schema))
+    rates = spark.createDataFrame(
+        [(friday, "EUR", "USD", 1.10, False), (saturday, "EUR", "USD", 1.10, True),
+         (sunday, "EUR", "USD", 1.10, True), (monday, "EUR", "USD", 1.12, False)],
+        "ref_date date, base string, quote string, value double, imputed boolean")
+    monkeypatch.setattr(
+        "fincommons.marketpricedata.silver_exchangerate.ex.connect_to_exchangerate",
+        lambda spark, config_path: rates)
+
+    for _ in range(2):
+        mp.update_silver_exchangerate(spark, data_lake)
+
+        rows = {(row.instr_id, row.ref_date.day): row.value
+                for row in mp.connect_to_marketpricedata(spark, data_lake).collect()}
+        assert rows == {("EUR/USD", 5): 1.10, ("EUR/USD", 7): 1.11, ("EUR/USD", 8): 1.12,
+                        ("OWN-1", 6): 1.10}
 
 
 def test_the_internal_source_is_picked_up(spark, data_lake):

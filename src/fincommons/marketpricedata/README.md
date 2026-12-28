@@ -94,7 +94,7 @@ or, where the Silver layer is a catalogue schema, as `<schema>.marketpricedata` 
 
 * **Key:** one row per `instr_id` and `ref_date`. A source that delivers a date again replaces the row it delivered before rather than adding a second one.
 * **None of the three columns is ever empty.** A row without an instrument, a date or a value is dropped before it is merged (see [Complete rows](#complete-rows-only)).
-* **Nothing is filled in for days a source does not quote on.** A rate quoted on business days is absent at the weekend, and a caller who needs a value for every calendar day has to carry the last quote forward themselves. This differs from `exchangerate`, whose Silver table does hold one row per calendar day, and it is worth knowing before the two are joined.
+* **Nothing is filled in for days a source does not quote on.** A rate quoted on business days is absent at the weekend, and a caller who needs a value for every calendar day has to carry the last quote forward themselves. This differs from `exchangerate`, whose Silver table does hold one row per calendar day, and it is worth knowing before the two are joined. The exchange rates come from the table of `exchangerate` and follow the same rule: only the days a rate was quoted on enter, since a carried one would stand for a day the rate did not move and make its volatility too low.
 * **There is no column for the source, the unit, the currency or the frequency.** The identifier is the only thing that tells the sources apart; `describe_instrument` reads all of that back for one identifier (see [Common tasks](#look-up-what-an-identifier-means)).
 
 ### What an identifier looks like
@@ -919,7 +919,7 @@ mp.update_silver_internal(spark, config_path)      # proprietary data
 
 Only Spark's refusal to analyse a path that is missing or empty counts as "not there": any other failure to read is raised, so that the run sets the source aside with its traceback rather than reporting it as empty.
 
-**The exchange rates are not downloaded again here.** They are read from the Silver table of `exchangerate`, which is the one place they are maintained, so that module has to be up to date first. Each rate enters as the price of a currency pair named `BASE/QUOTE`.
+**The exchange rates are not downloaded again here.** They are read from the Silver table of `exchangerate`, which is the one place they are maintained, so that module has to be up to date first. Each rate enters as the price of a currency pair named `BASE/QUOTE`, on the days it was quoted; the days marked `imputed` there are left out, and removed from this table where an earlier version merged them.
 
 ### Zero curves and discount factors
 

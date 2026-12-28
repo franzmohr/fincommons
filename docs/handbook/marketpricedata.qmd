@@ -120,7 +120,7 @@ An identifier must not be claimed by two sources at once, which is worth keeping
 
 The update procedure first updates the Silver layer data based on the publicly available data in the Bronze layer. Only after that, the internal data set is used. This ensures that public data can be overwritten by proprietary data. A prerequisite for this to work is that the indicator IDs are the same.
 
-Nothing in the table is filled in for days a source does not quote on. A rate quoted on business days is absent at the weekend, and a caller who needs a value for every calendar day has to carry the last quote forward themselves. This differs from the exchange rate data of chapter [-@sec-exchangerate], whose Silver table does hold one row per calendar day, and it is worth knowing before the two are joined.
+Nothing in the table is filled in for days a source does not quote on. A rate quoted on business days is absent at the weekend, and a caller who needs a value for every calendar day has to carry the last quote forward themselves. This differs from the exchange rate data of chapter [-@sec-exchangerate], whose Silver table does hold one row per calendar day, and it is worth knowing before the two are joined. The exchange rates come from the table of that chapter and follow the same rule: only the days a rate was quoted on enter, since a carried one would stand for a day the rate did not move and make its volatility too low.
 
 ### Keeping the table up to date
 
