@@ -93,7 +93,7 @@ One row per entity in force: one per LEI, plus every entity of the proprietary l
 
 | Column | Content |
 | --- | --- |
-| `id` | A running number over the table. It is assigned by the update and is not stable across rebuilds. |
+| `entity_key` | The key of the entity: its LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one. It is the same in every build and in `main`, so it can be stored elsewhere as a reference. It changes only when the entity itself is known by something else: an internal entity that receives an LEI is known by the LEI from then on. |
 | `lei` | The lei of the entity, where it has one. |
 | `internal_id_1` to `internal_id_4` | The identifiers of the proprietary list, empty where there is none. |
 | `mic` | The market identifier codes (MIC, ISO 10383) of the markets the entity operates, a sorted list, from GLEIF's MIC-to-LEI mapping; empty where there is none. |
@@ -115,7 +115,7 @@ Two catch-all entities that no register carries are always in it:
 
 ### The two histories (`main` and `public`)
 
-**One row per version of an entity:** a new version begins whenever anything the table states about the entity changes. Each version carries the columns of `compact` but `id`, and four columns of bookkeeping, as the FIRDS history and the GLEIF history do:
+**One row per version of an entity:** a new version begins whenever anything the table states about the entity changes. Each version carries the columns of `compact` and four columns of bookkeeping, as the FIRDS history and the GLEIF history do:
 
 | Column | Content |
 | --- | --- |
@@ -124,7 +124,7 @@ Two catch-all entities that no register carries are always in it:
 | `valid_to` | The last day it held, both days inclusive; empty while it is in force. |
 | `latest_record` | Whether it is the newest version of its entity, one that has ended included. |
 
-- **`main`** is keyed by `entity_key`: the LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one. It has no `id`, since that number belongs to one build of `compact`.
+- **`main`** is keyed by `entity_key`: the LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one.
 - **`public`** is keyed by `lei`. It has no `internal_id_*` columns, which the entity master data set itself adds, and it has `ref_date`: the reference date of the GLEIF data the build that began the version was made from -- the day of the latest publication the history of [`fincommons.gleif`](../gleif/README.md) had applied. The reference date is kept with a version but is not part of what it states, so a newer publication of GLEIF that changed nothing about an entity begins no version of it. The columns stand in the order of `PUBLIC_HISTORY_COLUMNS`.
 
 How a build is set against a history, and what that makes of an entity that changed, ended or came back, is under [The histories](#the-histories).
@@ -134,8 +134,8 @@ How a build is set against a history, and what that makes of an entity that chan
 | Register | `sector` |
 | --- | --- |
 | ESMA list of CCPs | `CCP`, with the type of CCP as `subsector` (`EUCCP`, `T1CCP` or `T2CCP`) |
-| EIOPA insurance undertakings | `INUN` |
-| EIOPA IORPs | `ORPI` |
+| EIOPA insurance undertakings | `INUN`, unless the undertaking's own registration has ended (see [EIOPA data](#13-eiopa-data)) |
+| EIOPA IORPs | `ORPI`, unless the registration has ended |
 | ECB MFIs | `CB`, `CDTI`, `OFI` or `MMF`, after the category of the register, and `MFI` where the category is not one of the four |
 | PRA banks and building societies, FDIC insured institutions | `CDTI`, as for a credit institution on the ECB's list; below the ECB MFIs, the FDIC above the PRA |
 | PRA designated investment firms | `IFRM`, at the rank of the PRA's other lists |
@@ -157,7 +157,7 @@ What the columns of the three tables hold, and what a reader may rely on, is sta
 - **Both histories** are keyed by their key and `valid_from`, and their contracts hold them to one version per key and day, at most one version in force and exactly one latest version per key, and versions of a key that neither end before they begin nor overlap.
 - **The public history** is held besides to a `sector` and a `subsector` from the vocabulary under [Sectors](#sectors), and a subsector only for a CCP, a fund or a bank of the PRA's or the FDIC's list.
 - **The main history** is held to the two catch-all entities being in force. Its sectors are not checked, because a proprietary list may describe an entity in a vocabulary of its own.
-- **`compact`** is keyed by `id`, the running number of the build, and its contract holds it to ids running from one without gaps, one row per LEI where there is one, and the two catch-all entities. `lei` is no key of it, since an entity of the proprietary list may have none.
+- **`compact`** is keyed by `entity_key`, and its contract holds it to one row per key, one row per LEI where there is one, and the two catch-all entities. `lei` is no key of it, since an entity of the proprietary list may have none.
 - **Measured:** built on 27 November 2026 from the registers then in the Bronze layer and the GLEIF history, the public table held 3,508,564 entities and the main one 3,508,566, and every rule held. That was the table of one row per entity that `compact` now is; the histories have not been measured on the full registers yet.
 - **The fund columns** keep what the ECB register says where the module does not abbreviate it: `if_ucits_compl` holds `Non-UCITS compliant, other than AIF` for 317 funds, and `if_policy` the register's own words (`Bonds`, `Equities`, `Mixed`, `Real estate`, ...).
 
@@ -348,6 +348,10 @@ The FVCs and the PSRIs are imported into the Bronze layer but not yet part of th
 
 **EIOPA's registers are exported as CSV by sending the page's form back, as the "CSV" link would.** EIOPA's registers are SharePoint pages whose export is not a link to a file but a postback of the page's form. The download reads the page for its form -- the view state and the other hidden fields -- and sends it back as the "**CSV**" link would, then stores the answer in the landing zone as `<YYYYMMDD>.csv` under the day of the download. A second download on the same day replaces the first. EIOPA's gateway now and then answers an export with `403 Forbidden` that it serves a moment later, so an export turned away is asked for again from a fresh page, three times at most, thirty seconds apart.
 
+**An incomplete export is refused.** From 12 to 17 December 2026 EIOPA served the insurance undertakings without Belgium, Romania and parts of other countries, and an entity the register lacks loses its sector. An export that lacks more than `EIOPA_MAXIMUM_LOSS` (5 per cent) of the entities of the newest snapshot in the Bronze layer, or every entity of a home country with at least `EIOPA_COUNTRY_MINIMUM` (5), is therefore not stored; the update logs an error and goes on with the snapshot held. Where EIOPA did remove that many, store the export by hand, which is not compared. A snapshot imported before this check stays: to correct the days built from one, move its file out of the Bronze folder and rebuild the history.
+
+**An entity whose registration has ended is no insurer or pension fund any more.** EIOPA keeps it on the register, and in December 2026 992 of the 3,669 undertakings with an LEI had ended theirs, some ten years before. An undertaking is judged by its entries as a domestic undertaking or third-country branch, and by all its entries where it has none of these: it stands while one of them has no end date or one after the reference date of the register.
+
 The CSV export is taken rather than the Excel one because the workbook stores an LEI made of digits alone as a number, and a twenty-digit number does not survive that: in the register of insurance undertakings of 28 October 2026, 276 LEIs came out of the workbook as `31570010000000098304`, `31570010000000000000` and the like -- several undertakings under one LEI -- and 337 in the register of IORPs. The CSV export writes every value as the register holds it. It is imported as text, every column; its dates, written day first with a time and now and then as ISO 8601 in the same column, are read into `YYYY-MM-DD`.
 
 By hand: click "**CSV**" on the page and store the file under the current date, `YYYYMMDD.csv`. A workbook `YYYYMMDD.xlsx` from the "Excel" link is still read, with the LEIs it has lost.
@@ -493,7 +497,7 @@ em.update_silver_entitymasterdata(spark, config_path)
 
 **Where an lei is described by both, the proprietary description wins in full:** the public row is dropped rather than filled in from, because a list an organisation maintains itself states what that organisation holds the entity to be. Entities the proprietary list carries without an lei are kept, since there is nothing in the public data to match them on, and the history knows them by their `internal_id_1`.
 
-**An internal identifier stands in one row of the result,** in each of the columns `internal_id_1` to `internal_id_4`, so a lookup by it finds one entity and one `id`. The list is made to hold this before it is combined; see [One row per internal identifier](#one-row-per-internal-identifier).
+**An internal identifier stands in one row of the result,** in each of the columns `internal_id_1` to `internal_id_4`, so a lookup by it finds one entity. The list is made to hold this before it is combined; see [One row per internal identifier](#one-row-per-internal-identifier).
 
 **`mic`, `bic` and `permid` are the exception to the proprietary description winning:** they are GLEIF's statement of which codes belong to an lei rather than a description of the entity, so they are taken by lei whichever source describes the entity, and the proprietary list has no column for them.
 

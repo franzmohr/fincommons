@@ -36,6 +36,7 @@ import time
 import zipfile
 from urllib.parse import urljoin
 
+import pandas
 import requests
 
 from . import common
@@ -442,7 +443,69 @@ def export_form(page, url, link=CSV_EXPORT):
     return urljoin(url, html.unescape(form.group(1))), fields
 
 
-def download_eiopa_register(url, folder, source, today=None):
+#: The share of the entities of a register held before that a new export may
+#: lack. EIOPA keeps an entity on its registers after its registration has
+#: ended, so hardly any ever leaves them: from November to December 2026 none
+#: did, but for the exports of six days that lacked whole countries.
+EIOPA_MAXIMUM_LOSS = 0.05
+
+#: The fewest entities a home country has to hold for the export to be refused
+#: where it lacks all of them.
+EIOPA_COUNTRY_MINIMUM = 5
+
+
+def refuse_incomplete_register(content, held, url):
+    """Refuse an export of a register that lacks entities the last one held.
+
+    EIOPA answered the export of the insurance undertakings of 12 to 17
+    December 2026 with 21,900 of 34,304 rows: Belgium and Romania were
+    missing, and other countries in part. Such a file reads like any other,
+    and an entity it lacks loses its sector. An export is refused where it
+    lacks more than :data:`EIOPA_MAXIMUM_LOSS` of the entities held, or every
+    entity of a home country with at least :data:`EIOPA_COUNTRY_MINIMUM`.
+
+    Parameters
+    ----------
+    content: bytes
+        The CSV export.
+    held: str or None
+        The newest snapshot of the register in the Bronze layer. Without one
+        there is nothing to compare with and nothing is refused.
+    url: str
+        The page of the register, for the message.
+
+    Raises
+    ------
+    ValueError
+        Naming how many entities are missing, and the countries.
+    """
+    if held is None:
+        return
+    before = pandas.read_parquet(held)
+    if "LEI" not in before.columns:
+        return
+    before = before[before["LEI"].notna()]
+    now = pandas.read_csv(io.BytesIO(content), sep=";", encoding="utf-8",
+                          dtype="string", usecols=["LEI"])["LEI"].dropna()
+    leis = set(before["LEI"])
+    lost = leis - set(now)
+    countries = []
+    if "Home Country" in before.columns:
+        by_country = before.groupby("Home Country")["LEI"].agg(set)
+        countries = [country for country, members in by_country.items()
+                     if len(members) >= EIOPA_COUNTRY_MINIMUM and members <= lost]
+    if len(lost) > EIOPA_MAXIMUM_LOSS * len(leis) or countries:
+        raise ValueError(
+            f"The export of {url} lacks {len(lost)} of the {len(leis)} entities "
+            f"of the register held, {os.path.basename(held)}"
+            + (f", and everything from {', '.join(countries)}" if countries else "")
+            + ". It is taken for incomplete and not stored. Where EIOPA did "
+            "remove them, store the export in the landing zone by hand, as the "
+            "module README describes."
+        )
+
+
+def download_eiopa_register(url, folder, source, today=None, held=None):
     """Download one of EIOPA's registers into the landing zone.
 
     The page is read for its form, and the form sent back as the "CSV" link
@@ -455,7 +518,8 @@ def download_eiopa_register(url, folder, source, today=None):
     an error status is raised, and an answer that is not the register -- the
     page again, which is what a form the server no longer accepts gets -- is
     refused, so that nothing that is not the register is stored under its
-    name.
+    name. So is an export that lacks much of the register held; see
+    :func:`refuse_incomplete_register`.
 
     Parameters
     ----------
@@ -467,6 +531,9 @@ def download_eiopa_register(url, folder, source, today=None):
         The name of the register in log records.
     today: datetime.date, optional
         The day the register is stored under. The present where left out.
+    held: str, optional
+        The newest snapshot of the register in the Bronze layer, which the
+        export is compared with.
     """
     today = today or datetime.date.today()
     target = os.path.join(folder, f"{today:%Y%m%d}.csv")
@@ -507,7 +574,15 @@ def download_eiopa_register(url, folder, source, today=None):
             "changed the page; the register can still be stored in the landing "
             "zone by hand, as the module README describes."
         )
+    refuse_incomplete_register(content, held, url)
     _store(content, target)
+
+
+def _newest_snapshot(folder):
+    """The newest snapshot of a register in its Bronze folder, or ``None``."""
+    names = sorted(name for name in os.listdir(folder) if name.endswith(".parquet")) \
+        if os.path.isdir(folder) else []
+    return os.path.join(folder, names[-1]) if names else None
 
 
 def download_eiopa_insurance_undertaking(config_path, today=None):
@@ -526,6 +601,7 @@ def download_eiopa_insurance_undertaking(config_path, today=None):
         EIOPA_INSURANCE_UNDERTAKING_URL,
         common.path_landing_eiopa_insurance_undertaking(config_path),
         "EIOPA_IC", today,
+        held=_newest_snapshot(common.path_bronze_eiopa_insurance_undertaking(config_path)),
     )
 
 
@@ -544,6 +620,7 @@ def download_eiopa_iorp(config_path, today=None):
     download_eiopa_register(
         EIOPA_IORP_URL, common.path_landing_eiopa_iorp(config_path),
         "EIOPA_IORP", today,
+        held=_newest_snapshot(common.path_bronze_eiopa_iorp(config_path)),
     )
 
 
@@ -1095,6 +1172,7 @@ __all__ = [
     "download_eiopa_insurance_undertaking",
     "download_eiopa_iorp",
     "download_eiopa_register",
+    "refuse_incomplete_register",
     "download_esma_ccp",
     "download_file",
     "esma_ccp_list",

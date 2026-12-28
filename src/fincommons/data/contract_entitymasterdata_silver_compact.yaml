@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.compact
 name: compact
-version: 1.2.1
+version: 2.0.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -33,9 +33,9 @@ description:
   limitations: >-
     Where the proprietary list describes an LEI, its row replaces the public one
     in full, and its columns hold what the organisation states rather than what
-    the registers do: the codes of sector and subsector are then not checked. The
-    id is assigned afresh on every rebuild, so a reference meant to outlast one
-    is kept by LEI. The table is rebuilt in full from the main table on every
+    the registers do: the codes of sector and subsector are then not checked. An
+    entity of the list that receives an LEI is known by it from then on, so its
+    entity_key changes. The table is rebuilt in full from the main table on every
     build, and an entity that has ended -- an LEI the registers no longer list,
     an entity taken off the proprietary list -- is not in it; what an entity was
     before, and what held on an earlier day, is in the main table.
@@ -55,29 +55,28 @@ schema:
   description: >-
     One row per entity in force: every LEI of the public table, each one the proprietary
     list describes replaced by the list's row, the entities the list holds without
-    an LEI, and the two catch-all entities Other and Unknown. Numbered by id in
-    LEI order.
+    an LEI, and the two catch-all entities Other and Unknown.
   dataGranularityDescription: >-
     One row per entity: one per LEI, and one per entity of the proprietary list
     without an LEI. An internal identifier names one entity and stands in one row.
   quality:
-  - name: one_row_per_id
-    description: No id is given to two rows.
+  - name: one_row_per_entity_key
+    description: No entity has two rows.
     type: library
     metric: duplicateValues
     arguments:
       properties:
-      - id
+      - entity_key
     mustBe: 0
     dimension: uniqueness
     severity: error
-  - name: ids_run_from_one_without_gaps
+  - name: the_entity_key_is_the_lei_where_there_is_one
     description: >-
-      The ids are the numbers from one to the number of rows, so that together
-      with their uniqueness each of them is taken once.
+      The entity_key is the LEI of the entity, or internal: and its internal_id_1
+      where it has none.
     type: sql
     query: >-
-      SELECT COUNT(*) FROM ${table} WHERE id < 1 OR id > (SELECT COUNT(*) FROM ${table})
+      SELECT COUNT(*) FROM ${table} WHERE NOT entity_key <=> COALESCE(lei, CONCAT('internal:', internal_id_1))
     mustBe: 0
     dimension: consistency
     severity: error
@@ -92,18 +91,18 @@ schema:
     dimension: completeness
     severity: error
   properties:
-  - name: id
-    businessName: Entity number
-    logicalType: integer
-    physicalType: int
+  - name: entity_key
+    businessName: Entity key
+    logicalType: string
+    physicalType: string
     required: true
     primaryKey: true
     primaryKeyPosition: 1
     semanticType: dimension
     description: >-
-      Running number over the entity master data table, assigned in LEI order at
-      each rebuild, the entities without an LEI last; dense but not stable across
-      rebuilds.
+      What an entity is known by from one build to the next, as in the main table:
+      its LEI, or for an entity the proprietary list holds without one, internal:
+      followed by its internal_id_1.
     customProperties:
     - property: kind
       value: identifier

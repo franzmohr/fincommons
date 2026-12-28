@@ -905,6 +905,42 @@ def test_a_register_of_eiopa_is_downloaded_under_the_day(
     assert get["headers"]["User-Agent"]
 
 
+def registered(members):
+    """An export of the register from pairs of a home country and an LEI."""
+    return ('"Home Country";"LEI";\r\n' + "".join(
+        f'"{country}";"{lei}";\r\n' for country, lei in members)).encode()
+
+
+@pytest.mark.parametrize("missing, refused", [
+    (lambda country, i: country == "BE", "everything from BE"),
+    (lambda country, i: country == "DE" and i % 10 == 0, "lacks 20 of the 210"),
+    (lambda country, i: country == "DE" and i < 3, None),
+    (lambda country, i: country == "US", None),
+])
+def test_an_export_lacking_much_of_the_register_held_is_refused(
+        monkeypatch, data_lake, missing, refused):
+    """EIOPA served an export without Belgium and Romania for six days in
+    December 2026, and 461 insurers lost their sector to it."""
+    members = [("DE", i) for i in range(200)] + [("BE", i) for i in range(6)] \
+        + [("US", i) for i in range(4)]
+    lei = lambda country, i: f"{country}{i:018d}"
+    folder = em.path_bronze_eiopa_insurance_undertaking(data_lake)
+    pandas.DataFrame({"Home Country": [c for c, _ in members],
+                      "LEI": [lei(c, i) for c, i in members]}).to_parquet(
+        os.path.join(folder, "20261211.parquet"))
+    serve_register(monkeypatch, answer=FakePage(registered(
+        [(c, lei(c, i)) for c, i in members if not missing(c, i)])))
+    landing = em.path_landing_eiopa_insurance_undertaking(data_lake)
+
+    if refused is None:
+        em.download_eiopa_insurance_undertaking(data_lake)
+        assert len(os.listdir(landing)) == 1
+    else:
+        with pytest.raises(ValueError, match=refused):
+            em.download_eiopa_insurance_undertaking(data_lake)
+        assert os.listdir(landing) == []
+
+
 def test_an_export_that_is_not_the_register_is_not_stored(monkeypatch, data_lake):
     """A form the server no longer accepts is answered with the page again."""
     serve_register(monkeypatch, answer=FakePage(EIOPA_PAGE))
@@ -2483,28 +2519,27 @@ def test_the_public_data_passes_through_where_there_is_no_internal_list(spark, b
     assert frame["internal_id_1"].isna().all()
 
 
-def test_the_entities_are_numbered_from_one(spark, built):
+def test_an_entity_with_an_lei_is_known_by_it(spark, built):
     em.update_silver_entitymasterdata(spark, built)
     frame = main(spark, built)
 
-    assert sorted(frame.id) == [1, 2]
+    assert sorted(frame.entity_key) == ["LEI1", "LEI2"]
 
 
-@pytest.mark.parametrize("names", [["Beta", "Alpha"], ["Alpha", "Beta"]])
-def test_entities_without_an_lei_are_numbered_the_same_way_whatever_the_file_order(
-    spark, built, names
-):
-    """Rows without an LEI all tie on it, so the number has to be settled by
-    what they say rather than by the order Spark happens to read them in."""
-    write_internal(built, pandas.DataFrame(
-        {"lei": [None, None], "internal_id_1": [f"ID {name}" for name in names],
-         "name": names}))
+def test_an_entity_keeps_its_key_when_others_come_and_go(spark, built):
+    """The number compact used to have moved for every entity behind a new one,
+    so a reference kept elsewhere named another entity after the next update."""
+    def keys(rows):
+        write_internal(built, pandas.DataFrame(rows, columns=["lei", "internal_id_1", "name"]))
+        em.update_silver_entitymasterdata(spark, built)
+        return dict(main(spark, built)[["name", "entity_key"]].values)
 
-    em.update_silver_entitymasterdata(spark, built)
-    frame = main(spark, built)
+    before = keys([(None, "B1", "Beta"), (None, "C1", "Gamma")])
+    after = keys([(None, "A1", "Alpha"), (None, "C1", "Gamma, renamed"), (None, "B1", "Beta")])
 
-    without_lei = frame[frame.lei.isna()].sort_values("id")
-    assert list(without_lei["name"]) == ["Alpha", "Beta"]
+    assert before["Beta"] == after["Beta"] == "internal:B1"
+    assert before["Gamma"] == after["Gamma, renamed"] == "internal:C1"
+    assert after["Alpha"] == "internal:A1"
 
 
 def test_the_columns_are_the_ones_the_module_promises(spark, built):
@@ -3069,7 +3104,7 @@ def test_the_tables_are_the_tables_their_contracts_describe(spark, data_lake):
                                          key=lambda p: p["primaryKeyPosition"])]
         assert key == {"public": ["lei", "valid_from"],
                        "main": [em.history.ENTITY_KEY, "valid_from"],
-                       "compact": ["id"]}[table]
+                       "compact": [em.history.ENTITY_KEY]}[table]
         assert frame.groupBy(*key).count().where("count > 1").count() == 0
         assert [r for r in check_quality(frame, contract) if r.passed is False] == [], table
 
@@ -3466,7 +3501,7 @@ def test_an_entity_taken_off_the_list_ends_and_leaves_compact(spark, built_in_oc
     assert held.where(held[em.history.ENTITY_KEY] == "internal:A1").count() == 1
 
 
-def test_compact_is_the_versions_in_force_numbered(spark, built):
+def test_compact_is_the_versions_in_force(spark, built):
     em.update_silver_entitymasterdata(spark, built)
 
     compact = em.connect_to_entitymasterdata(spark, built)
@@ -3474,7 +3509,8 @@ def test_compact_is_the_versions_in_force_numbered(spark, built):
 
     assert compact.columns == em.COLUMNS
     assert sorted(r.lei for r in compact.collect()) == sorted(r.lei for r in current.collect())
-    assert sorted(r.id for r in compact.collect()) == list(range(1, compact.count() + 1))
+    assert sorted(r.entity_key for r in compact.collect()) == \
+        sorted(r.entity_key for r in current.collect())
 
 
 def test_the_main_history_cannot_begin_before_the_public_one(spark, built):
@@ -3623,3 +3659,41 @@ def test_each_day_applied_is_named_by_its_commit(spark, data_lake):
             .history().orderBy("version").collect()]
     assert tags == ["entitymasterdata-silver-public:2026-10-01",
                     "entitymasterdata-silver-public:2026-11-01"]
+
+
+# Registrations that have ended
+# --------------------------------------------------------------------------
+
+
+def test_an_insurer_whose_registration_has_ended_is_none(spark):
+    """EIOPA keeps an undertaking on its register after its registration has
+    ended; read as one still registered, a quarter of the insurers were none."""
+    home, abroad = "Domestic undertaking", "EEA FPS"
+    leis = {name: f"{name:X<18}00" for name in ("OPEN", "ENDED", "LATER", "MOVED", "STALE", "BRANCH", "ODD")}
+    rows = [
+        ("OPEN", home, None), ("OPEN", abroad, "2020-01-01"),
+        ("ENDED", home, "2016-05-01"), ("ENDED", home, "2026-12-23"),
+        ("LATER", home, "2026-12-24"),
+        ("MOVED", home, "2016-05-01"), ("MOVED", home, None),
+        ("STALE", home, "2016-05-01"), ("STALE", abroad, None),
+        ("BRANCH", abroad, None),
+        ("ODD", home, "soon"),
+    ]
+    register = spark.createDataFrame(
+        [(leis[name], status, end, "2026-12-23") for name, status, end in rows],
+        "LEI string, `Cross border status` string, `Registration end date` string, REFDT string")
+
+    found = em.normalise_eiopa_insurance_undertaking(register).collect()
+
+    assert {row.lei for row in found} == {leis[n] for n in ("OPEN", "LATER", "MOVED", "BRANCH", "ODD")}
+    assert {row.sector for row in found} == {"INUN"}
+
+
+def test_a_pension_fund_whose_registration_has_ended_is_none(spark):
+    register = spark.createDataFrame(
+        [("A" * 18 + "00", None, "2026-12-23"), ("B" * 18 + "00", "2024-12-31", "2026-12-23")],
+        "LEI string, `Registration End Date` string, REFDT string")
+
+    found = em.normalise_eiopa_iorp(register).collect()
+
+    assert [(row.lei, row.sector) for row in found] == [("A" * 18 + "00", "ORPI")]

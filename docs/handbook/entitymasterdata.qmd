@@ -21,8 +21,8 @@ Within the *fincommons* framework, the creation of an entity master data set fol
 | `sector` | Rank | Register | Content |
 |:---|:---|:---|:---|
 | `CCP` | 1 | ESMA | Central counterparty. The field `subsector` distinguishes an authorised EU counterparty (`EUCCP`) from a recognised third country one (`T1CCP`, `T2CCP`). |
-| `INUN` | 2 | EIOPA | Insurance undertaking. |
-| `ORPI` | 3 | EIOPA | Institution for occupational retirement provision. |
+| `INUN` | 2 | EIOPA | Insurance undertaking whose registration has not ended. |
+| `ORPI` | 3 | EIOPA | Institution for occupational retirement provision whose registration has not ended. |
 | `CB` | 4 | ECB | Central bank. |
 | `CDTI` | 4 | ECB | Credit institution. |
 | `OFI` | 4 | ECB | Other institution on the list of monetary financial institutions. |

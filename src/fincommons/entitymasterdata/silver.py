@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 #: The columns of the entity master data set as it stands -- the table
 #: ``compact`` -- in the order they are stored in.
-COLUMNS = ["id", "lei",
+COLUMNS = ["entity_key", "lei",
            "internal_id_1", "internal_id_2", "internal_id_3", "internal_id_4",
            "mic", "bic", "permid", "name", "country", "sector", "subsector", "ultimate_parent_lei", "amc",
            "if_policy", "if_type", "if_ucits_compl"]
@@ -67,12 +67,9 @@ PUBLIC_COLUMNS = ["lei", "mic", "bic", "permid", "name", "country", "sector", "s
 PUBLIC_HISTORY_COLUMNS = PUBLIC_COLUMNS + list(history.BOOKKEEPING)
 
 #: The columns of the history of the entity master data set, the table
-#: ``main``: the key of an entity, the columns of :data:`COLUMNS` but the
-#: running number, which belongs to one build of ``compact``, and the
-#: bookkeeping of :mod:`fincommons.entitymasterdata.history`.
-MAIN_HISTORY_COLUMNS = ([ENTITY_KEY]
-                        + [c for c in COLUMNS if c != "id"]
-                        + list(history.BOOKKEEPING))
+#: ``main``: those of :data:`COLUMNS`, followed by the bookkeeping of
+#: :mod:`fincommons.entitymasterdata.history`.
+MAIN_HISTORY_COLUMNS = COLUMNS + list(history.BOOKKEEPING)
 
 #: What a column of a Bronze register is called
 #: in the Silver table. A Bronze table records what a publisher sent and keeps
@@ -96,7 +93,7 @@ INTERNAL_ID_COLUMNS = ["internal_id_1", "internal_id_2", "internal_id_3",
 INTERNAL_ID_SILVER = INTERNAL_ID_COLUMNS
 
 #: The columns a proprietary list may carry, in the snake_case names of the
-#: Silver table: those of the entity master data set except ``id``, which the
+#: Silver table: those of the entity master data set except ``entity_key``, which the
 #: update assigns, and ``ref_date``. ``lei`` is the one it must. The list
 #: follows the naming convention of the package like every table it writes, so
 #: the upper-case header of the registers (``LEI``, ``INTERNALID_1``,
@@ -974,20 +971,72 @@ def normalise_ecb_mfi(data):
         .transform(lambda data: text_columns(data, ["lei", "sector"]))
 
 
+#: The entries of EIOPA's register of insurance undertakings that are a
+#: registration of the undertaking itself. The others are what it does in
+#: another country, whose end says nothing about the undertaking, and which
+#: stay open now and then after the undertaking is gone.
+EIOPA_HOME_ENTRIES = ("Domestic undertaking", "3rd country branch")
+
+
+def without_ended_registrations(data, ended, home=None):
+    """The entities of an EIOPA register whose registration stands.
+
+    EIOPA keeps an entity on its registers after its registration has ended:
+    a quarter of the undertakings of December 2026 had ended theirs, some of
+    them ten years before. An entity is kept where one of its registrations
+    has no end or one after the reference date of the register.
+
+    Parameters
+    ----------
+    data: pyspark.sql.DataFrame
+        The register, with its ``lei`` normalised.
+    ended: str
+        The column of the end date.
+    home: pyspark.sql.Column, optional
+        Which entries are a registration of the entity itself. An entity with
+        such an entry is judged by those alone, any other by all it has.
+    """
+    if not {ended, "ref_date"} <= set(data.columns):
+        return data
+    # An end that is no date is no reason to drop the entity.
+    stands = func.coalesce(
+        func.expr(f"try_cast(`{ended}` AS date) > try_cast(ref_date AS date)"),
+        func.lit(True))
+    home = func.lit(True) if home is None else func.coalesce(home, func.lit(False))
+    entity = Window.partitionBy("lei")
+    return data \
+        .withColumn("_home_stands", func.max(func.when(home, stands)).over(entity)) \
+        .withColumn("_any_stands", func.max(stands).over(entity)) \
+        .filter(func.coalesce(func.col("_home_stands"), func.col("_any_stands"))) \
+        .drop("_home_stands", "_any_stands")
+
+
 def normalise_eiopa_insurance_undertaking(data):
-    """The undertakings of one EIOPA register of insurance undertakings."""
+    """The undertakings of one EIOPA register whose registration stands.
+
+    See :func:`without_ended_registrations`.
+    """
+    home = func.col("Cross border status").isin(*EIOPA_HOME_ENTRIES) \
+        if "Cross border status" in data.columns else None
     return data.transform(with_silver_names) \
         .transform(lambda data: with_normalised_lei(data, "EIOPA_INUN")) \
         .filter(func.col("lei").isNotNull()) \
+        .transform(lambda data: without_ended_registrations(
+            data, "Registration end date", home)) \
         .withColumn("sector", func.lit("INUN")) \
         .transform(lambda data: text_columns(data, ["lei", "sector"]))
 
 
 def normalise_eiopa_iorp(data):
-    """The institutions of one EIOPA register of IORPs."""
+    """The institutions of one EIOPA register of IORPs whose registration stands.
+
+    See :func:`without_ended_registrations`.
+    """
     return data.transform(with_silver_names) \
         .transform(lambda data: with_normalised_lei(data, "EIOPA_IORP")) \
         .filter(func.col("lei").isNotNull()) \
+        .transform(lambda data: without_ended_registrations(
+            data, "Registration End Date")) \
         .withColumn("sector", func.lit("ORPI")) \
         .transform(lambda data: text_columns(data, ["lei", "sector"]))
 
@@ -2142,32 +2191,17 @@ def _update_silver_entitymasterdata(spark, config_path, file_format, day, outcom
 def write_compact(spark, config_path, file_format = None):
     """Write the versions in force of the history ``main`` as ``compact``.
 
-    One row per entity, in :data:`COLUMNS`, numbered by ``id`` as the entity
-    master data set always was: in LEI order, the entities without one last.
+    One row per entity, in :data:`COLUMNS`, known by the same ``entity_key`` as
+    in the history: its LEI, or ``internal:`` and its ``internal_id_1``. The
+    key follows from the entity alone, so it is the same in every build.
     An entity that has ended -- an LEI the registers no longer list, an entity
     taken off the proprietary list -- is not in it.
     """
     current = history.current_records(history_frame(spark, config_path, "main"))
 
-    # Number the entities. The window spans the whole table, which sorts it on
-    # one partition, but the number is meant to be a running one and dense.
-    #
-    # The number belongs to one build of the table: it is assigned afresh on
-    # every rebuild, so an LEI added by a new release of a register moves the
-    # number of every entity after it. It is for ordering and joining within
-    # one build, and a reference meant to outlast a rebuild is kept by LEI.
-    # Within a build it is repeatable: the rows without an LEI, which all tie
-    # on it, are ordered by every other column, so the same input numbers them
-    # the same way on every run.
-    result = current.withColumn(
-        "id", func.row_number().over(Window.orderBy(
-            func.col("lei").asc_nulls_last(),
-            *[func.col(column).asc_nulls_last()
-              for column in COLUMNS if column not in ("id", "lei")],
-        ))
-    )
+    # In the order of the key, so that a lookup by it or by the LEI reads little.
     common.write_silver(
-        result.select(*COLUMNS),
+        current.select(*COLUMNS).orderBy(ENTITY_KEY),
         common.ref_silver_compact(config_path),
         file_format = file_format,
     )
@@ -2396,6 +2430,7 @@ __all__ = [
     "normalise_ecb_mfi",
     "normalise_eiopa_insurance_undertaking",
     "normalise_eiopa_iorp",
+    "without_ended_registrations",
     "normalise_esma_ccp",
     "normalise_fdic",
     "normalise_pra_bank",

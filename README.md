@@ -463,7 +463,7 @@ registers of the ECB, EIOPA, ESMA, the PRA and the FDIC say what it does.
 
 | Column | Meaning |
 |--------|---------|
-| `id` | running number over the table, reassigned by every rebuild |
+| `entity_key` | the key of the entity: its LEI, or `internal:` and its `internal_id_1`; the same in every rebuild |
 | `lei` | the LEI of the entity, where it has one |
 | `internal_id_1` .. `internal_id_4` | the identifiers of the proprietary list |
 | `mic` | the market identifier codes of the markets it operates, from GLEIF's MIC-to-LEI mapping |
