@@ -38,6 +38,7 @@ where an API key comes from, and how to switch the log on.
 | [`log`](#log----switching-the-log-on) | one shape for the log of every pipeline | **yes** -- `configure("INFO")` in every script or notebook |
 | [`columns`](#columns----what-a-column-holds) | the catalogue of what every column holds | **yes** -- `fincommons.describe_column(...)` |
 | [`nace`](#nace----the-titles-of-the-nace-codes) | the titles of the NACE codes of economic activity, official in every EU language and short for charts | **yes** -- `nace.title`, `nace.label` |
+| [`anonymisation`](#anonymisation----a-report-without-names) | replaces the names in a table by neutral ones such as `Bank 07` | **yes** -- `anonymise(df, "name", label="Bank")` |
 | [`spreadsheet`](#spreadsheet----tables-as-opendocument-spreadsheets) | writes tables as OpenDocument spreadsheets (`.ods`) | yes, if you want to hand a table to a reader |
 | [`semantic`](#semantic----the-semantic-layer-on-databricks) | generates the semantic layer on Databricks (comments, metric views, assistant instructions) from the contracts | yes, once per deployment on Databricks |
 | [`layout`](#layout----the-file-size-of-parquet-tables) | sizes the files of partitioned parquet tables; compacts small files | no for `rebalanced`; `compact_partitions` as maintenance |
@@ -741,6 +742,45 @@ Constants: `CATALOGUED_MODULES`, `CATALOGUES`, `CONTRACTED_MODULES`,
 when its folder is not its name, e.g. `esef` in `financialreport/esef`),
 `NOT_COLUMNS`. `describe_column` and `column_catalogue` are also importable
 from `fincommons` itself.
+
+---
+
+## `anonymisation` -- a report without names
+
+**Replaces the names or LEIs in a table by neutral ones such as `Bank 07`, in
+a pandas or a Spark frame, for a report that shows single entities without
+naming them.**
+
+```python
+from fincommons.anonymisation import anonymise
+
+names = {}      # who got which name; the same for the whole report
+banks = anonymise(banks, "name", label="Bank", names=names)
+exposure = anonymise(exposure, ["from_name", "to_name"], label="Bank", names=names)
+
+# the entity the report is about stays visible, its peers do not
+anonymise(peers, "name", label="Peer", keep=["My Bank", "Other"])
+```
+
+- **`label` is optional.** `anonymise(df, "name")` gives `Entity 01`, `Entity 02`
+  and so on.
+- **A column can give the label**: `anonymise(df, "name", label_from="sector")` gives
+  `CDTI 01`, `CDTI 02`, `IF 01`, each sector numbered on its own, and `label`
+  where the sector is empty. With several columns, name one for each:
+  `anonymise(df, ["from_name", "to_name"], label_from=["from_sector", "to_sector"])`.
+  A sector with few entities can give them away.
+- **One name per entity.** Hand the same dictionary `names` to every call, and
+  an entity has the same name in every table and chart. The dictionary also
+  tells you who is who, so do not print it in the report.
+- **The numbers are given out at random**, so they show neither the alphabet nor
+  a ranking.
+- **`seed=` keeps the names when a report is rendered again** from the same
+  entities, so that the text can refer to `Bank 07`. Do not print the seed:
+  whoever knows it and the entities can work the names out. With `echo: true` a
+  Quarto report prints its code, and the seed with it.
+- **Only the columns named are replaced.** Look at what else the report shows:
+  another column with the name, a rare country and sector, or a figure the
+  entity publishes itself, such as total assets, can still give it away.
 
 ---
 

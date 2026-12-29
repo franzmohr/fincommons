@@ -4,6 +4,16 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Added
+
+- `fincommons.anonymisation.anonymise` replaces the names or LEIs in the
+  columns of a pandas or Spark frame by neutral names such as `Bank 07`, for a
+  report that shows single entities without naming them. An entity can have
+  the same name in every table of the report, and a column such as the sector
+  can give the label.
+
 ## 0.16.0
 
 ### Changed

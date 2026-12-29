@@ -149,7 +149,7 @@ jobs:
           # semantic layer generated from them. The checks themselves belong
           # to their data sets and run with them, in the esef and sec rows.
           - name: infrastructure
-            tests: tests/test_layout.py tests/test_storage.py tests/test_dataquality.py tests/test_credentials.py tests/test_contracts.py tests/test_semantic.py
+            tests: tests/test_layout.py tests/test_storage.py tests/test_dataquality.py tests/test_credentials.py tests/test_contracts.py tests/test_semantic.py tests/test_anonymisation.py
     steps:
       - uses: actions/checkout@v7
 
