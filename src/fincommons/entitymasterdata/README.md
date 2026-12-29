@@ -93,7 +93,7 @@ One row per entity in force: one per LEI, plus every entity of the proprietary l
 
 | Column | Content |
 | --- | --- |
-| `id` | The key of the entity: its LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one. It is the same in every build and in `main`, so it can be stored elsewhere as a reference. It changes only when the entity itself is known by something else: an internal entity that receives an LEI is known by the LEI from then on. |
+| `id` | The key of the entity: its LEI, or the `internal_id_1` of an entity the proprietary list holds without one. It is the same in every build and in `main`, so it can be stored elsewhere as a reference. It changes only when the entity itself is known by something else: an internal entity that receives an LEI is known by the LEI from then on. |
 | `lei` | The lei of the entity, where it has one. |
 | `internal_id_1` to `internal_id_4` | The identifiers of the proprietary list, empty where there is none. |
 | `mic` | The market identifier codes (MIC, ISO 10383) of the markets the entity operates, a sorted list, from GLEIF's MIC-to-LEI mapping; empty where there is none. |
@@ -124,7 +124,7 @@ Two catch-all entities that no register carries are always in it:
 | `valid_to` | The last day it held, both days inclusive; empty while it is in force. |
 | `latest_record` | Whether it is the newest version of its entity, one that has ended included. |
 
-- **`main`** is keyed by `id`: the LEI, or `internal:` and the `internal_id_1` of an entity the proprietary list holds without one.
+- **`main`** is keyed by `id`: the LEI, or the `internal_id_1` of an entity the proprietary list holds without one.
 - **`public`** is keyed by `lei`. It has no `internal_id_*` columns, which the entity master data set itself adds, and it has `ref_date`: the reference date of the GLEIF data the build that began the version was made from -- the day of the latest publication the history of [`fincommons.gleif`](../gleif/README.md) had applied. The reference date is kept with a version but is not part of what it states, so a newer publication of GLEIF that changed nothing about an entity begins no version of it. The columns stand in the order of `PUBLIC_HISTORY_COLUMNS`.
 
 How a build is set against a history, and what that makes of an entity that changed, ended or came back, is under [The histories](#the-histories).
@@ -140,7 +140,7 @@ How a build is set against a history, and what that makes of an entity that chan
 | PRA banks and building societies, FDIC insured institutions | `CDTI`, as for a credit institution on the ECB's list; below the ECB MFIs, the FDIC above the PRA |
 | PRA designated investment firms | `IFRM`, at the rank of the PRA's other lists |
 | ECB investment funds | `IF`, with `UCIT`, `AIFD` or `INVF` as `subsector` after what the register says about UCITS compliance |
-| GLEIF Level 1, entity category `FUND` | `IF`, with `GLEIF` as `subsector`, for a fund no register above describes |
+| GLEIF Level 1, entity category `FUND` | `IF`, with an empty `subsector`, for a fund no register above describes |
 
 An entity on more than one register takes the sector of the one higher in this table; see [Sectors and which register wins](#sectors-and-which-register-wins). An entity no register covers, and GLEIF does not categorise as a fund, has an empty `sector`.
 
@@ -464,7 +464,7 @@ The insurance register stands above the register of institutions for occupationa
 
 **`subsector` is part of the contest, and stays the statement of the register that won it.** It is the refinement that register offers, so filling it in from the fund register once another register has taken the sector would pair a sector from one taxonomy with a refinement from another. A fund that loses the sector to another register loses little by that, because whether it is a UCITS -- what the fund register would have contributed as `subsector` -- is what `if_ucits_compl` carries, and its investment policy is in `if_policy`.
 
-**A fund no register describes takes the sector `IF` from GLEIF, with the subsector `GLEIF`.** GLEIF Level 1 gives every entity a category, and `FUND` is one of them; the fallback ranks below every register, so it fills only a sector that would otherwise stay empty. In December 2026, 99.9 per cent of the entities GLEIF Level 2 names a fund manager for (`amc`) were in that category, the rest being mostly pension funds and a few entities that are no fund at all, and 257,073 entities were categorised as funds, 103,555 of them without a manager. It is a broader statement than the ECB's: GLEIF's funds include pension funds and vehicles of every jurisdiction -- most of those the registers do not cover are outside the EEA -- so the subsector keeps them apart. A count of the investment funds the ECB lists excludes `subsector = 'GLEIF'`; a fund that a register does describe, a pension fund on EIOPA's list or a money market fund on the ECB's, keeps that register's sector.
+**A fund no register describes takes the sector `IF` from GLEIF, with an empty subsector.** GLEIF Level 1 gives every entity a category, and `FUND` is one of them; the fallback ranks below every register, so it fills only a sector that would otherwise stay empty. In December 2026, 99.9 per cent of the entities GLEIF Level 2 names a fund manager for (`amc`) were in that category, the rest being mostly pension funds and a few entities that are no fund at all, and 257,073 entities were categorised as funds, 103,555 of them without a manager. It is a broader statement than the ECB's: GLEIF's funds include pension funds and vehicles of every jurisdiction -- most of those the registers do not cover are outside the EEA -- so a count of the investment funds the ECB lists takes only those with a subsector, which every fund on its list has (`subsector IS NOT NULL`); a fund that a register does describe, a pension fund on EIOPA's list or a money market fund on the ECB's, keeps that register's sector.
 
 **The `MFI` sector is the fallback for a category the module does not recognise.** A category the ECB relabels, or a list converted by hand in a way that alters the spelling, would otherwise leave the sector empty -- and an empty sector is what an entity no register covers carries, which is the one thing an institution that is on the register is not. The categories that fell through are named in a warning, so the run says where the description is coarser than the register would allow.
 

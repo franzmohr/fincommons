@@ -4,6 +4,22 @@ The notable changes of each release. The project follows
 [semantic versioning](https://semver.org/); while the version is 0.x, a minor
 release may change the public API, which `tests/test_public_api.py` lists.
 
+## Unreleased
+
+### Changed
+
+- entitymasterdata: the `id` of an entity without an LEI is its
+  `internal_id_1`, without the prefix `internal:`. The next update writes the
+  histories so and keeps every version; an id stored elsewhere has to be
+  written anew. A list that knows an entity without an LEI by an
+  `internal_id_1` in the form of an LEI is refused (contracts main 4.0.0,
+  compact 3.0.0).
+- entitymasterdata: a fund that only GLEIF categorises as one keeps the sector
+  `IF` and has an empty `subsector`, where it had `GLEIF`. The label is
+  cleared from the versions the histories hold by the next update, without a
+  new version for it. A count of the funds on the ECB's list takes the funds
+  with a subsector (contract public 2.3.0).
+
 ## 0.15.0
 
 ### Changed

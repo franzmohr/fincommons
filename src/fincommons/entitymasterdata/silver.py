@@ -164,17 +164,6 @@ ACTIVE_RELATIONSHIP = "ACTIVE"
 #: (``Entity.EntityCategory``).
 GLEIF_FUND_CATEGORY = "FUND"
 
-#: The subsector of a fund whose sector rests on GLEIF alone.
-#:
-#: GLEIF says that an entity is a fund, which is what the fallback below the
-#: registers takes from it: such an entity is given the sector ``IF`` where no
-#: register describes it. That is a weaker statement than the ECB's, which
-#: lists the entity as an investment fund of the euro area, and it is a broader
-#: one: GLEIF's funds include pension funds and vehicles of other jurisdictions
-#: that no register here covers. The subsector keeps the two apart, so that a
-#: count of investment funds can be restricted to what the fund register says.
-GLEIF_FUND_SUBSECTOR = "GLEIF"
-
 
 def latest_bronze_file(folder):
     """Return the path of the most recent file in a folder of the Bronze layer.
@@ -601,7 +590,41 @@ def read_internal_list(spark, path):
         if column in internal.columns:
             internal = internal.withColumn(column, trimmed_internal_id(column))
     merged = check_internal_list(internal, path)
+    refuse_internal_ids_like_leis(internal, path)
     return merge_shared_internal_ids(with_internal_id_columns(internal), merged, path)
+
+
+def refuse_internal_ids_like_leis(internal, path):
+    """Refuse a list that knows an entity without an LEI by what looks like one.
+
+    Such an entity is known by its ``internal_id_1`` in the column the LEI of
+    every other entity stands in, so an identifier in the form of an LEI could
+    be taken for the entity that has that LEI.
+
+    Parameters
+    ----------
+    internal: pyspark.sql.DataFrame
+        The proprietary list, its LEIs and identifiers normalised.
+    path: str
+        Path of the list, for the message.
+
+    Raises
+    ------
+    ValueError
+        If the list holds such an identifier.
+    """
+    if "internal_id_1" not in internal.columns:
+        return
+    lei = func.col("lei").isNull() if "lei" in internal.columns else func.lit(True)
+    alike = [r[0] for r in internal.filter(lei & func.col("internal_id_1").rlike(LEI_PATTERN))
+             .select("internal_id_1").distinct().orderBy("internal_id_1").limit(5).collect()]
+    if alike:
+        raise ValueError(
+            f"The proprietary list {path} holds entities without an LEI whose "
+            f"internal_id_1 has the form of an LEI, among them {', '.join(alike)}. "
+            f"Such an entity is known by its internal_id_1 beside the LEIs of the "
+            f"others. Put the identifier into the column lei if it is one, or give "
+            f"internal_id_1 a prefix of its own.")
 
 
 def first_per_lei(data, order):
@@ -1113,8 +1136,7 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
     gleif_1: pyspark.sql.DataFrame
         :func:`normalise_gleif_level_1`. Where it carries ``entity_category``,
         an entity GLEIF categorises as a fund and no register describes is
-        given the sector ``IF`` with the subsector
-        :data:`GLEIF_FUND_SUBSECTOR`.
+        given the sector ``IF`` with an empty subsector.
     relationships: pyspark.sql.DataFrame
         :func:`normalise_gleif_level_2`.
     ccp, inun, orpi, mfi, invfund: pyspark.sql.DataFrame
@@ -1180,14 +1202,15 @@ def combine_registers(gleif_1, relationships, ccp, inun, orpi, mfi, invfund,
     # investment fund where no register says what it is. 99.9 per cent of the
     # entities GLEIF Level 2 names a fund manager for were in that category in
     # December 2026, and a register that does describe one -- a pension fund on
-    # EIOPA's list, a money market fund on the ECB's -- outranks this. Its own
-    # subsector marks the sector as resting on GLEIF; see GLEIF_FUND_SUBSECTOR.
+    # EIOPA's list, a money market fund on the ECB's -- outranks this. The
+    # subsector stays empty, since GLEIF says nothing about the kind of fund;
+    # every fund on the ECB's list has one.
     if "entity_category" in gleif_1.columns:
         sector = sector.unionByName(
             gleif_1.filter(func.col("entity_category") == GLEIF_FUND_CATEGORY)
             .select("lei",
                     func.lit("IF").alias("sector"),
-                    func.lit(GLEIF_FUND_SUBSECTOR).alias("subsector"),
+                    func.lit(None).cast("string").alias("subsector"),
                     func.lit(8).alias("_source_rank")),
             allowMissingColumns=True)
     # The registers of the PRA and the FDIC rank just below the list of MFIs:
@@ -1925,7 +1948,8 @@ def apply_day(spark, ref, table, build, day, begin = False):
         result = history.initialise_history(incoming)
     else:
         current = with_columns_of(
-            history.with_entity_key(read_delta(spark, ref)), incoming)
+            history.without_gleif_subsector(
+                history.with_entity_key(read_delta(spark, ref)), keys), incoming)
         if day == last:
             current = history.undo_day(current, keys, day)
         result = history.apply_build(current, incoming, keys, day)
@@ -1949,7 +1973,8 @@ def history_frame(spark, config_path, table):
     """The history ``"public"`` or ``"main"`` of the Silver layer, refusing a table that is none."""
     ref = common.TABLES[table](config_path)
     check_history_table(spark, ref, table)
-    return history.with_entity_key(common.read_silver(spark, ref))
+    return history.without_gleif_subsector(
+        history.with_entity_key(common.read_silver(spark, ref)), history.KEYS[table])
 
 
 def entities_on(spark, config_path, day, table = "main"):
@@ -2193,7 +2218,7 @@ def write_compact(spark, config_path, file_format = None):
     """Write the versions in force of the history ``main`` as ``compact``.
 
     One row per entity, in :data:`COLUMNS`, known by the same ``id`` as
-    in the history: its LEI, or ``internal:`` and its ``internal_id_1``. The
+    in the history: its LEI, or without one its ``internal_id_1``. The
     key follows from the entity alone, so it is the same in every build.
     An entity that has ended -- an LEI the registers no longer list, an entity
     taken off the proprietary list -- is not in it.
@@ -2427,7 +2452,6 @@ __all__ = [
     "mfi_sector",
     "normalise_ecb_investment_fund",
     "GLEIF_FUND_CATEGORY",
-    "GLEIF_FUND_SUBSECTOR",
     "normalise_ecb_mfi",
     "normalise_eiopa_insurance_undertaking",
     "normalise_eiopa_iorp",

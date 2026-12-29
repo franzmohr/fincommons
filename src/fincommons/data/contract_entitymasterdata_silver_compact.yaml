@@ -11,7 +11,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: fincommons.entitymasterdata.silver.compact
 name: compact
-version: 2.0.0
+version: 3.0.0
 status: active
 domain: entitymasterdata
 dataProduct: fincommons.entitymasterdata
@@ -72,11 +72,10 @@ schema:
     severity: error
   - name: the_id_is_the_lei_where_there_is_one
     description: >-
-      The id is the LEI of the entity, or internal: and its internal_id_1
-      where it has none.
+      The id is the LEI of the entity, or its internal_id_1 where it has none.
     type: sql
     query: >-
-      SELECT COUNT(*) FROM ${table} WHERE NOT id <=> COALESCE(lei, CONCAT('internal:', internal_id_1))
+      SELECT COUNT(*) FROM ${table} WHERE NOT id <=> COALESCE(lei, internal_id_1)
     mustBe: 0
     dimension: consistency
     severity: error
@@ -101,8 +100,8 @@ schema:
     semanticType: dimension
     description: >-
       What an entity is known by from one build to the next, as in the main table:
-      its LEI, or for an entity the proprietary list holds without one, internal:
-      followed by its internal_id_1.
+      its LEI, or for an entity the proprietary list holds without one, its
+      internal_id_1.
     customProperties:
     - property: kind
       value: identifier
@@ -372,9 +371,9 @@ schema:
     description: >-
       Refinement of sector offered by the register that set it -- the type of CCP
       (EUCCP, T1CCP, T2CCP) for CCPs, UCIT/AIFD/INVF by UCITS compliance for
-      funds whose sector comes from the ECB fund register, GLEIF for a fund whose
-      sector rests on GLEIF's entity category alone -- or the subsector of
-      the proprietary list for an entity the list describes.
+      funds whose sector comes from the ECB fund register -- or the subsector of
+      the proprietary list for an entity the list describes. Empty for a fund
+      whose sector rests on GLEIF's entity category alone.
     customProperties:
     - property: kind
       value: code

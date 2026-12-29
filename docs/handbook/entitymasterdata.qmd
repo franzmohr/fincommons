@@ -32,7 +32,7 @@ Within the *fincommons* framework, the creation of an entity master data set fol
 | `CDTI` | 6 | PRA | Bank or building society the PRA regulates. |
 | `IFRM` | 6 | PRA | Investment firm the PRA has designated for prudential supervision. |
 | `IF` | 7 | ECB | Investment fund. The field `subsector` distinguishes a fund compliant with the UCITS directive (`UCIT`) from an alternative investment fund (`AIFD`) and from a fund the register reports neither about (`INVF`); the investment policy is in `if_policy`. |
-| `IF` | 8 | GLEIF | Entity GLEIF Level 1 categorises as a fund (`FUND`) and no register describes, with the subsector `GLEIF`. |
+| `IF` | 8 | GLEIF | Entity GLEIF Level 1 categorises as a fund (`FUND`) and no register describes. The field `subsector` stays empty. |
 
 : Values of the field `sector`, with the register each is taken from and the rank that settles which one is kept where an entity stands in more than one of them. {#tbl-entitymasterdata-sector}
 

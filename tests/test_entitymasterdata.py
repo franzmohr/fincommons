@@ -2234,7 +2234,7 @@ def test_a_fund_on_no_other_register_is_described_by_the_fund_register_alone(spa
 
 def test_a_fund_no_register_describes_takes_its_sector_from_gleif(spark, data_lake):
     """GLEIF's category of a fund is the fallback below every register: it
-    fills a sector no register gives, under a subsector of its own, and gives
+    fills a sector no register gives, leaves the subsector empty, and gives
     way to any register that describes the entity."""
     write_gleif_level_1(
         spark, data_lake,
@@ -2255,7 +2255,8 @@ def test_a_fund_no_register_describes_takes_its_sector_from_gleif(spark, data_la
     em.update_silver_entitymasterdata_public(spark, data_lake)
     frame = public(spark, data_lake)
 
-    assert (entity(frame, "LEI1").sector, entity(frame, "LEI1").subsector) == ("IF", "GLEIF")
+    assert entity(frame, "LEI1").sector == "IF"
+    assert pandas.isna(entity(frame, "LEI1").subsector)
     assert pandas.isna(entity(frame, "LEI1").if_ucits_compl)
     assert (entity(frame, "LEI2").sector, entity(frame, "LEI2").subsector) == ("IF", "UCIT")
     assert entity(frame, "LEI3").sector == "ORPI"
@@ -2267,7 +2268,7 @@ def test_a_fund_no_register_describes_takes_its_sector_from_gleif(spark, data_la
 
 def test_the_gleif_fallback_is_a_sector_the_contract_knows(spark, data_lake):
     """The public table with a fund described by GLEIF alone keeps every rule
-    of its contract: GLEIF is a subsector it knows, and one of a fund."""
+    of its contract, with the sector of a fund and no subsector."""
     from fincommons import contracts
 
     write_gleif_level_1(spark, data_lake, ["LEI1"], ["Fund"], ["KY"], category=["FUND"])
@@ -2275,7 +2276,7 @@ def test_the_gleif_fallback_is_a_sector_the_contract_knows(spark, data_lake):
     em.update_silver_entitymasterdata_public(spark, data_lake)
 
     table = em.history_frame(spark, data_lake, "public")
-    assert table.first().subsector == em.GLEIF_FUND_SUBSECTOR
+    assert (table.first().sector, table.first().subsector) == ("IF", None)
     results = contracts.check_quality(
         table, contracts.load_contract("fincommons.entitymasterdata.silver.public"))
     assert contracts.quality_failures(results) == []
@@ -2537,9 +2538,9 @@ def test_an_entity_keeps_its_key_when_others_come_and_go(spark, built):
     before = keys([(None, "B1", "Beta"), (None, "C1", "Gamma")])
     after = keys([(None, "A1", "Alpha"), (None, "C1", "Gamma, renamed"), (None, "B1", "Beta")])
 
-    assert before["Beta"] == after["Beta"] == "internal:B1"
-    assert before["Gamma"] == after["Gamma, renamed"] == "internal:C1"
-    assert after["Alpha"] == "internal:A1"
+    assert before["Beta"] == after["Beta"] == "B1"
+    assert before["Gamma"] == after["Gamma, renamed"] == "C1"
+    assert after["Alpha"] == "A1"
 
 
 def test_the_columns_are_the_ones_the_module_promises(spark, built):
@@ -3494,11 +3495,11 @@ def test_an_entity_taken_off_the_list_ends_and_leaves_compact(spark, built_in_oc
     os.remove(path)
     em.update_silver_entitymasterdata(spark, built_in_october, day=later)
 
-    assert versions_of(spark, built_in_october, "main", "internal:A1", "name") == [
+    assert versions_of(spark, built_in_october, "main", "A1", "name") == [
         ("One", NOV, datetime.date(2026, 11, 19))]
     assert main(spark, built_in_october).lei.notna().all()
     held = em.entities_on(spark, built_in_october, NOV)
-    assert held.where(held[em.history.ENTITY_KEY] == "internal:A1").count() == 1
+    assert held.where(held[em.history.ENTITY_KEY] == "A1").count() == 1
 
 
 def test_compact_is_the_versions_in_force(spark, built):
@@ -3513,10 +3514,14 @@ def test_compact_is_the_versions_in_force(spark, built):
         sorted(r.id for r in current.collect())
 
 
-def test_a_history_keyed_by_entity_key_is_carried_on_under_id(spark, built):
-    """fincommons before 0.15 called the key of main entity_key. The table
-    is read under the new name, and the next update writes it so, every
-    version and its dates as they were."""
+@pytest.mark.parametrize("name", ["entity_key", "id"])
+def test_a_history_with_a_former_key_is_carried_on_under_id(spark, built, name):
+    """fincommons before 0.15 called the key of main entity_key, and before
+    0.16 began one taken from internal_id_1 with internal:. The table is read
+    with the key as it is now, and the next update writes it so, every version
+    and its dates as they were."""
+    from pyspark.sql import functions
+
     write_internal(built, pandas.DataFrame(
         {"lei": [None], "internal_id_1": ["A1"], "name": ["Ours"]}))
     first, second = datetime.date.today(), datetime.date.today() + datetime.timedelta(days=1)
@@ -3525,10 +3530,16 @@ def test_a_history_keyed_by_entity_key_is_carried_on_under_id(spark, built):
     tag = em.silver.commit_tag("main", first)
     stored = spark.read.format("delta").load(path)
     versions = sorted(map(tuple, stored.collect()), key=str)
-    stored.withColumnRenamed("id", "entity_key").write.format("delta").mode("overwrite") \
+    former = stored.withColumn("id", functions.expr(
+        "if(lei is null, concat('internal:', internal_id_1), id)"))
+    if name != "id":
+        former = former.withColumnRenamed("id", name)
+    former = spark.createDataFrame(former.collect(), former.schema)
+    assert former.where(f"{name} = 'internal:A1'").count() == 1
+    former.write.format("delta").mode("overwrite") \
         .option("overwriteSchema", "true").option("userMetadata", tag).save(path)
 
-    assert em.entities_on(spark, built, first).where("id = 'internal:A1'").count() == 1
+    assert em.entities_on(spark, built, first).where("id = 'A1'").count() == 1
     em.update_silver_entitymasterdata(spark, built, day=second)
 
     after = spark.read.format("delta").load(path)
@@ -3537,9 +3548,55 @@ def test_a_history_keyed_by_entity_key_is_carried_on_under_id(spark, built):
     assert em.connect_to_entitymasterdata(spark, built).columns == em.COLUMNS
 
 
+@pytest.mark.parametrize("table", ["public", "main"])
+def test_the_subsector_gleif_leaves_a_history_without_a_new_version(spark, data_lake, table):
+    """fincommons before 0.16 gave a fund only GLEIF names the subsector
+    GLEIF. The table is read without it, and the next update writes it so,
+    every version, its hash and its dates as if it had never been there."""
+    from pyspark.sql import functions
+
+    write_gleif_level_1(spark, data_lake, ["LEI1", "LEI2"], ["Fund", "Company"],
+                        ["KY", "AT"], category=["FUND", "GENERAL"])
+    write_gleif_level_2(spark, data_lake, [])
+    first, second = datetime.date.today(), datetime.date.today() + datetime.timedelta(days=1)
+    em.update_silver_entitymasterdata_public(spark, data_lake)
+    em.update_silver_entitymasterdata(spark, data_lake, day=first)
+    ref = {"public": em.common.ref_silver_public, "main": em.common.ref_silver_main}[table](data_lake)
+    clean = spark.read.format("delta").load(ref.path)
+    # The rows as they are now: the frame would follow the table as it is rewritten.
+    clean = spark.createDataFrame(clean.collect(), clean.schema)
+    versions = sorted(map(tuple, clean.collect()), key=str)
+    keys = em.history.KEYS[table]
+    old = clean.withColumn(
+        "subsector", functions.when(functions.col("sector") == "IF", "GLEIF"))
+    old = old.withColumn("record_hash", em.history.record_hash(old, keys))
+    assert sorted(map(tuple, old.collect()), key=str) != versions
+    old.write.format("delta").mode("overwrite") \
+        .option("userMetadata", em.silver.commit_tag(table, first)).save(ref.path)
+
+    assert sorted(map(tuple, em.history_frame(spark, data_lake, table).collect()),
+                  key=str) == versions
+    build = clean.drop(*em.history.BOOKKEEPING)
+    step = em.silver.apply_day(spark, ref, table, build, second)
+
+    assert (step["began"], step["closed"]) == (0, 0)
+    assert sorted(map(tuple, spark.read.format("delta").load(ref.path).collect()),
+                  key=str) == versions
+
+
 def test_the_main_history_cannot_begin_before_the_public_one(spark, built):
     with pytest.raises(ValueError, match="public history begins"):
         em.update_silver_entitymasterdata(spark, built, day=datetime.date(2000, 1, 1))
+
+
+def test_an_internal_identifier_in_the_form_of_an_lei_is_refused_without_an_lei(spark, built):
+    """The entity would be known by it beside the LEIs of the others."""
+    like = "5299009N55YRQC69CN08"
+    write_internal(built, pandas.DataFrame(
+        {"lei": [None], "internal_id_1": [like], "name": ["Ours"]}))
+
+    with pytest.raises(ValueError, match=f"form of an LEI, among them {like}"):
+        em.update_silver_entitymasterdata(spark, built)
 
 
 def test_an_internal_entity_with_neither_an_lei_nor_an_identifier_is_refused(spark, built):

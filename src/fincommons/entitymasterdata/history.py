@@ -73,8 +73,8 @@ RECORD_HASH = "record_hash"
 BOOKKEEPING = (RECORD_HASH, VALID_FROM, VALID_TO, LATEST_RECORD)
 
 #: The key of the main table: the LEI, or for an entity the proprietary list
-#: holds without one, its first internal identifier, prefixed so that the two
-#: can never meet.
+#: holds without one, its first internal identifier. The list is refused where
+#: such an identifier has the form of an LEI, so that the two can never meet.
 ENTITY_KEY = "id"
 
 #: What :data:`ENTITY_KEY` was called in the tables fincommons wrote before
@@ -82,8 +82,16 @@ ENTITY_KEY = "id"
 #: with it by the next update.
 FORMER_ENTITY_KEY = "entity_key"
 
-#: The prefix of an :data:`ENTITY_KEY` taken from ``internal_id_1``.
-INTERNAL_KEY_PREFIX = "internal:"
+#: The subsector fincommons gave a fund only GLEIF categorises as one before
+#: 0.16. It said where the sector came from and nothing about the fund. A
+#: history that has it still is read without it, and written without it by the
+#: next update.
+FORMER_GLEIF_SUBSECTOR = "GLEIF"
+
+#: What an :data:`ENTITY_KEY` taken from ``internal_id_1`` began with before
+#: 0.16. A history that has it still is read without it, and written without
+#: it by the next update.
+FORMER_INTERNAL_KEY_PREFIX = "internal:"
 
 #: The keys of the two tables.
 KEYS = {
@@ -98,21 +106,53 @@ NOT_HASHED = ("ref_date",)
 
 
 def with_entity_key(frame: DataFrame) -> DataFrame:
-    """A history with its key called :data:`ENTITY_KEY`, whatever it was written with."""
+    """A history with its key as :data:`ENTITY_KEY` is now, whatever it was written with.
+
+    The column has its present name, and a key taken from ``internal_id_1`` is
+    that identifier, without :data:`FORMER_INTERNAL_KEY_PREFIX`. The key is no
+    part of what a version states, so no version begins for it.
+    """
     if FORMER_ENTITY_KEY in frame.columns and ENTITY_KEY not in frame.columns:
-        return frame.withColumnRenamed(FORMER_ENTITY_KEY, ENTITY_KEY)
-    return frame
+        frame = frame.withColumnRenamed(FORMER_ENTITY_KEY, ENTITY_KEY)
+    if ENTITY_KEY not in frame.columns:
+        return frame
+    prefixed = F.col("lei").isNull() & (
+        F.col(ENTITY_KEY) == F.concat(F.lit(FORMER_INTERNAL_KEY_PREFIX), F.col("internal_id_1")))
+    return frame.withColumn(
+        ENTITY_KEY, F.when(prefixed, F.col("internal_id_1")).otherwise(F.col(ENTITY_KEY)))
 
 
 def entity_key(lei: str = "lei", internal_id: str = "internal_id_1") -> F.Column:
     """The key of an entity of the main table, from its LEI or its internal identifier."""
-    return F.coalesce(
-        F.col(lei), F.concat(F.lit(INTERNAL_KEY_PREFIX), F.col(internal_id)))
+    return F.coalesce(F.col(lei), F.col(internal_id))
 
 
 def content_columns(frame: DataFrame, keys) -> list:
     """The columns of a version that state something, the keys excluded."""
     return [c for c in frame.columns if c not in (*keys, *BOOKKEEPING)]
+
+
+def record_hash(frame: DataFrame, keys) -> F.Column:
+    """The hash of what a version states, by which a change of it is recognised."""
+    hashed = [c for c in content_columns(frame, keys) if c not in NOT_HASHED]
+    return F.sha2(F.to_json(F.struct(*hashed)), 256)
+
+
+def without_gleif_subsector(frame: DataFrame, keys) -> DataFrame:
+    """A history without the subsector :data:`FORMER_GLEIF_SUBSECTOR`, whatever it was written with.
+
+    The versions that carry it have an empty subsector instead, and the hash
+    that goes with it, so that dropping the label begins no version of its own.
+    """
+    labelled = F.coalesce(
+        (F.col("sector") == "IF") & (F.col("subsector") == FORMER_GLEIF_SUBSECTOR),
+        F.lit(False))
+    marked = frame.withColumn("_labelled", labelled).withColumn(
+        "subsector", F.when(~F.col("_labelled"), F.col("subsector")))
+    return marked.withColumn(
+        RECORD_HASH,
+        F.when(F.col("_labelled"), record_hash(marked.drop("_labelled"), keys))
+        .otherwise(F.col(RECORD_HASH))).drop("_labelled")
 
 
 def prepare_incoming(build: DataFrame, keys, day) -> DataFrame:
@@ -127,9 +167,8 @@ def prepare_incoming(build: DataFrame, keys, day) -> DataFrame:
     day:
         The day the build describes, a :class:`datetime.date`.
     """
-    hashed = [c for c in content_columns(build, keys) if c not in NOT_HASHED]
     return (build
-            .withColumn(RECORD_HASH, F.sha2(F.to_json(F.struct(*hashed)), 256))
+            .withColumn(RECORD_HASH, record_hash(build, keys))
             .withColumn(VALID_FROM, F.lit(day).cast("date")))
 
 
@@ -249,7 +288,8 @@ __all__ = [
     "BOOKKEEPING",
     "ENTITY_KEY",
     "FORMER_ENTITY_KEY",
-    "INTERNAL_KEY_PREFIX",
+    "FORMER_GLEIF_SUBSECTOR",
+    "FORMER_INTERNAL_KEY_PREFIX",
     "KEYS",
     "LATEST_RECORD",
     "NOT_HASHED",
@@ -262,6 +302,7 @@ __all__ = [
     "current_records",
     "entity_key",
     "with_entity_key",
+    "without_gleif_subsector",
     "initialise_history",
     "latest_records",
     "prepare_incoming",

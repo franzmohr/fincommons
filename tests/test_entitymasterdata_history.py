@@ -161,4 +161,4 @@ def test_an_entity_is_keyed_by_its_lei_or_else_its_internal_identifier(spark):
 
     keys = [r[0] for r in frame.select(history.entity_key()).orderBy("lei").collect()]
 
-    assert sorted(keys) == ["LEI1", "internal:A2"]
+    assert sorted(keys) == ["A2", "LEI1"]
