@@ -157,7 +157,9 @@ def _pandas_pairs(df, columns):
 def _pandas_named(df, columns, shown):
     result = df.copy()
     for column in columns:
-        result[column] = df[column].map(
+        # As objects, since pandas before 2.1 cannot skip the empty values of a
+        # categorical column.
+        result[column] = df[column].astype(object).map(
             lambda value: shown[str(value)], na_action="ignore").astype("string")
     return result
 
