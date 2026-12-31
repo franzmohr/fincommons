@@ -151,8 +151,12 @@ describe the data you work with and never paste it.
    can be agreed before the work is done. The issue templates ask for what a
    maintainer would otherwise have to ask for.
 2. Work on a branch, and keep a pull request to one subject.
-3. Fill in the checklist of the pull request template.
-4. The continuous integration runs the whole suite, the tests against the
+3. Push finished work together rather than in many small steps. Commit as
+   often as you like, but push once the change is complete, with its tests and
+   its documentation, and has passed the tests you ran locally: every push to
+   a pull request or to `main` starts the whole suite again.
+4. Fill in the checklist of the pull request template.
+5. The continuous integration runs the whole suite, the tests against the
    oldest versions of the dependencies the package declares, the licence
    check, the build of the wheel and, where the handbook changed, the build of
    the handbook. A pull request is merged when they pass and a maintainer has
